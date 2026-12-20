@@ -30,6 +30,10 @@ web-build: web-install
 web-dev:
 	cd web && pnpm dev
 
+.PHONY: data-download
+data-download:
+	@bash deploy/download-data.sh
+
 # The Go binary embeds web/dist (web/embed.go) — it must exist and be
 # current before `go build` runs, so the frontend always builds first.
 build: web-build

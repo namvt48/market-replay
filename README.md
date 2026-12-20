@@ -3,7 +3,7 @@
 Self-hosted market replay and trading journal platform.
 
 [![Go Version](https://img.shields.io/github/go-mod/go-version/namvt48/market-replay)](https://go.dev/)
-[![Release](https://img.shields.io/github/v/release/namvt48/market-replay)](https://github.com/namvt48/market-replay/releases/tag/v0.1.0)
+[![Release](https://img.shields.io/github/v/release/namvt48/market-replay)](https://github.com/namvt48/market-replay/releases/latest)
 
 market-replay replays pre-compiled bar data bar by bar on your own machine. It never calls an external market data API at runtime; everything is served from `.bin` files mapped into memory and from a local SQLite database. The server is a single static Go binary (CGO_ENABLED=0, pure-Go SQLite) with the React web UI embedded. It bundles a multi-chart replay workspace with drawing tools, a JavaScript indicator engine, a trading journal, analytics with trade simulations, and an economic calendar synced to the chart.
 
@@ -25,6 +25,14 @@ market-replay replays pre-compiled bar data bar by bar on your own machine. It n
 - **Single static binary** with the built web UI embedded via `go:embed`; the only runtime state is the data directory and the SQLite database.
 
 ## Getting Started
+
+### Restore a private data release (optional)
+
+With access to `namvt48/market-replay-data`, sign in with `gh auth login` and run `make data-download` from this directory. Requires Git, GitHub CLI, Bash, jq and GNU coreutils. No LFS setup is needed. The Linux release archive also includes `deploy/download-data.sh`; run it with Bash if you do not have the source checkout.
+
+On first use this clones the latest published data tag into `data/`. The private checkout holds the calendar, symbol catalog, indices, rollups and `manifest.json`. The downloader fetches missing `.bin` assets from the tags recorded in that manifest and checks sizes and SHA-256. Keep older releases: an unchanged asset may still live there. Rerunning verifies the existing snapshot, not an upgrade. It will not overwrite differing bars, personal databases or unrelated directories. To stage a newer snapshot separately, run `bash deploy/download-data.sh /path/to/new-directory` and verify it before switching `DATA_DIR`.
+
+To publish from a writable private checkout, run `bash upload.sh prepare snapshot-YYYY-MM-DD` inside `data/` (use a new tag, e.g. append `.2` for another snapshot that day). Review and commit the manifest and related metadata on top of the current private `main`, then run `bash upload.sh publish`. It uploads only changed bars, checks GitHub asset digests and advances private `main`. Never put bar files or runtime state in the public release.
 
 ### Quick start with Docker Compose
 
