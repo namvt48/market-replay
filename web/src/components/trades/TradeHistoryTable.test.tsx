@@ -38,7 +38,7 @@ describe('TradeHistoryTable', () => {
     const table = screen.getByRole('table', { name: 'Trade history' })
     expect(table).toHaveClass('table-fixed')
     expect(within(table).getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
-      'STT',
+      '#',
       'Trade',
       'Time',
       'MFE/MAE',

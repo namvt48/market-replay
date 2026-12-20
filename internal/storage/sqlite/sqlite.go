@@ -86,6 +86,9 @@ func (s *Store) Init(ctx context.Context) error {
 	if err := s.migrateSessionTrashColumn(ctx); err != nil {
 		return err
 	}
+	if _, err := s.db.ExecContext(ctx, researchSchema+challengeSchema+branchSchema); err != nil {
+		return fmt.Errorf("sqlite: init research schema: %w", err)
+	}
 	if _, err := s.db.ExecContext(ctx, drawingsSchema); err != nil {
 		return fmt.Errorf("sqlite: init drawings schema: %w", err)
 	}
@@ -182,9 +185,22 @@ func (s *Store) migrateTradeVisualColumns(ctx context.Context) error {
 		{name: "initial_take_profit_ticks", ddl: `ALTER TABLE trades ADD COLUMN initial_take_profit_ticks INTEGER`},
 		{name: "protection_adjustments_json", ddl: `ALTER TABLE trades ADD COLUMN protection_adjustments_json TEXT NOT NULL DEFAULT '[]'`},
 		{name: "exit_reason", ddl: `ALTER TABLE trades ADD COLUMN exit_reason TEXT NOT NULL DEFAULT 'manual'`},
+		{name: "ambiguous", ddl: `ALTER TABLE trades ADD COLUMN ambiguous INTEGER NOT NULL DEFAULT 0`},
+		{name: "ordinal", ddl: `ALTER TABLE trades ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0`},
+		{name: "market_json", ddl: `ALTER TABLE trades ADD COLUMN market_json TEXT`},
+		{name: "entry_cost_cents", ddl: `ALTER TABLE trades ADD COLUMN entry_cost_cents INTEGER`},
+		{name: "initial_risk_cents", ddl: `ALTER TABLE trades ADD COLUMN initial_risk_cents INTEGER`},
+		{name: "stop_slippage_cents", ddl: `ALTER TABLE trades ADD COLUMN stop_slippage_cents INTEGER`},
+		{name: "fill_tick_value_cents", ddl: `ALTER TABLE trades ADD COLUMN fill_tick_value_cents INTEGER NOT NULL DEFAULT 0`},
 	}
 	for _, column := range columns {
 		if existing[column.name] {
+			continue
+		}
+		if column.name == "ordinal" {
+			if err := s.migrateTradeOrder(ctx, column.ddl); err != nil {
+				return err
+			}
 			continue
 		}
 		if _, err := s.db.ExecContext(ctx, column.ddl); err != nil {
@@ -192,6 +208,24 @@ func (s *Store) migrateTradeVisualColumns(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// Preserve the exact pre-migration read order for the next tail append.
+func (s *Store) migrateTradeOrder(ctx context.Context, ddl string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, ddl); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `WITH ranks AS MATERIALIZED (
+ SELECT rowid AS rid, ROW_NUMBER() OVER(PARTITION BY session_id ORDER BY created_at,rowid)-1 AS n FROM trades
+ ) UPDATE trades SET ordinal=ranks.n FROM ranks WHERE trades.rowid=ranks.rid AND ranks.n>0`); err != nil {
+		return fmt.Errorf("sqlite: rank old journal: %w", err)
+	}
+	return tx.Commit()
 }
 
 // migrateSessionAnalyticsColumns upgrades databases created before analytics

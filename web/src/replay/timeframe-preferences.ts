@@ -4,28 +4,41 @@ import type { Timeframe } from '../api/types'
 import { normalizeTimeframe, sortTimeframes, timeframeSchema } from './timeframe'
 
 const STORAGE_KEY = 'market-replay:timeframe-preferences'
-const BUILT_INS: Timeframe[] = ['1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m', '1h', '2h', '3h', '4h', '6h', '12h', '1d', '1w', '1M']
-const DEFAULT_STARRED: Timeframe[] = ['1m', '5m', '15m', '1h', '1d']
-// Kept out of BUILT_INS deliberately: unlike every other built-in, these
-// only exist for symbols with a raw 5s dataset (SymbolMeta.ranges['5s']) —
-// callers gate on that before offering them (see IntervalMenu's
-// hasSecondsData prop), rather than this module asserting they're always
-// available.
-const SECONDS: Timeframe[] = ['5s', '15s', '30s']
+// Only time bars backed by local history, in the native picker's group order.
+export const INTERVAL_GROUPS = [
+  { title: 'Minutes', unit: 'm', values: ['1m', '2m', '3m', '5m', '9m', '10m', '15m', '21m', '30m'] },
+  { title: 'Hours', unit: 'h', values: ['1h', '2h', '4h', '7h'] },
+  { title: 'Days', unit: 'd', values: ['1d'] },
+  { title: 'Seconds', unit: 's', values: ['5s', '15s', '30s'] },
+] as const satisfies ReadonlyArray<{ title: string; unit: string; values: readonly Timeframe[] }>
+const BUILT_INS = new Set<Timeframe>(INTERVAL_GROUPS.flatMap<Timeframe>((group) => group.values))
+const DEFAULT_STARRED: Timeframe[] = ['1m', '5m', '15m', '1h']
 
 const preferenceSchema = z.object({
   version: z.literal(1),
   starredTimeframes: z.array(timeframeSchema),
   customTimeframes: z.array(timeframeSchema),
+  manualOrder: z.boolean().optional(),
+  calendarPins: z.array(timeframeSchema).optional(),
 })
 
 export interface TimeframePreferences {
   version: 1
   starredTimeframes: Timeframe[]
   customTimeframes: Timeframe[]
+  manualOrder?: boolean
+  calendarPins?: Timeframe[]
 }
 
 export type PreferenceResult = { ok: true; value: Timeframe } | { ok: false; error: string }
+
+export function parseChartInterval(input: string, hasSecondsData: boolean): PreferenceResult {
+  const match = /^(\d*)\s*(s|S|m|min|h|H|d|D)$/.exec(input.trim())
+  const value = match && normalizeTimeframe(`${match[1] || 1}${match[2] === 'min' ? 'm' : match[2]}`)
+  if (!value) return { ok: false, error: 'Use 5–55s (multiples of 5), 1–1440m, 1–12h, or 1–365d.' }
+  if (value.endsWith('s') && !hasSecondsData) return { ok: false, error: 'Seconds require 5-second history for this symbol.' }
+  return { ok: true, value }
+}
 
 export const DEFAULT_TIMEFRAME_PREFERENCES: TimeframePreferences = {
   version: 1,
@@ -44,8 +57,10 @@ export function loadTimeframePreferences(storage: Pick<Storage, 'getItem'> = pre
     const parsed = preferenceSchema.parse(JSON.parse(raw))
     return {
       version: 1,
-      starredTimeframes: sortTimeframes(unique(parsed.starredTimeframes)),
-      customTimeframes: sortTimeframes(unique(parsed.customTimeframes).filter((timeframe) => !BUILT_INS.includes(timeframe))),
+      manualOrder: parsed.manualOrder,
+      calendarPins: parsed.calendarPins,
+      starredTimeframes: parsed.manualOrder ? unique(parsed.starredTimeframes) : sortTimeframes(unique(parsed.starredTimeframes)),
+      customTimeframes: sortTimeframes(unique(parsed.customTimeframes).filter((timeframe) => !BUILT_INS.has(timeframe))),
     }
   } catch {
     return { ...DEFAULT_TIMEFRAME_PREFERENCES, starredTimeframes: [...DEFAULT_STARRED] }
@@ -67,20 +82,32 @@ export class TimeframePreferenceStore {
 
   reload(): void { this.snapshot = loadTimeframePreferences(this.storage); this.emit() }
 
-  addCustom(input: string): PreferenceResult {
-    const normalized = normalizeTimeframe(input)
-    if (!normalized) return { ok: false, error: 'Use 5–55s (multiple of 5), 1–1440m, 1–12h, 1d, 1–52w, or 1–12M' }
-    const all = [...BUILT_INS, ...this.snapshot.customTimeframes]
-    if (all.includes(normalized)) return { ok: false, error: `${normalized} already exists` }
-    this.commit({ ...this.snapshot, customTimeframes: sortTimeframes([...this.snapshot.customTimeframes, normalized]) })
-    return { ok: true, value: normalized }
+  applyInterval(input: string, hasSecondsData: boolean): PreferenceResult {
+    const result = parseChartInterval(input, hasSecondsData)
+    if (result.ok && !BUILT_INS.has(result.value) && !this.snapshot.customTimeframes.includes(result.value)) {
+      this.commit({ ...this.snapshot, customTimeframes: sortTimeframes([...this.snapshot.customTimeframes, result.value]) })
+    }
+    return result
+  }
+
+  movePin(source: Timeframe, target: Timeframe): void {
+    const current = this.snapshot.starredTimeframes
+    const from = current.indexOf(source)
+    const to = current.indexOf(target)
+    if (from < 0 || to < 0 || from === to) return
+    const ordered = current.filter(item => item !== source)
+    ordered.splice(to, 0, source)
+    this.commit({ ...this.snapshot, starredTimeframes: ordered, manualOrder: true })
   }
 
   toggleStar(timeframe: Timeframe): void {
-    const starred = this.snapshot.starredTimeframes.includes(timeframe)
+    const starred = visiblePins(this.snapshot, true).includes(timeframe)
       ? this.snapshot.starredTimeframes.filter((item) => item !== timeframe)
-      : [...this.snapshot.starredTimeframes, timeframe]
-    this.commit({ ...this.snapshot, starredTimeframes: sortTimeframes(unique(starred)) })
+      : unique([...this.snapshot.starredTimeframes, timeframe])
+    const calendarPins = starred.filter(item => /[wM]$/.test(item) &&
+      (item === timeframe || this.snapshot.calendarPins?.includes(item)))
+    this.commit({ ...this.snapshot, calendarPins,
+      starredTimeframes: this.snapshot.manualOrder ? starred : sortTimeframes(starred) })
   }
 
   private commit(next: TimeframePreferences): void {
@@ -92,6 +119,16 @@ export class TimeframePreferenceStore {
   private emit(): void { this.listeners.forEach((listener) => listener()) }
 }
 
+export function visiblePins(prefs: TimeframePreferences, seconds: boolean): Timeframe[] {
+  return prefs.starredTimeframes.filter(value => {
+    if (value.endsWith('s')) return seconds
+    // Old lists stored unsupported calendar pins. Never re-enable those implicitly.
+    return !/[wM]$/.test(value) || prefs.calendarPins?.includes(value)
+  })
+}
+
+export function intervalLabel(value: string): string {
+  return value.replace(/[dw]$/, unit => unit.toUpperCase())
+}
+
 export const timeframePreferenceStore = new TimeframePreferenceStore()
-export const BUILT_IN_TIMEFRAMES = BUILT_INS
-export const SECOND_TIMEFRAMES = SECONDS

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$repo_dir"
+export HTTP_ADDR=127.0.0.1:18743
+
+rebuild=0
+daemon=0
+passthrough_args=()
+
+for arg in "$@"; do
+  case "$arg" in
+    --build|-b)
+      rebuild=1
+      ;;
+    --daemon|-d)
+      daemon=1
+      ;;
+    *)
+      passthrough_args+=("$arg")
+      ;;
+  esac
+done
+
+if [ "$rebuild" -eq 1 ] || [ ! -f "$repo_dir/bin/replay-server" ]; then
+  echo "==> Building market-replay (web UI + Go server)..."
+  make -C "$repo_dir" build
+fi
+
+if [ "$daemon" -eq 1 ]; then
+  echo "==> Starting market-replay in background on http://$HTTP_ADDR/ ..."
+  nohup "$repo_dir/bin/replay-server" "${passthrough_args[@]}" > "$repo_dir/market-replay.log" 2>&1 &
+  pid=$!
+  echo "==> PID: $pid. Logs: $repo_dir/market-replay.log"
+  sleep 1
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "==> Server started successfully at http://$HTTP_ADDR/"
+  else
+    echo "==> Server failed to start. Check $repo_dir/market-replay.log" >&2
+    exit 1
+  fi
+else
+  echo "==> Starting market-replay on http://$HTTP_ADDR/ (Press Ctrl+C to stop)..."
+  exec "$repo_dir/bin/replay-server" "${passthrough_args[@]}"
+fi

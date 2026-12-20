@@ -6,6 +6,7 @@ export interface HoverBarSnapshot {
   high: number
   low: number
   close: number
+  volume?: number
   hovered: boolean
 }
 
@@ -17,6 +18,8 @@ export class HoverBarStore {
   private listeners = new Set<() => void>()
 
   getSnapshot = (): HoverBarSnapshot | null => this.snapshot
+  /** Producer-side state, including an update that has not reached the next animation frame. */
+  current(): HoverBarSnapshot | null { return this.hasPending ? this.pending : this.snapshot }
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener) }
 
   emit(value: HoverBarSnapshot | null): void {
@@ -25,11 +28,18 @@ export class HoverBarStore {
     if (this.frame !== 0) return
     this.frame = requestAnimationFrame(() => {
       this.frame = 0
-      if (!this.hasPending) return
-      this.hasPending = false
-      this.snapshot = this.pending
-      this.listeners.forEach((listener) => listener())
+      this.flush()
     })
+  }
+
+  /** Candle commits must reach subscribers with the replay clock, not a frame later. */
+  flush(): void {
+    if (!this.hasPending) return
+    if (this.frame) cancelAnimationFrame(this.frame)
+    this.frame = 0
+    this.hasPending = false
+    this.snapshot = this.pending
+    this.listeners.forEach(listener => listener())
   }
 
   destroy(): void {

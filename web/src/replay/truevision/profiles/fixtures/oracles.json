@@ -1,0 +1,258 @@
+{
+  "dec02": {
+    "session": [
+      27437,
+      27319.25,
+      27469.5,
+      124390.99999999911
+    ],
+    "range": [
+      27571.5,
+      27376.25,
+      27605,
+      371091.99999999977,
+      1,
+      4,
+      -2714.000000000233
+    ],
+    "swing": [
+      [
+        0,
+        58,
+        1,
+        false
+      ],
+      [
+        59,
+        139,
+        -1,
+        false
+      ],
+      [
+        140,
+        248,
+        1,
+        false
+      ],
+      [
+        249,
+        405,
+        -1,
+        false
+      ],
+      [
+        406,
+        432,
+        1,
+        false
+      ],
+      [
+        433,
+        541,
+        -1,
+        false
+      ],
+      [
+        542,
+        592,
+        1,
+        false
+      ],
+      [
+        593,
+        623,
+        -1,
+        false
+      ],
+      [
+        624,
+        680,
+        1,
+        false
+      ],
+      [
+        681,
+        812,
+        -1,
+        false
+      ],
+      [
+        813,
+        930,
+        1,
+        false
+      ],
+      [
+        931,
+        974,
+        -1,
+        false
+      ],
+      [
+        975,
+        1013,
+        1,
+        false
+      ],
+      [
+        1014,
+        1069,
+        -1,
+        false
+      ],
+      [
+        1070,
+        1099,
+        1,
+        true
+      ]
+    ],
+    "panelDay": [
+      27430,
+      27337.5,
+      27530,
+      281631,
+      [
+        2042.609586524587,
+        2048.6822538572533
+      ]
+    ],
+    "panelWeek": [
+      27570,
+      27365,
+      27602.5,
+      371091.99999999994,
+      [
+        2331.252367077367,
+        2140.254378954379
+      ]
+    ]
+  },
+  "nodes60": [
+    {
+      "p": 27430,
+      "hvn": true,
+      "v": 1943.8
+    },
+    {
+      "p": 27464,
+      "hvn": true,
+      "v": 1814.6
+    },
+    {
+      "p": 27472,
+      "hvn": true,
+      "v": 1438.2
+    },
+    {
+      "p": 27476,
+      "hvn": true,
+      "v": 1413
+    },
+    {
+      "p": 27450,
+      "hvn": true,
+      "v": 1232.4
+    },
+    {
+      "p": 27420,
+      "hvn": true,
+      "v": 977.6
+    },
+    {
+      "p": 27497,
+      "hvn": true,
+      "v": 907
+    },
+    {
+      "p": 27554,
+      "hvn": false,
+      "v": 73.8
+    },
+    {
+      "p": 27551,
+      "hvn": false,
+      "v": 82.6
+    },
+    {
+      "p": 27538,
+      "hvn": false,
+      "v": 104.4
+    },
+    {
+      "p": 27308,
+      "hvn": false,
+      "v": 160.8
+    }
+  ],
+  "nodes390": [
+    {
+      "p": 27655,
+      "hvn": true,
+      "v": 2952
+    },
+    {
+      "p": 27719,
+      "hvn": true,
+      "v": 2519.4
+    },
+    {
+      "p": 27605,
+      "hvn": true,
+      "v": 2503.4
+    },
+    {
+      "p": 27712,
+      "hvn": true,
+      "v": 2297.4
+    },
+    {
+      "p": 27727,
+      "hvn": true,
+      "v": 2248.4
+    },
+    {
+      "p": 27734,
+      "hvn": true,
+      "v": 2076.2
+    },
+    {
+      "p": 27598,
+      "hvn": true,
+      "v": 2065.6
+    },
+    {
+      "p": 27620,
+      "hvn": true,
+      "v": 1989.6
+    },
+    {
+      "p": 27788,
+      "hvn": false,
+      "v": 56.4
+    },
+    {
+      "p": 27791,
+      "hvn": false,
+      "v": 59
+    },
+    {
+      "p": 27308,
+      "hvn": false,
+      "v": 160.8
+    },
+    {
+      "p": 27775,
+      "hvn": false,
+      "v": 175.2
+    }
+  ],
+  "provenance": {
+    "replay": "TrueVision NQ replay through 2026-12-02 10:10 NY, trailing 1100 chart minutes. Oracle from isolated original feProfile, feSwingSegs, vpRowsFromBars, vpBuild0 and panelProfile with no footprint, measured minute delta.",
+    "archive": "verification/cluster-rth.json.gz, NQ 2026-12-03 RTH 390 minutes. References: verification/cluster-results.json and verification/footprint-results.json.",
+    "sha256": {
+      "nqRth": "c06aae975f207b7f3b2618696bcc8b5cc9c4cf89e18e7bd64f669a1312af73b0",
+      "dec02": "ec0b59dbc742248e50e3c3265905d9dd9c81eada3de256d3f5e7956c83c4750e"
+    }
+  }
+}

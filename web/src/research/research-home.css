@@ -1,0 +1,25 @@
+.lab.research-home { display:block; overflow:auto; height:100%; }
+.research-home .lab-content { width:min(100%,1240px); margin-inline:auto; padding:clamp(16px,3vw,48px); }
+.research-home header { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:0 0 24px; }
+.research-home header h1 { margin:0 auto 0 0; font-size:1.6rem; letter-spacing:-.025em; }
+.home-grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr); border-top:1px solid var(--color-line); }
+.home-grid > section { border-bottom:1px solid var(--color-line); padding:24px 0; min-width:0; }
+.home-grid > section:nth-child(odd) { border-right:1px solid var(--color-line); padding-right:32px; }
+.home-grid > section:nth-child(even) { padding-left:32px; }
+.home-grid h2 { font-size:1rem; margin-bottom:14px; }
+.home-grid h3 { font-size:1.4rem; letter-spacing:-.02em; margin:24px 0 6px; overflow-wrap:anywhere; }
+.home-continue a { margin:15px 18px 0 0; }
+.home-grid :is(.home-task,.home-study,.home-event) { display:grid; align-items:center; gap:10px; color:var(--color-ink); border-bottom:1px solid var(--color-line); padding:12px 0; grid-template-columns:1fr auto auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.research-home header { background:transparent; }
+.research-home .home-grid :is(.home-task,.home-event,.home-study a) {
+  background:transparent; border-width:0 0 1px; border-radius:0; border-color:var(--color-line); justify-content:initial;
+}
+.research-home .home-grid .home-study a { display:block; padding:0; border:0; min-height:auto; }
+.research-home .home-grid :is(.home-task,.home-event):last-child { border-bottom:0; }
+.research-home .home-continue .primary-button { color:var(--color-on-active); background:var(--color-active); }
+.home-grid :is(.home-task,.home-study,.home-event):hover { background:var(--color-surface-1); }
+.home-grid :is(.home-event,.home-study) span { color:var(--color-muted); font-size:var(--text-ui-meta); }
+.home-grid .home-event { grid-template-columns:1fr; gap:3px; }
+.home-grid .home-task strong,.home-grid .home-study a:last-child { color:var(--color-active-bright); }
+.home-grid .home-study a:hover { text-decoration:underline; }
+@media(max-width:850px) { .home-grid { display:block; } .home-grid > section:nth-child(n) { padding:20px 0; border-right:none; } }

@@ -220,6 +220,17 @@ describe('ChartViewController.pushRawBars', () => {
     ])
   })
 
+  it('continues a multi-day candle from completed minutes plus only elapsed 5s bars', () => {
+    const { mock, view } = makeController('2d')
+    const stock = { ...symbol, kind: 'stock' as const, sessionTz: 'UTC' }
+    const prefix = { time: 0, open: 97, high: 110, low: 90, close: 105, volume: 2000 }
+    const raw = [50, 55, 60, 65, 70].map((ts, i) => ({ ...bar1m(i), ts }))
+    view.rebuild(raw.slice(0, 4), stock, false, { bars: [prefix], throughTs: 59 })
+    expect(currentHistory(mock, view)).toEqual([{ ...prefix, close: 101.25, volume: 2020 }])
+    view.pushRawBars([raw[4]])
+    expect(currentHistory(mock, view)).toEqual([{ ...prefix, close: 101.5, volume: 2030 }])
+  })
+
   it('hydrates a full server page for a large RTH timeframe instead of showing only the short raw replay window', () => {
     const { mock, view } = makeController('1h', 'rth')
     const remoteHistory = Array.from({ length: 240 }, (_, index) => ({
@@ -231,7 +242,7 @@ describe('ChartViewController.pushRawBars', () => {
       volume: 100,
     }))
 
-    view.rebuild([bar1m(0), bar1m(1), bar1m(2)], symbol, false, remoteHistory)
+    view.rebuild([bar1m(0), bar1m(1), bar1m(2)], symbol, false, { bars: remoteHistory, throughTs: remoteHistory[239].time })
 
     expect(currentHistory(mock, view)).toHaveLength(240)
   })
@@ -245,7 +256,7 @@ describe('ChartViewController.pushRawBars', () => {
   it('uses the server-aggregated page for a seconds-unit timeframe when one is supplied', () => {
     const { mock, view } = makeController('5s')
     const remoteHistory: DisplayBar[] = [{ time: 300, open: 100, high: 101, low: 99, close: 100.5, volume: 5 }]
-    view.rebuild([bar1m(0)], symbol, false, remoteHistory)
+    view.rebuild([bar1m(0)], symbol, false, { bars: remoteHistory, throughTs: 300 })
     expect(currentHistory(mock, view)).toEqual(remoteHistory)
   })
 
@@ -264,19 +275,19 @@ describe('ChartViewController.pushRawBars', () => {
   it('keeps a seconds-unit pane\'s existing bars instead of wiping them when a refresh comes back with no fresher page', () => {
     const { mock, view } = makeController('5s')
     const remoteHistory: DisplayBar[] = [{ time: 300, open: 100, high: 101, low: 99, close: 100.5, volume: 5 }]
-    view.rebuild([bar1m(0)], symbol, false, remoteHistory)
+    view.rebuild([bar1m(0)], symbol, false, { bars: remoteHistory, throughTs: 300 })
 
     // Simulates replay-engine's periodic seconds-pane refresh finding no
     // fresher data yet (e.g. a transient empty page) — must not fall back
     // to (wrong) 1m-raw-built bars, and must not blank the pane either.
-    view.rebuild([bar1m(0), bar1m(1)], symbol, true, [])
+    view.rebuild([bar1m(0), bar1m(1)], symbol, true, { bars: [], throughTs: 300 })
     expect(currentHistory(mock, view)).toEqual(remoteHistory)
   })
 
   it('disables the live pushRawBars path for a seconds-unit pane instead of mislabeling 1m bars as 5s candles', () => {
     const { mock, view } = makeController('5s')
     const remoteHistory: DisplayBar[] = [{ time: 300, open: 100, high: 101, low: 99, close: 100.5, volume: 5 }]
-    view.rebuild([bar1m(0)], symbol, false, remoteHistory)
+    view.rebuild([bar1m(0)], symbol, false, { bars: remoteHistory, throughTs: 300 })
 
     view.pushRawBars([bar1m(5)])
 

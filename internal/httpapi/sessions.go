@@ -47,7 +47,7 @@ func validTimeframe(value string) bool {
 	case "h":
 		return multiplier <= 12
 	case "d":
-		return multiplier == 1
+		return multiplier <= 365
 	case "w":
 		return multiplier <= 52
 	case "M":
@@ -85,7 +85,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validTimeframe(req.Tf) {
-		writeError(w, fmt.Errorf("%w: tf must be 5-55s (multiple of 5), 1-1440m, 1-12h, 1d, 1-52w, or 1-12M", errBadRequest))
+		writeError(w, fmt.Errorf("%w: tf must be 5-55s (multiple of 5), 1-1440m, 1-12h, 1-365d, 1-52w, or 1-12M", errBadRequest))
 		return
 	}
 	if req.Kind != "" && !model.ValidSessionKind(req.Kind) {
@@ -110,6 +110,16 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("summary") == "true" {
+		summaries, err := listSessionSummaries(r.Context(), s.Store)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, summaries)
+		return
+	}
 	sessions, err := s.Store.ListSessions(r.Context())
 	if err != nil {
 		writeError(w, err)
@@ -142,6 +152,7 @@ func (s *Server) handleDeleteEmptySessions(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) handlePatchSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	r.Body = http.MaxBytesReader(w, r.Body, maxJournalBody)
 	var patch model.SessionPatch
 	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 		writeError(w, fmt.Errorf("%w: invalid JSON body: %v", errBadRequest, err))
@@ -162,6 +173,24 @@ func (s *Server) handlePatchSession(w http.ResponseWriter, r *http.Request) {
 	if patch.Config != nil && !json.Valid(*patch.Config) {
 		writeError(w, fmt.Errorf("%w: config must be valid JSON", errBadRequest))
 		return
+	}
+	if ts := patch.RewindFromTs; ts != nil && (patch.CursorTs == nil || *ts < 0 || *ts > 1<<32-1) {
+		writeError(w, fmt.Errorf("%w: invalid replay rewind checkpoint", errBadRequest))
+		return
+	}
+	if delta := patch.JournalAppend; delta != nil {
+		if patch.CursorTs == nil || delta.BaseCount < 1 || delta.BaseCount > maxJournalTrades-len(delta.Trades) || len(delta.Trades) == 0 || delta.AfterID == "" {
+			writeError(w, fmt.Errorf("%w: invalid journal segment", errBadRequest))
+			return
+		}
+		if err := validateJournal(delta.Trades); err != nil {
+			writeError(w, err)
+			return
+		}
+		if err := s.captureEntries(r.Context(), delta.Trades); err != nil {
+			writeErrorRespectingCancellation(w, err)
+			return
+		}
 	}
 	if err := s.Store.UpdateSession(r.Context(), id, patch); err != nil {
 		writeError(w, err)
@@ -194,24 +223,15 @@ func (s *Server) handlePermanentlyDeleteSession(w http.ResponseWriter, r *http.R
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// maxJournalTrades bounds one journal write. A hand-traded replay session
-// closes tens of trades, not thousands; the cap exists so a malformed or
-// runaway client cannot push an unbounded body through a single transaction.
-// A var, not a const, so ApplyLimits (limits.go) can override it from
-// config.yaml's limits.max_journal_trades at startup.
-var maxJournalTrades = 10_000
+// Limit the decoded transaction and also cap input before allocation. A full
+// replacement can include an imported journal with protection adjustments.
+var maxJournalTrades = 100_000
+
+const maxJournalBody = 96 << 20
 
 // validateJournal checks the journal against the same rules the client's own
-// schema enforces when it reads the journal back. Ids are not among them: row
-// identity is assigned on write (see storage.ReplaceTrades), because the
-// client's ids are per-session sequence numbers that repeat across sessions.
-//
-// This matters more than ordinary input hygiene: the client parses
-// GET /trades through a strict schema, so a single row the server accepted
-// but the client cannot parse fails the whole array — and the resume path
-// swallows that failure, leaving the trader looking at an empty journal with
-// no error. Rejecting the write is the only way the problem surfaces where it
-// was caused.
+// schema enforces when it reads the journal back. Legacy sequence IDs are
+// scoped to the session; UUIDs survive a round trip.
 func validateJournal(trades []model.Trade) error {
 	if len(trades) > maxJournalTrades {
 		return fmt.Errorf("%w: journal has %d trades, limit is %d", errBadRequest, len(trades), maxJournalTrades)
@@ -222,6 +242,10 @@ func validateJournal(trades []model.Trade) error {
 			return fmt.Errorf("%w: trade at index %d has no symbol", errBadRequest, index)
 		case t.Side != "long" && t.Side != "short":
 			return fmt.Errorf("%w: trade at index %d has side %q, want long or short", errBadRequest, index, t.Side)
+		case t.InitialRiskCents != nil && *t.InitialRiskCents < 0 || t.StopSlippageCents != nil && *t.StopSlippageCents < 0:
+			return fmt.Errorf("%w: trade at index %d has negative risk or slippage", errBadRequest, index)
+		case t.FillTickValueCents < 0:
+			return fmt.Errorf("%w: trade at index %d has negative tick value", errBadRequest, index)
 		case t.Qty < 1:
 			return fmt.Errorf("%w: trade at index %d has quantity %d, want at least 1", errBadRequest, index, t.Qty)
 		case t.EntryTs < 0 || t.ExitTs < 0:
@@ -249,22 +273,11 @@ func validateJournal(trades []model.Trade) error {
 // the session's complete journal as the client-side fill engine currently
 // holds it, and it replaces whatever was stored.
 //
-// This used to be an append-only POST per closed trade. That could not
-// express a replay rewind: stepping the cursor back discards trades the
-// engine had already reported, and the stored journal kept them, so the
-// panel and the database disagreed from then on. Sending the whole journal
-// is also idempotent, which removes the client-side "already persisted"
-// bookkeeping that went with the append endpoint.
-//
-// Any existing session accepts the write, whatever its status. Requiring
-// "active" looked safe but was actively harmful: the client checkpoints by
-// firing the status patch and the journal write together, so whenever the
-// patch landed first the journal write was rejected — and the client swallows
-// checkpoint errors, so a session's final journal simply went missing.
-// Whether the replay still accepts new trades is the client's business; the
-// server's is to store what its owner sends.
+// Full replacement handles rewinds and imports. Ordinary checkpoints can
+// append with an expected tail in PATCH. Locked samples reject both paths.
 func (s *Server) handleReplaceTrades(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("id")
+	r.Body = http.MaxBytesReader(w, r.Body, maxJournalBody)
 	var trades []model.Trade
 	if err := json.NewDecoder(r.Body).Decode(&trades); err != nil {
 		writeError(w, fmt.Errorf("%w: invalid JSON body: %v", errBadRequest, err))
@@ -280,8 +293,17 @@ func (s *Server) handleReplaceTrades(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := s.captureEntries(r.Context(), trades); err != nil {
+		writeErrorRespectingCancellation(w, err)
+		return
+	}
 	if err := s.Store.ReplaceTrades(r.Context(), sessionID, trades); err != nil {
 		writeError(w, err)
+		return
+	}
+	if r.Header.Get("Prefer") == "return=minimal" {
+		w.Header().Set("Preference-Applied", "return=minimal")
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	// Echoes the cursor-bounded view, i.e. what a read would return now — not
@@ -302,5 +324,6 @@ func (s *Server) handleListTrades(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, trades)
 }

@@ -1,9 +1,13 @@
+import { challengeRoute } from './research/challenge-guard'
 import { lazy, Suspense, useEffect } from 'react'
 import { ChartWorkspace } from './components/chart/ChartWorkspace'
+import { TradingPanel } from './components/trading/TradingPanel'
+import { CommandPalette } from './components/CommandPalette'
 import { KeyboardCommandDialogs } from './components/KeyboardCommandDialogs'
 import { EvalProgressPanel } from './components/eval/EvalProgressPanel'
-import { SessionProgressPanel } from './components/sessions/SessionProgressPanel'
-import { ReviewPanel } from './components/review/ReviewPanel'
+import { DockLayout } from './components/station/DockLayout'
+const ReviewPanel = lazy(() => import('./components/review/ReviewPanel').then(m => ({default:m.ReviewPanel})))
+import { TradeCloseToast } from './components/review/TradeCloseToast'
 import { Sidebar } from './components/panels/Sidebar'
 import { TopBar } from './components/TopBar'
 import { useHotkeys } from './hooks/use-hotkeys'
@@ -11,77 +15,67 @@ import { ChartWorkspaceProvider } from './chart-workspace/ChartWorkspaceContext'
 import { useEvalTicker } from './replay/use-eval-session'
 import { EconomicCalendarChartSync } from './components/calendar/EconomicCalendarChartSync'
 import { useReplaySelector } from './replay/use-replay'
+import { replayEngine } from './replay/replay-engine'
+import { ReplayLaunch } from './components/station/ReplayLaunch'
+import { PauseWarmup } from './replay/pause-warmup'
+import { bindReplayInputs } from './components/ui/numeric-keys'
 import { useEvalStore } from './store/eval-store'
 import { useUiStore } from './store/ui-store'
 
-const AnalyticsScreen = lazy(() => import('./components/analytics/AnalyticsScreen').then((module) => ({ default: module.AnalyticsScreen })))
-// The /start setup screen and the chart workspace are never both on screen,
-// so neither should be in the other's download.
-const EvalSetupScreen = lazy(() => import('./components/eval/EvalSetupScreen').then((module) => ({ default: module.EvalSetupScreen })))
+const ChallengeBar = lazy(()=>import('./research/Challenge').then(m=>({ default:m.ChallengeBar })))
 const LiveAccountsScreen = lazy(() => import('./components/live/LiveAccountsScreen').then((module) => ({ default: module.LiveAccountsScreen })))
 
-// Layout shell matching docs §16.5: chart+toolbar on the left, position/
-// orders/watchlist/study-list stack on the right, replay transport strip
-// full-width on the bottom.
-/*
-THESIS: Replay is a chart operation, so its transport belongs to the chart instead of the whole application frame.
-OWN-WORLD: Flat night-session planes, hairline separators, pale transport glyphs, blue focus, semantic P&L only.
-STORY: Select history above, inspect price in the center, control time from the chart edge, review trades at right.
-FIRST VIEWPORT: One command strip, dominant chart, chart-scoped centered replay dock, fixed operations rail.
-FORM: Familiar chart terminal grammar translated into Market Replay's own controls and assets.
-*/
-
-// Isolated so useHotkeys()/ChartWorkspaceProvider mount only on the chart
-// path; the /start setup screen renders without booting the replay engine.
-function Workspace() {
-  return (
-    <ChartWorkspaceProvider>
-      <WorkspaceShell />
-    </ChartWorkspaceProvider>
-  )
+export default function App({ active = true }: { active?: boolean }) {
+  return <ChartWorkspaceProvider><WorkspaceShell active={active} /></ChartWorkspaceProvider>
 }
 
-function WorkspaceShell() {
+function ReviewSurface() {
+  const reviewing = useUiStore(s => s.reviewOpen)
+  return reviewing ? <Suspense fallback={null}><ReviewPanel /></Suspense> : null
+}
+
+export function LiveWorkspace() {
+  return <Suspense fallback={<div className="ui-loading" role="status">Loading live accounts…</div>}>
+    <LiveAccountsScreen /><ReviewSurface />
+  </Suspense>
+}
+
+function ReplayCommands() {
   const hotkeys = useHotkeys()
+  useEffect(() => bindReplayInputs(replayEngine), [])
+  useEvalTicker()
+  return <>
+      {challengeRoute ? <Suspense fallback={null}><ChallengeBar /></Suspense> : <TopBar layoutMenuRequest={hotkeys.layoutMenuRequest} indicatorMenuRequest={hotkeys.indicatorMenuRequest} onOpenShortcuts={hotkeys.openShortcutHelp} />}
+    {!challengeRoute && <>
+      <EvalProgressPanel />
+      <ReviewSurface />
+      <TradeCloseToast />
+      <CommandPalette />
+      <KeyboardCommandDialogs state={hotkeys.dialog} onClose={hotkeys.closeDialog} />
+    </>}
+    <span className="sr-only" role="status" aria-live="polite">{hotkeys.statusMessage}</span>
+  </>
+}
+
+function WorkspaceShell({ active }: { active: boolean }) {
   const sessionActive = useReplaySelector((snapshot) => snapshot.sessionId !== null && snapshot.sessionStatus === 'active')
   const evaluationActive = useEvalStore((state) => state.phase === 'running')
   const setSidebarOpen = useUiStore((state) => state.setSidebarOpen)
-  useEvalTicker()
+  const sessions = active && new URLSearchParams(location.search).has('sessions')
   useEffect(() => {
-    if (sessionActive || evaluationActive) setSidebarOpen(false)
-  }, [evaluationActive, sessionActive, setSidebarOpen])
+    if (sessions) {
+      useUiStore.getState().setSidebarTab('sessions')
+      setSidebarOpen(true)
+    } else if (sessionActive || evaluationActive) setSidebarOpen(false)
+  }, [evaluationActive, sessionActive, sessions, setSidebarOpen])
   return (
-    <div className="workspace-shell flex h-full min-h-0 flex-col overflow-hidden bg-surface-0 text-ink">
-      <EconomicCalendarChartSync />
-      <TopBar layoutMenuRequest={hotkeys.layoutMenuRequest} onOpenShortcuts={hotkeys.openShortcutHelp} />
-      <main className="flex min-h-0 flex-1 flex-col overflow-hidden xl:flex-row">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <ChartWorkspace />
-        </div>
-        <Sidebar />
-      </main>
-      <SessionProgressPanel />
-      <EvalProgressPanel />
-      <ReviewPanel />
-      <KeyboardCommandDialogs state={hotkeys.dialog} onClose={hotkeys.closeDialog} />
-      <span className="sr-only" role="status" aria-live="polite">{hotkeys.statusMessage}</span>
+    <div style={active ? undefined : { display: 'none' }} className="workspace-shell flex h-full min-h-0 flex-col overflow-hidden bg-surface-0 text-ink">
+      {active && !challengeRoute && <EconomicCalendarChartSync />}
+      {active && !challengeRoute && <ReplayLaunch key={location.search} />}
+      {active && !challengeRoute && !evaluationActive && <PauseWarmup />}
+      {active && <ReplayCommands key={String(sessions || new URLSearchParams(location.search).has('settings'))} />}
+      {challengeRoute ? <main style={!sessionActive ? {visibility:'hidden'} : undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden"><ChartWorkspace /></main> :
+        <DockLayout trading={<TradingPanel />} operations={active && <Sidebar key={String(sessions)} />}><ChartWorkspace /></DockLayout>}
     </div>
   )
 }
-
-function App() {
-  const path = typeof window !== 'undefined' ? window.location.pathname : ''
-  const analyticsSource = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('analytics') : null
-  if (path.startsWith('/analytics') || analyticsSource) {
-    return <Suspense fallback={<div className="grid h-full place-items-center bg-surface-0 text-ui-body text-muted" role="status">Loading analytics…</div>}><AnalyticsScreen /></Suspense>
-  }
-  if (path.startsWith('/start')) {
-    return <Suspense fallback={<div className="grid h-full place-items-center bg-surface-0 text-ui-body text-muted" role="status">Loading setup…</div>}><EvalSetupScreen /></Suspense>
-  }
-  if (path.startsWith('/live')) {
-    return <Suspense fallback={<div className="grid h-full place-items-center bg-surface-0 text-ui-body text-muted" role="status">Loading live accounts…</div>}><LiveAccountsScreen /><ReviewPanel /></Suspense>
-  }
-  return <Workspace />
-}
-
-export default App

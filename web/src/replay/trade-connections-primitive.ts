@@ -139,7 +139,7 @@ class PositionOverlaysRenderer implements IPrimitivePaneRenderer {
       context.save()
       context.lineCap = 'round'
       context.lineJoin = 'round'
-      context.font = `${12 * hx}px "Roboto Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
+      context.font = `${12 * hx}px "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
       context.textBaseline = 'bottom'
 
       for (const connection of this.primitive.visibleConnections()) {

@@ -1,0 +1,62 @@
+.lab .lab-ledger { overflow-anchor: none }
+.lab .lab-ledger .journal-spacer td { padding: 0; border: none; line-height: 0; pointer-events: none }
+.lab .lab-ledger tbody tr:not(.journal-spacer) td { padding-block: 2px; white-space: nowrap }
+.lab .lab-ledger tbody tr:not(.journal-spacer) td.lab-wrap { width: 22ch; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.lab .lab-ledger .journal-actions button { min-height: 30px; height: 36px; padding-block: 0 }
+.lab .lab-ledger tbody > tr:not(.journal-spacer) > td > button { min-height: 30px; height: 36px; padding-block: 0 }
+.lab .journal-toolbar { margin: 12px 0; gap: 12px }
+.lab .journal-filters { flex: 1 1 440px }
+.lab .journal-filters label { flex: 1 1 120px; max-width: 12rem }
+.lab .journal-filters label:first-child { flex: 2 1 164px; max-width: 21rem }
+.lab .journal-filters select { text-overflow: ellipsis }
+.lab .journal-gallery, .lab .journal-timeline { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) }
+.lab .journal-gallery { grid-template-columns: repeat(auto-fill, minmax(min(100%, 328px), 1fr)) }
+.lab .journal-trade {
+  min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr;
+  background: var(--color-surface-1); border: 1px solid var(--color-line); border-radius: var(--radius-panel);
+}
+.lab .journal-trade > div:first-child { min-width: 0; background: var(--color-chart); border-radius: inherit }
+.lab .journal-trade:focus-within { border-color: var(--color-active) }
+.lab .journal-timeline .journal-trade {
+  grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); grid-template-rows: auto;
+}
+.lab .journal-media { display: flex; flex-direction: column; min-width: 0; justify-content: center; height: 100% }
+.lab .journal-media > :where(p,button) { display: grid; place-items: center; aspect-ratio: 2.2; width: 100%; max-height: 52dvh; flex: 1; min-height: 144px }
+.lab .journal-media p { margin: 0; padding: 12px; text-align: center }
+.lab .journal-media small, .lab .journal-media select {
+  display: flex; align-items: center; min-height: var(--ui-button); padding: 4px 12px;
+  border: none; border-radius: 0; border-top: 1px solid var(--color-line); background-color: var(--color-surface-1);
+  font-size: var(--text-ui-table); text-overflow: ellipsis;
+}
+.lab .journal-media .journal-preview {
+  display: block; position: relative; padding: 0; background: var(--color-chart); border: none; cursor: zoom-in; overflow: hidden;
+}
+.lab .journal-preview > :is(img,svg) { position: absolute; inset: 0; height: 100%; width: 100%; object-fit: contain }
+.lab .journal-preview span { position: absolute; top: 8px; right: 8px; padding: 4px; border-radius: var(--radius-control); background: var(--color-surface-1); color: var(--color-muted) }
+.lab .journal-preview:is(:hover,:focus-visible) span { color: var(--color-active-bright) }
+.lab .journal-caption { display: flex; flex-direction: column; align-items: start; gap: 8px; min-width: 0; padding: 12px; border-top: 1px solid var(--color-line); overflow-wrap: anywhere }
+.lab .journal-caption > .lab-row { width: 100% }
+.lab .journal-caption > button { align-self: end; margin-top: auto }
+.lab .journal-caption small { font-size: var(--text-ui-table) }
+.lab .journal-result { margin-left: auto; font-weight: 600; font-size: var(--text-ui-table) }
+.lab .journal-setup { font-size: var(--text-ui-journal) }
+.lab .journal-rating { padding-top: 12px; border-top: 1px solid var(--color-line); margin-top: auto }
+.lab .journal-rating span { width: 100% }
+.lab .journal-sequence { margin: 8px 4px 0; padding: 0 0 0 16px; border-left: 1px solid var(--color-line-strong); list-style: none }
+.lab .journal-sequence li { position: relative; margin-bottom: 12px }
+.lab .journal-sequence li::before { content: ''; position: absolute; left: -21px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--color-active-bright); border: 2px solid var(--color-surface-1) }
+.lab .journal-sequence time { display: block; font: var(--text-ui-meta)/1.6 var(--font-mono); color: var(--color-muted) }
+.lab .journal-sequence p { margin: 4px 0; font-size: var(--text-ui-journal); white-space: pre-wrap }
+.lab .journal-actions { flex-wrap: nowrap; gap: 4px }
+.lab .journal-actions button { padding-inline: 8px }
+.lab.journal-menu { position: fixed; z-index: 170; width: min(204px,100vw - 16px); max-height: min(200px,100dvh - 16px); overflow: auto; background: var(--color-surface-2); border: 1px solid var(--color-line-strong); border-radius: var(--radius-control); padding: 4px; box-shadow: var(--shadow-overlay) }
+.lab.journal-menu button { min-height: var(--ui-row); width: 100%; border: none; background: transparent; justify-content: start }
+.lab .journal-dialog { padding: 16px; width: min(92vw, 640px); overflow: auto }
+.lab .journal-dialog > .lab-row:first-child { margin-bottom: 16px }
+.lab .journal-zoom { padding: 8px 12px; border-bottom: 1px solid var(--color-line); background: var(--color-surface-1) }
+.lab .journal-zoom button { padding: 4px 8px }
+.lab .journal-canvas { width: min(95vw, 2000px); height: 76dvh; overflow: auto; background: var(--color-chart) }
+.lab .journal-canvas :is(img,svg) { width: 100%; height: 100%; object-fit: contain }
+@media (max-width: 900px) {
+  .lab .journal-timeline .journal-trade { grid-template-columns: minmax(0, 1fr) }
+}

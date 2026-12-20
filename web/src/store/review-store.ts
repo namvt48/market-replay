@@ -1,7 +1,8 @@
 import { create } from 'zustand'
-import { createJSONStorage, persist } from 'zustand/middleware'
-import type { ReviewTradeSnapshot } from '../review/types'
-import { preferenceStorage } from './preference-sync'
+import { persist } from 'zustand/middleware'
+import { reviewDocumentKey, type ReviewTradeSnapshot } from '../review/types'
+import { connectReviews, finishReviewHydration, reviewStorage } from '../review/review-sync'
+import { useEvalStore } from './eval-store'
 
 export type ReviewTagColor = 'green' | 'blue' | 'orange' | 'red' | 'purple' | 'cyan' | 'grey'
 
@@ -23,8 +24,11 @@ export interface ReviewScreenshot {
   capturedAt: number
 }
 
+export type TradeGrade = 'A' | 'B' | 'C' | 'F'
+
 export interface ReviewDocument {
   note: string
+  grade?: TradeGrade
   screenshots: ReviewScreenshot[]
   /** Groups can carry several tags. A string is accepted for persisted v1 documents. */
   tagAssignments: Record<string, string | string[]>
@@ -36,6 +40,7 @@ interface ReviewState {
   documents: Record<string, ReviewDocument>
   tagGroups: ReviewTagGroup[]
   setNote: (key: string, trade: ReviewTradeSnapshot, note: string) => void
+  setGrade: (key: string, trade: ReviewTradeSnapshot, grade: TradeGrade | undefined) => void
   addScreenshot: (key: string, trade: ReviewTradeSnapshot, screenshot: ReviewScreenshot) => void
   removeScreenshot: (key: string, screenshotId: string) => void
   addTagGroup: (name: string) => string
@@ -65,7 +70,12 @@ export const useReviewStore = create<ReviewState>()(persist((set) => ({
   tagGroups: [],
   setNote: (key, trade, note) => set((state) => {
     const current = nextDocument(state.documents[key], trade)
+    if (current.note === note) return state
     return { documents: { ...state.documents, [key]: { ...current, note, trade, updatedAt: Date.now() } } }
+  }),
+  setGrade: (key, trade, grade) => set((state) => {
+    const current = nextDocument(state.documents[key], trade)
+    return { documents: { ...state.documents, [key]: { ...current, grade, trade, updatedAt: Date.now() } } }
   }),
   addScreenshot: (key, trade, screenshot) => set((state) => {
     const current = nextDocument(state.documents[key], trade)
@@ -85,8 +95,9 @@ export const useReviewStore = create<ReviewState>()(persist((set) => ({
   deleteTagGroup: (groupId) => set((state) => ({
     tagGroups: state.tagGroups.filter((group) => group.id !== groupId),
     documents: Object.fromEntries(Object.entries(state.documents).map(([key, document]) => {
+      if (!Object.hasOwn(document.tagAssignments, groupId)) return [key, document]
       const { [groupId]: _removed, ...tagAssignments } = document.tagAssignments
-      return [key, { ...document, tagAssignments }]
+      return [key, { ...document, tagAssignments, updatedAt: Date.now() }]
     })),
   })),
   moveTagGroup: (groupId, targetGroupId) => set((state) => {
@@ -112,7 +123,7 @@ export const useReviewStore = create<ReviewState>()(persist((set) => ({
       const tagAssignments = { ...document.tagAssignments }
       if (assigned.length) tagAssignments[groupId] = assigned
       else delete tagAssignments[groupId]
-      return [key, { ...document, tagAssignments }]
+      return [key, { ...document, tagAssignments, updatedAt: Date.now() }]
     })),
   })),
   assignTag: (key, trade, groupId, tagId) => set((state) => {
@@ -127,7 +138,38 @@ export const useReviewStore = create<ReviewState>()(persist((set) => ({
     return { documents: { ...state.documents, [key]: { ...current, tagAssignments, trade, updatedAt: Date.now() } } }
   }),
 }), {
-  name: 'market-replay:trade-review:v1',
-  storage: createJSONStorage(() => preferenceStorage),
+  name: 'market-replay:trade-review:v2',
+  storage: reviewStorage,
+  skipHydration: true,
+  onRehydrateStorage: () => (_, error) => finishReviewHydration(error),
   partialize: (state) => ({ documents: state.documents, tagGroups: state.tagGroups }),
 }))
+
+function bindReviews(type: 'session' | 'evaluation', from: string, to: string, ids?: Set<string>): void {
+  if (!from || !to || from === to) return
+  useReviewStore.setState((state) => {
+    let documents: ReviewState['documents'] | undefined
+    for (const [key, document] of Object.entries(state.documents)) {
+      const { trade } = document
+      if (trade.sourceType !== type || trade.sourceId !== from || (ids && !ids.has(trade.id))) continue
+      const destination = reviewDocumentKey(type, to, trade.id)
+      if (state.documents[destination]) continue
+      documents ??= { ...state.documents }
+      documents[destination] = { ...document, trade: { ...trade, sourceId: to } }
+      delete documents[key]
+    }
+    return documents ? { documents } : state
+  })
+}
+
+export function migrateTemporaryReviews(sessionId: string, trades: readonly { id: string }[]): void {
+  bindReviews('session', 'quick-replay', sessionId, new Set(trades.map((trade) => trade.id)))
+}
+
+export function startReviewSync(): void {
+  connectReviews(useReviewStore.setState, useReviewStore.persist.rehydrate)
+  useEvalStore.subscribe(({ accountId, sessionId }, previous) => {
+    if (!accountId || !sessionId || (sessionId === previous.sessionId && accountId === previous.accountId)) return
+    bindReviews('evaluation', accountId, sessionId)
+  })
+}

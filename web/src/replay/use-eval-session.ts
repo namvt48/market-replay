@@ -3,6 +3,7 @@
 // reactive session for screens; useEvalTicker feeds replay-engine snapshots
 // into the store, calling the store action imperatively so the bridge adds
 // no extra React state of its own.
+import { challengeRoute } from '../research/challenge-guard'
 import { useEffect } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { flushEvalSessionPersistence, getEvalState, useEvalStore } from '../store/eval-store'
@@ -28,6 +29,7 @@ export function useEvalSession<Selection>(selector: (session: EvalSessionState) 
  */
 export function useEvalTicker(): void {
   useEffect(() => {
+    if (challengeRoute) return
     let lastCursorTs: number | null = null
     let lastFill: EvalFillState | null = null
     const pump = (): void => {
@@ -45,6 +47,7 @@ export function useEvalTicker(): void {
     return replayEngine.subscribe(pump)
   }, [])
   useEffect(() => {
+    if (challengeRoute) return
     window.addEventListener('pagehide', flushEvalSessionPersistence)
     return () => {
       window.removeEventListener('pagehide', flushEvalSessionPersistence)

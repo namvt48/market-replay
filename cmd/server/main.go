@@ -22,7 +22,6 @@ import (
 	"market-replay/internal/config"
 	"market-replay/internal/econ"
 	"market-replay/internal/httpapi"
-	"market-replay/internal/indicators"
 	"market-replay/internal/storage/sqlite"
 	"market-replay/web"
 )
@@ -39,16 +38,11 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 
-	// Apply config.yaml's limits: section before constructing anything that
-	// reads these packages' tunable vars (econ.Open scans with maxLineBytes,
-	// indicators.NewEngine/RegisterBuiltins picks up the cache size and run
-	// timeout at their first use, httpapi's are read per-request).
+	// Apply request and calendar limits before opening datasets or serving requests.
 	econ.ApplyLimits(cfg.Limits.EconLineBytes)
-	indicators.ApplyLimits(cfg.Limits.IndicatorCacheSize, time.Duration(cfg.Limits.IndicatorRunTimeoutSeconds)*time.Second)
 	httpapi.ApplyLimits(httpapi.Limits{
 		GzipMinBytes:                  cfg.Limits.GzipMinBytes,
 		PreferencePayloadBytes:        cfg.Limits.PreferencePayloadBytes,
-		IndicatorRunPayloadBytes:      cfg.Limits.IndicatorRunPayloadBytes,
 		DrawingTemplatePayloadBytes:   cfg.Limits.DrawingTemplatePayloadBytes,
 		WorkspaceSnapshotPayloadBytes: cfg.Limits.WorkspaceSnapshotPayloadBytes,
 		SimulationPayloadBytes:        cfg.Limits.SimulationPayloadBytes,
@@ -102,13 +96,7 @@ func main() {
 	}
 	took("sqlite open+migrate")
 
-	ind := indicators.NewEngine()
-	if err := indicators.RegisterBuiltins(ind); err != nil {
-		log.Fatalf("indicators: %v", err)
-	}
-	took("indicator scripts")
-
-	srv := &httpapi.Server{Registry: reg, Store: store, Econ: calendar, Indicators: ind, WebFS: web.DistFS}
+	srv := &httpapi.Server{Registry: reg, Store: store, Econ: calendar, DBPath: cfg.DBPath, WebFS: web.DistFS}
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           srv.Handler(),
@@ -124,6 +112,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("http listen: %v", err)
 	}
+	backupCtx, stopBackups := context.WithCancel(context.Background())
+	backupDone := make(chan struct{})
+	go func() {
+		defer close(backupDone)
+		sqlite.AutoBackup(backupCtx, cfg.DBPath)
+	}()
 	go func() {
 		log.Printf("market-replay listening on %s (data=%s) after %s",
 			listener.Addr(), cfg.DataDir, time.Since(boot).Round(time.Millisecond))
@@ -170,10 +164,16 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	<-stop
+	stopBackups()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
+	}
+	select {
+	case <-backupDone:
+	case <-shutdownCtx.Done():
+		log.Print("automatic backup shutdown timed out")
 	}
 }

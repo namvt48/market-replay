@@ -69,6 +69,8 @@ type simTrade struct {
 	initialRiskAmountCents float64
 	tickValueCents         float64
 
+	entryCostCents    *int64
+	stopSlippageCents int64
 	feesCents         int64
 	actualNetPnlCents int64
 
@@ -107,7 +109,10 @@ func prepareSimTrades(sorted []model.Trade, timeframe string, md MarketData) ([]
 		if riskTicks < 0 {
 			riskTicks = -riskTicks
 		}
-		if riskTicks <= 0 {
+		if t.InitialRiskCents != nil && *t.InitialRiskCents > 0 && riskTicks == 0 {
+			riskTicks = 1
+		}
+		if riskTicks <= 0 || (t.InitialRiskCents != nil && *t.InitialRiskCents <= 0) {
 			audit.InvalidRisk++
 			continue
 		}
@@ -139,7 +144,7 @@ func prepareSimTrades(sorted []model.Trade, timeframe string, md MarketData) ([]
 	resolvedCountBySymbol := make(map[string]int, len(symbolOrder))
 	for _, sym := range symbolOrder {
 		idxs := groups[sym]
-		tickValueCents, ok := md.TickValueCents(sym)
+		defaultTick, ok := md.TickValueCents(sym)
 		if !ok {
 			audit.MissingMarketData += len(idxs)
 			continue
@@ -155,7 +160,12 @@ func prepareSimTrades(sorted []model.Trade, timeframe string, md MarketData) ([]
 				continue
 			}
 			c := candidates[ci]
-			initialRiskAmountCents := float64(c.riskTicks) * float64(c.trade.Qty) * tickValueCents
+			tickValueCents := executionTick(c.trade.FillTickValueCents, defaultTick)
+			initialRiskAmountCents := riskAmount(c.trade, c.riskTicks, tickValueCents)
+			var stopSlip int64
+			if c.trade.StopSlippageCents != nil {
+				stopSlip = *c.trade.StopSlippageCents
+			}
 			if initialRiskAmountCents == 0 {
 				// riskTicks > 0 guarantees this only if qty or tickValueCents
 				// is zero, which would make every R-multiple undefined.
@@ -187,8 +197,9 @@ func prepareSimTrades(sorted []model.Trade, timeframe string, md MarketData) ([]
 				initialRiskAmountCents: initialRiskAmountCents,
 				tickValueCents:         tickValueCents,
 				feesCents:              c.trade.FeesCents,
-				actualNetPnlCents:      c.trade.RealizedCents,
-				bars:                   priceWindows[j].Bars,
+				entryCostCents:         c.trade.EntryCostCents, stopSlippageCents: stopSlip,
+				actualNetPnlCents: c.trade.RealizedCents,
+				bars:              priceWindows[j].Bars,
 			}
 			resolvedCountBySymbol[sym]++
 		}
@@ -251,16 +262,53 @@ func targetTouched(side string, bar PriceBar, targetTicks int64) bool {
 	return bar.LowTicks <= targetTicks
 }
 
-// simulatedNetPnlCents computes the net PnL (after the trade's actual
-// persisted fees — see simTrade's fee-reuse convention) of closing t at
-// exitPriceTicks instead of its actual exit.
-func simulatedNetPnlCents(t simTrade, exitPriceTicks int64) int64 {
-	deltaTicks := exitPriceTicks - t.entryPriceTicks
-	if t.side == "short" {
-		deltaTicks = -deltaTicks
+// Only legacy or manually imported fills need today's contract metadata.
+func executionTick(recorded int64, fallback float64) float64 {
+	if recorded > 0 {
+		return float64(recorded)
 	}
-	grossCents := float64(deltaTicks) * float64(t.qty) * t.tickValueCents
-	return int64(math.Round(grossCents)) - t.feesCents
+	return fallback
+}
+
+// riskAmount prefers the actual cash at risk, including off-grid scale-ins.
+func riskAmount(t model.Trade, ticks int64, tickValue float64) float64 {
+	if t.InitialRiskCents != nil {
+		return float64(*t.InitialRiskCents)
+	}
+	return float64(ticks) * float64(t.Qty) * tickValue
+}
+
+func simulatedNetPnlCents(t simTrade, exitPriceTicks int64) int64 {
+	value := int64(math.Round(t.tickValueCents)) * t.qty
+	cost := t.entryPriceTicks * value
+	if t.entryCostCents != nil {
+		cost = *t.entryCostCents
+	}
+	gross := exitPriceTicks*value - cost
+	if t.side == "short" {
+		gross = -gross
+	}
+	return gross - t.feesCents
+}
+
+// Only a subsequent open is known to occur after entry. Resolve gaps before
+// range touches, then use stop-first for an unknowable two-sided crossing.
+func barrierFill(t simTrade, bar PriceBar, stop, target int64, hasTarget bool) (int64, bool) {
+	if bar.HasOpen && bar.Ts > t.entryTs {
+		if (t.side == "long" && bar.OpenTicks <= stop) || (t.side == "short" && bar.OpenTicks >= stop) {
+			return simulatedNetPnlCents(t, bar.OpenTicks) - t.stopSlippageCents, true
+		}
+		if hasTarget && ((t.side == "long" && bar.OpenTicks >= target) || (t.side == "short" && bar.OpenTicks <= target)) {
+			return simulatedNetPnlCents(t, bar.OpenTicks), true
+		}
+	}
+	if stopTouched(t.side, bar, stop) {
+		return simulatedNetPnlCents(t, stop) - t.stopSlippageCents, true
+	}
+	if hasTarget && targetTouched(t.side, bar, target) {
+		return simulatedNetPnlCents(t, target), true
+	}
+	return 0, false
 }
 
 // drawdownSeries computes the running peak-to-trough drawdown of values —

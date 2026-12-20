@@ -1,10 +1,12 @@
 package bars
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
 	"os"
 	"sort"
+	"sync"
 
 	"golang.org/x/sys/unix"
 )
@@ -14,8 +16,10 @@ import (
 // bytes via encoding/binary at precomputed column offsets — no eager
 // parse into Go structs, no allocation proportional to bar count.
 type BarFile struct {
-	header Header
-	data   []byte // the full mmap'd region, including the 24-byte header
+	digestOnce sync.Once
+	digest     string
+	header     Header
+	data       []byte // the full mmap'd region, including the 24-byte header
 
 	tsOff, openOff, highOff, lowOff, closeOff, volOff int
 
@@ -105,6 +109,13 @@ func newBarFile(data []byte) (*BarFile, error) {
 
 	bf.rollups = &rollups{}
 	return bf, nil
+}
+
+// ContentDigest identifies all mapped RBR1 columns, not just the clock or mtime.
+// Calculate only when enrolling or checking a study; reload creates a new map.
+func (f *BarFile) ContentDigest() string {
+	f.digestOnce.Do(func() { f.digest = fmt.Sprintf("sha256:%x", sha256.Sum256(f.data)) })
+	return f.digest
 }
 
 // Close unmaps the underlying file. Callers must not use the BarFile (or

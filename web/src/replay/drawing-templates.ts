@@ -136,7 +136,7 @@ function createTemplateId(now: number): string {
 }
 
 export function drawingAppearanceToTemplate(appearance: DrawingAppearance): DrawingTemplateAppearance {
-  const { id: _id, type: _type, locked: _locked, supportsExtend: _supportsExtend, coordinates: _coordinates, positionTickSize: _positionTickSize, positionPricePrecision: _positionPricePrecision, rangeVolume: _rangeVolume, rangeBarIntervalSeconds: _rangeBarIntervalSeconds, ...template } = appearance
+  const { id: _id, type: _type, locked: _locked, objectHidden: _hidden, supportsExtend: _supportsExtend, coordinates: _coordinates, positionTickSize: _positionTickSize, positionPricePrecision: _positionPricePrecision, positionBand: _positionBand, rangeVolume: _rangeVolume, rangeBarIntervalSeconds: _rangeBarIntervalSeconds, ...template } = appearance
   return template
 }
 

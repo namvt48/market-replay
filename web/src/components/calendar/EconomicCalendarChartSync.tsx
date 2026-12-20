@@ -40,13 +40,21 @@ function toMarkers(
  * into a request loop.
  */
 export function EconomicCalendarChartSync(): React.ReactNode {
-  const replay = useReplaySelector((snapshot) => ({ cursorTs: snapshot.cursorTs }))
+  const blind = useUiStore((state) => state.blindReplay)
+  // Unmount the publisher: abort both week requests and discard queued auto-pauses.
+  return blind ? null : <CalendarMarkerPublisher />
+}
+
+function CalendarMarkerPublisher(): React.ReactNode {
+  const replay = useReplaySelector((snapshot) => ({ cursorTs: snapshot.cursorTs, playing: snapshot.playing }))
   const { state: chartWorkspace } = useChartWorkspace()
   const chartTimezone = chartWorkspace.timezone ?? DEFAULT_CHART_TIMEZONE
   const calendarTimeZone = chartTimezoneQueryValue(chartTimezone)
   const intlContext = chartTimezoneIntlContext(chartTimezone)
   const importance = useUiStore((state) => state.calendarImportance)
   const country = useUiStore((state) => state.calendarCountry)
+  const newsAutoPause = useUiStore((state) => state.newsAutoPause)
+  const autoPausedEventIdRef = useRef<string | null>(null)
   const cursorRef = useRef(replay.cursorTs)
   cursorRef.current = replay.cursorTs
   const weekKey = economicCalendarWeekKey(
@@ -103,6 +111,33 @@ export function EconomicCalendarChartSync(): React.ReactNode {
   )
   useEffect(() => { replayEngine.setEconomicEventMarkers(markers) }, [markers])
   useEffect(() => () => replayEngine.setEconomicEventMarkers([]), [])
+
+  // Publish upcoming high-impact news within 6h to UI store + optional 5m auto-pause.
+  const upcomingHigh = useMemo(() => {
+    if (!replay.cursorTs) return null
+    const next = events.find(
+      (event) =>
+        event.importance === 'high' &&
+        event.ts > replay.cursorTs &&
+        event.ts - replay.cursorTs <= 6 * 3600,
+    )
+    return next ? { id: next.id, title: next.title, ts: next.ts, country: next.country } : null
+  }, [events, replay.cursorTs])
+
+  useEffect(() => {
+    useUiStore.getState().setUpcomingHighImpactEvent(upcomingHigh)
+  }, [upcomingHigh])
+
+  useEffect(() => () => useUiStore.getState().setUpcomingHighImpactEvent(null), [])
+
+  useEffect(() => {
+    if (!newsAutoPause || !replay.playing || !upcomingHigh || useUiStore.getState().blindReplay) return
+    const delta = upcomingHigh.ts - replay.cursorTs
+    if (delta > 0 && delta <= 300 && autoPausedEventIdRef.current !== upcomingHigh.id) {
+      autoPausedEventIdRef.current = upcomingHigh.id
+      replayEngine.pause()
+    }
+  }, [newsAutoPause, replay.cursorTs, replay.playing, upcomingHigh])
 
   return error ? <span className="sr-only" role="status">{error}</span> : null
 }

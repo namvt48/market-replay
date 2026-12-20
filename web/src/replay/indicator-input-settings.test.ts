@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { IndicatorDescriptor } from '../api/types'
+import { INDICATOR_INPUT_SETTINGS_STORAGE_KEY } from './retired-indicators'
 import {
-  INDICATOR_INPUT_SETTINGS_STORAGE_KEY,
   loadIndicatorInputs,
   mergeIndicatorInputs,
   saveIndicatorInputs,

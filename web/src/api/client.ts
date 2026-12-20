@@ -1,5 +1,8 @@
 import { localIndicatorCatalog, runLocalIndicator } from '../replay/local-indicator-engine'
+import catalog from '../replay/truevision/catalog.json'
+import { trueVisionHistory } from './truevision-history'
 import { z } from 'zod'
+import { marketSchema } from '../research/market-data'
 import { decodeBarFrame, type BarFrame } from './binary-frame'
 import type { CalendarEntry, ChartBarTicks, ClosedTrade, EconMeta, EconWeek, EconWeekQuery, IndicatorDescriptor, IndicatorRunResult, IndicatorInputValue, PersistedDrawing, PersistedDrawingTemplate, ReplaySession, SymbolMeta, Timeframe, WorkspaceSnapshotAck, WorkspaceSnapshotEnvelope } from './types'
 import { timeframeSchema } from '../replay/timeframe'
@@ -12,18 +15,26 @@ const symbolSchema = z.object({
   sessionTz: z.string(), rollRule: z.string(), commissionPerSide: z.number().nonnegative(),
   defaultSlippageTicks: z.number().int().nonnegative(), ranges: z.record(z.string(), rangeSchema),
 })
-const sessionSchema = z.object({
+export const sessionSchema = z.object({
   id: z.string(), name: z.string().default(''), symbol: z.string(), tf: timeframeSchema,
   startTs: z.number(), cursorTs: z.number(), equityCents: z.number(),
   status: z.enum(['active', 'paused', 'stopped']),
   kind: z.enum(['replay', 'eval', 'live']),
   config: z.record(z.string(), z.unknown()).nullable(), createdAt: z.number(), updatedAt: z.number(),
   deletedAt: z.number().optional(),
+  rewound: z.boolean().optional(),
+  sealed: z.boolean().optional(), studyPhase: z.string().optional(), initialBalanceCents: z.number().optional(),
+  gradedCount: z.number().int().nonnegative().optional(), tradeCount: z.number().int().nonnegative().optional(), wins: z.number().int().nonnegative().optional(),
+  netCents: z.number().int().optional(), winRate: z.number().min(0).max(1).optional(),
+  firstEntryTs: z.number().int().optional(), lastExitTs: z.number().int().optional(),
 })
-const tradeSchema = z.object({
+export const tradeSchema = z.object({
+  context: marketSchema.optional(),
+  ambiguous: z.boolean().optional(),
   id: z.string(), sessionId: z.string(), symbol: z.string(), side: z.enum(['long', 'short']),
   qty: z.number().int(), entryTs: z.number(), entryPriceTicks: z.number(), exitTs: z.number(),
   exitPriceTicks: z.number(), realizedCents: z.number(), feesCents: z.number(),
+  fillTickValueCents: z.number().int().optional(), entryCostCents: z.number().int().optional(), initialRiskCents: z.number().int().optional(), stopSlippageCents: z.number().int().optional(),
   mfeTicks: z.number(), maeTicks: z.number(), rMultiple: z.number().nullable(), createdAt: z.number(),
   initialStopTicks: z.number().int().nullable().default(null),
   initialTakeProfitTicks: z.number().int().nullable().default(null),
@@ -73,12 +84,12 @@ function abortError(): DOMException {
 function waitForRetry(delayMs: number, signal?: AbortSignal | null): Promise<void> {
   if (signal?.aborted) return Promise.reject(abortError())
   return new Promise((resolve, reject) => {
-    const timer = window.setTimeout(() => {
+    const timer = globalThis.setTimeout(() => {
       signal?.removeEventListener('abort', handleAbort)
       resolve()
     }, delayMs)
     const handleAbort = (): void => {
-      window.clearTimeout(timer)
+      globalThis.clearTimeout(timer)
       reject(abortError())
     }
     signal?.addEventListener('abort', handleAbort, { once: true })
@@ -111,7 +122,7 @@ async function checkedFetch(input: RequestInfo | URL, init?: RequestInit): Promi
       continue
     }
     const detail = await response.text().catch(() => '')
-    throw new Error(`${response.status} ${response.statusText}${detail ? ` — ${detail}` : ''}`)
+    throw Object.assign(new Error(`${response.status} ${response.statusText}${detail ? ` — ${detail}` : ''}`), { status: response.status })
   }
 }
 
@@ -140,12 +151,10 @@ export async function fetchChartBarsAt(
   to: number,
   signal?: AbortSignal,
   marketSession: MarketSession = 'eth',
-  indicatorWindow = false,
 ): Promise<ChartBarTicks[]> {
   const query = new URLSearchParams({
     symbol, tf, at: String(at), before: String(before), after: String(after), to: String(to), session: marketSession,
   })
-  if (indicatorWindow) query.set('indicatorWindow', '1')
   const response = await checkedFetch(`/api/v1/chart-bars/at?${query}`, { signal })
   return z.array(chartBarSchema).parse(await response.json()) as ChartBarTicks[]
 }
@@ -177,21 +186,61 @@ export async function fetchIndicators(signal?: AbortSignal): Promise<IndicatorDe
 }
 const indicatorBarsInFlight = new Map<AbortSignal | undefined, Map<string, Promise<ChartBarTicks[]>>>()
 
-function fetchIndicatorBarsAt(symbol: string, tf: Timeframe, at: number, signal?: AbortSignal): Promise<ChartBarTicks[]> {
+function sharedHistory(key: string, signal: AbortSignal | undefined, load: () => Promise<ChartBarTicks[]>): Promise<ChartBarTicks[]> {
+  if (signal?.aborted) return Promise.reject(abortError())
   let cursors = indicatorBarsInFlight.get(signal)
   if (!cursors) {
     cursors = new Map()
     indicatorBarsInFlight.set(signal, cursors)
   }
-  const key = JSON.stringify([symbol, tf, at])
   const cached = cursors.get(key)
   if (cached) return cached
-  const pending = fetchChartBarsAt(symbol, tf, at, 1500, 0, at, signal, 'eth', true).finally(() => {
-    if (cursors?.get(key) === pending) cursors.delete(key)
-    if (cursors?.size === 0) indicatorBarsInFlight.delete(signal)
-  })
+  const pending = load()
+    .finally(() => {
+      if (cursors?.get(key) === pending) cursors.delete(key)
+      if (cursors?.size === 0) indicatorBarsInFlight.delete(signal)
+    })
   cursors.set(key, pending)
   return pending
+}
+
+// Cache immutable historical pages briefly across playback ticks. Never keep
+// a forming candle or share an outstanding request across abort scopes.
+const completedPages = new Map<string, { expires: number; bars: ChartBarTicks[] }>()
+
+function historyPage(key: string, completed: boolean, signal: AbortSignal | undefined, load: () => Promise<ChartBarTicks[]>) {
+  const cached = completed && completedPages.get(key)
+  if (cached && cached.expires > Date.now()) return Promise.resolve(cached.bars)
+  return sharedHistory(key, signal, async () => {
+    const bars = await load()
+    if (completed) {
+      if (completedPages.size >= 32) completedPages.delete(completedPages.keys().next().value!)
+      completedPages.set(key, { expires: Date.now() + 30_000, bars })
+    }
+    return bars
+  })
+}
+
+function fetchIndicatorBarsAt(symbol: string, tf: Timeframe, at: number, count: number, session: MarketSession, signal?: AbortSignal, completed = false) {
+  const key = JSON.stringify([symbol, tf, at, count, session])
+  return historyPage(key, completed, signal, () => fetchChartBarsAt(symbol, tf, at, count, 0, at, signal, session)
+    .then(bars => bars.every(bar => bar.time <= at) ? bars : bars.filter(bar => bar.time <= at)))
+}
+
+function fetchMinutePage(symbol: string, from: number, to: number, completed: boolean, signal?: AbortSignal) {
+  const key = JSON.stringify([symbol, 'raw-minutes', from, to])
+  return historyPage(key, completed, signal, async () => {
+    const query = new URLSearchParams({ symbol, tf: '1m', from: String(from), to: String(to), limit: '10080' })
+    const response = await checkedFetch(`/api/v1/bars?${query}`, { signal })
+    if (response.headers.get('X-Bars-Truncated') === '1') throw new Error('Incomplete minute history page')
+    const frame = decodeBarFrame(await response.arrayBuffer())
+    const bars: ChartBarTicks[] = []
+    for (let i = 0; i < frame.count; ++i) {
+      const time = frame.ts[i]
+      if (time >= from && time <= to) bars.push({ time, openTicks: frame.open[i], highTicks: frame.high[i], lowTicks: frame.low[i], closeTicks: frame.close[i], volume: frame.volume[i] })
+    }
+    return bars
+  })
 }
 
 
@@ -203,8 +252,11 @@ export async function runIndicator(
   at: number,
   inputs: Record<string, IndicatorInputValue>,
   signal?: AbortSignal,
+  session: MarketSession = 'eth',
+  fineCursor?: boolean,
 ): Promise<IndicatorRunResult> {
   if (signal?.aborted) throw abortError()
+  if (!Object.hasOwn(catalog, script)) throw new Error(`Unknown local indicator: ${script}`)
   indicatorSymbols ??= fetchSymbols().catch((error: unknown) => {
     indicatorSymbols = undefined
     throw error
@@ -213,12 +265,11 @@ export async function runIndicator(
   if (signal?.aborted) throw abortError()
   const meta = symbols.find((item) => item.symbol === symbol)
   if (!meta) throw new Error(`Unknown symbol: ${symbol}`)
-  const bars = await fetchIndicatorBarsAt(symbol, tf, at, signal)
+  const history = await trueVisionHistory(meta, symbols, tf, script, at, inputs, session,
+    (name, frame, end, count, market, completed) => fetchIndicatorBarsAt(name, frame, end, count, market, signal, completed),
+    (name, from, end, completed) => fetchMinutePage(name, from, end, completed, signal), fineCursor ?? Boolean(meta.ranges['5s']))
   if (signal?.aborted) throw abortError()
-  const dailyBars = script === 'ipda-ranges' || script === 'im-duy'
-    ? await fetchChartBarsAt(symbol, '1d', at, 62, 0, at, signal)
-    : []
-  return runLocalIndicator(symbol, tf, script, bars.filter((bar) => bar.time <= at), inputs, meta.tickSize, meta.sessionTz, dailyBars, meta.kind === 'future', signal)
+  return runLocalIndicator({ script, context: { symbol, timeframe: tf, inputs, tickSize: meta.tickSize, ...history } }, signal)
 }
 
 export async function fetchWatchlist(): Promise<string[]> {
@@ -244,8 +295,8 @@ export async function createSession(
   return z.object({ id: z.string() }).parse(await response.json()).id
 }
 
-export async function fetchSessions(): Promise<ReplaySession[]> {
-  const response = await checkedFetch('/api/v1/sessions')
+export async function fetchSessions(options?: { summary?: boolean }): Promise<ReplaySession[]> {
+  const response = await checkedFetch(options?.summary ? '/api/v1/sessions?summary=true' : '/api/v1/sessions')
   return z.array(sessionSchema).parse(await response.json()) as ReplaySession[]
 }
 
@@ -262,7 +313,7 @@ export async function permanentlyDeleteSession(id: string): Promise<void> {
   await checkedFetch(`/api/v1/sessions/${encodeURIComponent(id)}/permanent`, { method: 'DELETE' })
 }
 
-export async function patchSession(id: string, patch: Partial<Pick<ReplaySession, 'name' | 'cursorTs' | 'equityCents' | 'status' | 'config'>>): Promise<void> {
+export async function patchSession(id: string, patch: Partial<Pick<ReplaySession, 'name' | 'cursorTs' | 'equityCents' | 'status' | 'config'>> & { rewindFromTs?: number; journalAppend?: { baseCount: number; afterId: string; trades: ClosedTrade[] } }): Promise<void> {
   await checkedFetch(`/api/v1/sessions/${encodeURIComponent(id)}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
   })
@@ -291,11 +342,10 @@ export async function fetchTrades(sessionId: string): Promise<ClosedTrade[]> {
  * panel and the database drifted apart permanently. Being idempotent also
  * means the caller needs no "already sent" bookkeeping.
  */
-export async function putTrades(sessionId: string, trades: ClosedTrade[]): Promise<ClosedTrade[]> {
-  const response = await checkedFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/trades`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(trades),
+export async function putTrades(sessionId: string, trades: ClosedTrade[]): Promise<void> {
+  await checkedFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/trades`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(trades),
   })
-  return z.array(tradeSchema).parse(await response.json()) as ClosedTrade[]
 }
 
 const journalImageMetaSchema = z.object({
@@ -316,11 +366,13 @@ export interface JournalImageMeta {
   createdAt: string
 }
 
-export async function uploadJournalImage(sessionId: string, file: File): Promise<string> {
+export async function uploadJournalImage(sessionId: string, file: File, timeline?: string): Promise<string> {
   const form = new FormData()
   form.append('image', file, file.name)
+  if (timeline) form.append('timeline', timeline)
   const response = await checkedFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/images`, {
     method: 'POST',
+    signal: timeline ? AbortSignal.timeout(15000) : undefined,
     body: form,
   })
   return z.object({ id: z.string() }).parse(await response.json()).id

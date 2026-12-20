@@ -1,25 +1,42 @@
-import { Archive, CalendarRange, Clock3, Crosshair, FileText, Lock, Settings2, Tags, X, type LucideIcon } from 'lucide-react'
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
+import { Archive, BookOpen, ChartCandlestick, FlaskConical, Keyboard, Palette, Play, Settings, Settings2, X } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { useWindowGeometry } from '../ui/use-window-geometry'
 import { createPortal } from 'react-dom'
 import type { SymbolMeta } from '../../api/types'
+import type { ChartSyncFlags } from '../../chart-workspace/types'
 import type { ChartTimezone } from '../../replay/chart-timezone'
+import { challengeRoute } from '../../research/challenge-guard'
+import { useUiStore } from '../../store/ui-store'
+import { settingsKeys, useSettingsFocus } from './settings-focus'
+import { DataSettings, Shortcuts } from './DataSettings'
 import { DeletedSessionsSettings } from './DeletedSessionsSettings'
 import { ExecutionSettings } from './ExecutionSettings'
+import { DevicePreferences, ResearchPreferences } from './Preferences'
 import { TagsSettings } from './TagsSettings'
-import { TemplatesSettings } from './TemplatesSettings'
+import { JournalSettings, TemplatesSettings } from './TemplatesSettings'
 import { TimezoneSettings } from './TimezoneSettings'
-import type { ChartSyncFlags } from '../../chart-workspace/types'
+import { ActiveChartSettings, ChartSynchronization, ReplaySettings } from './WorkspacePanels'
 
-type SettingsSection = 'charts' | 'timezone' | 'execution' | 'tags' | 'deleted' | 'templates'
-
-const NAV_ITEMS = [
-  { id: 'charts', label: 'Chart synchronization', description: 'Crosshair, range & zoom', icon: Crosshair },
-  { id: 'timezone', label: 'Timezone', description: 'Workspace clock', icon: Clock3 },
-  { id: 'execution', label: 'Spreads & commissions', description: 'Execution costs', icon: Settings2 },
-  { id: 'tags', label: 'Journal tags', description: 'Review taxonomy', icon: Tags },
-  { id: 'deleted', label: 'Deleted sessions', description: 'Restore or remove', icon: Archive },
-  { id: 'templates', label: 'Templates', description: 'Reusable journal notes', icon: FileText },
+const topics: Record<string,string> = {
+  General: 'ngôn ngữ khởi động language startup chung', Appearance: 'giao diện chủ đề màu theme font scale density zoom timeframe',
+  Chart: 'nến biểu đồ grid candle crosshair', Replay: 'phát lại speed step blind', Trading: 'giao dịch risk phí commission slippage',
+  Timezone: 'múi giờ', Journal: 'nhật ký', 'Journal tags': 'nhãn', Templates: 'mẫu', Shortcuts: 'phím tắt keyboard',
+  Research: 'nghiên cứu simulation', 'Data & Storage': 'dữ liệu lưu trữ backup export', 'Deleted sessions': 'thùng rác phiên', 'Chart synchronization': 'đồng bộ',
+}
+const sections = [
+  { name: 'General', icon: Settings, links: [] },
+  { name: 'Appearance', icon: Palette, links: [] },
+  { name: 'Chart', icon: ChartCandlestick, links: ['Chart synchronization', 'Timezone'] },
+  { name: 'Replay', icon: Play, links: [] },
+  { name: 'Trading', icon: Settings2, links: [] },
+  { name: 'Journal', icon: BookOpen, links: ['Journal tags', 'Templates'] },
+  { name: 'Research', icon: FlaskConical, links: [] },
+  { name: 'Shortcuts', icon: Keyboard, links: [] },
+  { name: 'Data & Storage', icon: Archive, links: ['Deleted sessions'] },
 ] as const
+
+type Group = (typeof sections)[number]
+type Page = Group['name'] | Group['links'][number]
 
 interface SettingsDialogProps {
   symbols: SymbolMeta[]
@@ -30,74 +47,75 @@ interface SettingsDialogProps {
   onClose: () => void
 }
 
-interface SyncControl {
-  flag: keyof ChartSyncFlags
-  label: string
-  description: string
-  icon: LucideIcon
-}
-
-const SYNC_CONTROLS: readonly SyncControl[] = [
-  { flag: 'crosshair', label: 'Crosshair', description: 'Share crosshair time and price across every chart.', icon: Crosshair },
-  { flag: 'dateRange', label: 'Date range', description: 'Keep every chart centered on the same visible dates.', icon: CalendarRange },
-  { flag: 'lockZoom', label: 'Zoom', description: 'Use the same horizontal zoom span on every chart.', icon: Lock },
-]
-
-function ChartSynchronizationSettings({ value, onChange }: { value: ChartSyncFlags; onChange: (syncFlags: Partial<ChartSyncFlags>) => void }): ReactElement {
-  return (
-    <section className="p-4 sm:p-6" aria-labelledby="chart-sync-title">
-      <h2 id="chart-sync-title" className="text-xl font-semibold tracking-tight text-ink">Chart synchronization</h2>
-      <p className="mt-2 max-w-2xl text-ui-body leading-5 text-muted">Choose which interactions stay linked across the workspace. Each setting applies immediately.</p>
-      <div className="mt-6 divide-y divide-line border-y border-line">
-        {SYNC_CONTROLS.map(({ flag, label, description, icon: Icon }) => (
-          <div key={flag} className="flex min-h-16 items-center gap-3 py-3">
-            <span className={`grid size-9 shrink-0 place-items-center rounded-control bg-surface-3 ${value[flag] ? 'text-active-bright' : 'text-muted'}`}><Icon size={16} /></span>
-            <div className="min-w-0 flex-1"><h3 className="text-ui-body font-semibold text-ink">{label}</h3><p className="mt-0.5 text-ui-meta leading-4 text-dim">{description}</p></div>
-            <button type="button" role="switch" aria-label={`Sync ${label.toLowerCase()} across charts`} aria-checked={value[flag]} onClick={() => onChange({ [flag]: !value[flag] })} className="group relative h-7 w-12 shrink-0 rounded-full bg-surface-3 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-active aria-checked:bg-active"><span className="absolute left-1 top-1 size-5 rounded-full bg-white transition-transform group-aria-checked:translate-x-5" /></button>
-          </div>
-        ))}
-      </div>
-    </section>
+function Navigation({ page, select }: { page: Page; select: (page: Page) => void }) {
+  const [term, setTerm] = useState('')
+  const match = (name: string) => (name + ' ' + (topics[name] ?? '')).toLowerCase().includes(term.toLowerCase().trim())
+  const button = (name: Page, icon?: ReactNode) => match(name) && (
+    <button key={name} type="button" onClick={() => select(name)} aria-current={page === name ? 'page' : undefined}
+      className={'flex min-h-(--ui-row) w-full items-center gap-3 whitespace-nowrap rounded-control px-3 text-left text-muted hover:bg-surface-2 hover:text-ink aria-[current=page]:bg-[var(--ui-selection)] aria-[current=page]:text-active-bright ' +
+        (icon ? 'text-ui-control font-medium' : 'text-ui-table md:min-h-(--ui-button) md:pl-10')}>
+      {icon}{name}
+    </button>
   )
+  return <nav aria-label="Settings sections" className="flex shrink-0 gap-1 overflow-auto border-b border-line bg-surface-0 p-2 md:w-60 md:flex-col md:border-r md:border-b-0">
+    <input type="search" aria-label="Search settings" className="field-input min-w-32" placeholder="Search settings" value={term} onChange={e=>setTerm(e.target.value)} />
+    {!sections.some(s=>match(s.name)||s.links.some(match)) && <p className="p-2 text-muted">No matches. Try chart or risk.</p>}
+    {sections.map(({ name, icon: Icon, links }) => <div key={name} className="flex shrink-0 empty:hidden md:block">
+      {button(name, <Icon size={16} aria-hidden="true" />)}
+      {links.map(link => button(link))}
+    </div>)}
+  </nav>
 }
 
-function trapFocus(event: KeyboardEvent<HTMLDivElement>): void {
-  if (event.key !== 'Tab') return
-  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]')]
-  if (items.length === 0) return
-  const first = items[0]
-  const last = items.at(-1)
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+function Panel({ page, props }: { page: Page; props: SettingsDialogProps }) {
+  const blind = useUiStore(state => state.blindReplay)
+  switch (page) {
+    case 'General': return <DevicePreferences key={page} general />
+    case 'Appearance': return <DevicePreferences key={page} general={false} />
+    case 'Chart': return <ActiveChartSettings />
+    case 'Chart synchronization': return <ChartSynchronization value={props.syncFlags} change={props.onSyncFlagsChange} />
+    case 'Timezone': return <TimezoneSettings value={props.timezone} onChange={props.onTimezoneChange} />
+    case 'Replay': return <ReplaySettings />
+    case 'Trading': return <ExecutionSettings symbols={props.symbols} />
+    case 'Journal': return <JournalSettings />
+    case 'Journal tags': return <TagsSettings />
+    case 'Templates': return <TemplatesSettings />
+    case 'Research': return <ResearchPreferences />
+    case 'Shortcuts': return <Shortcuts />
+    case 'Data & Storage': return <DataSettings symbols={props.symbols} blind={blind || challengeRoute} />
+    case 'Deleted sessions': return blind || challengeRoute
+      ? <p role="status" className="p-6 text-ui-body text-muted">Session archives are hidden during Blind Replay.</p>
+      : <DeletedSessionsSettings />
+  }
 }
 
-export function SettingsDialog({ symbols, timezone, onTimezoneChange, syncFlags, onSyncFlagsChange, onClose }: SettingsDialogProps): ReactElement {
-  const [section, setSection] = useState<SettingsSection>('execution')
-  const dialogRef = useRef<HTMLDivElement>(null)
-  useEffect(() => { dialogRef.current?.focus() }, [])
-
+export function SettingsDialog(props: SettingsDialogProps) {
+  const [page, setPage] = useState<Page>('Trading')
+  const ref = useSettingsFocus()
+  useWindowGeometry(ref, 'settings')
+  const leave = (next?: Page) => {
+    if (next === page) return
+    if (ref.current?.querySelector('[data-unsaved="true"]') && !window.confirm('Discard unsaved changes to ' + page + '?')) return
+    if (next) setPage(next)
+    else props.onClose()
+  }
   return createPortal(
-    <div className="fixed inset-0 z-[130] flex items-end justify-center bg-black/70 sm:items-center sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="workspace-settings-title" tabIndex={-1} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); onClose(); return }; trapFocus(event) }} className="flex h-[96dvh] w-full flex-col overflow-hidden rounded-t-panel border border-line-strong bg-[#101114] shadow-overlay outline-none sm:h-[min(54rem,calc(100dvh-2rem))] sm:w-[min(88rem,calc(100vw-2rem))] sm:rounded-panel">
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-4 sm:px-5">
-          <div className="flex min-w-0 items-center gap-3"><span className="grid size-8 shrink-0 place-items-center rounded-control bg-surface-3 text-ink"><Settings2 size={16} /></span><div className="min-w-0"><h1 id="workspace-settings-title" className="text-ui-title font-semibold text-ink">Workspace settings</h1><p className="truncate text-ui-meta text-dim">Timezone, replay costs, journal structure and session archive</p></div></div>
-          <button type="button" onClick={onClose} className="tool-button" aria-label="Close workspace settings"><X size={17} /></button>
+    <div className="fixed inset-0 z-[130] grid place-items-center bg-[var(--ui-overlay)] sm:p-4"
+      onMouseDown={event => { if (event.target === event.currentTarget) leave() }}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby="workspace-settings-title" tabIndex={-1}
+        onKeyDown={event => settingsKeys(event, leave)}
+        className="flex h-[100dvh] w-full max-w-[72rem] flex-col overflow-hidden border border-line-strong bg-surface-1 text-ink shadow-overlay outline-none sm:h-[min(48rem,calc(100dvh-2rem))] sm:rounded-panel">
+        <header className="flex min-h-(--ui-panel) shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2">
+          <h1 id="workspace-settings-title" className="text-ui-title font-semibold">Workspace settings</h1>
+          <button type="button" onClick={() => leave()} className="tool-button" aria-label="Close workspace settings"><X size={18} /></button>
         </header>
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <nav aria-label="Settings sections" className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-surface-0/55 p-2 [scrollbar-width:none] md:w-64 md:flex-col md:overflow-visible md:border-b-0 md:border-r md:p-3">
-            {NAV_ITEMS.map((item) => { const Icon = item.icon; return <button key={item.id} type="button" onClick={() => setSection(item.id)} aria-current={section === item.id ? 'page' : undefined} className="flex min-h-11 shrink-0 items-center gap-3 rounded-control px-3 text-left text-ui-body text-muted transition-colors hover:bg-surface-2 hover:text-ink aria-[current=page]:bg-surface-3 aria-[current=page]:text-ink md:w-full"><Icon size={16} className={section === item.id ? 'text-active-bright' : 'text-dim'} /><span><strong className="block whitespace-nowrap font-medium">{item.label}</strong><small className="hidden text-ui-meta font-normal text-dim md:block">{item.description}</small></span></button> })}
-          </nav>
-          <main className="min-h-0 flex-1 overflow-y-auto bg-[#121316]" id={`settings-panel-${section}`} role="tabpanel">
-            {section === 'charts' ? <ChartSynchronizationSettings value={syncFlags} onChange={onSyncFlagsChange} /> : null}
-            {section === 'timezone' ? <TimezoneSettings value={timezone} onChange={onTimezoneChange} /> : null}
-            {section === 'execution' ? <ExecutionSettings symbols={symbols} /> : null}
-            {section === 'tags' ? <TagsSettings /> : null}
-            {section === 'deleted' ? <DeletedSessionsSettings /> : null}
-            {section === 'templates' ? <TemplatesSettings /> : null}
-          </main>
+          <Navigation page={page} select={leave} />
+          <div key={page} role="region" aria-label={page} tabIndex={0} className="min-h-0 min-w-0 flex-1 overflow-auto focus-visible:outline-offset-[-2px]">
+            <Panel page={page} props={props} />
+          </div>
         </div>
       </div>
-    </div>,
-    document.body,
+    </div>, document.body,
   )
 }

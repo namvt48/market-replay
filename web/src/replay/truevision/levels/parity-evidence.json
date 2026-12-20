@@ -1,0 +1,393 @@
+{
+  "scope": "21 Levels and Time chart studies. Source formulas and draw primitives compared at frozen cursors; this is not a claim of screen-pixel equality, matching profile feeds, or proof of all option combinations.",
+  "ids": [
+    "TV_IB",
+    "TV_PLAN",
+    "TV_DAILY",
+    "TV_SESSIONS",
+    "TV_TIMER",
+    "TV_REACT",
+    "DC_SWING",
+    "DC_FVG",
+    "DC_GAPS",
+    "DC_IMPORTANT",
+    "DC_PML",
+    "DC_PIVOT",
+    "DC_SESSMARK",
+    "DC_CONFL",
+    "DC_ABS",
+    "TV_QT",
+    "TV_CLS",
+    "TV_CLSNY",
+    "TV_ER",
+    "TV_SSMT",
+    "TV_OFPLAN"
+  ],
+  "sourceArchive": "TrueVision-NQ-131-orderflow-alerts-verified",
+  "sourceSha256": {
+    "source/app.js": "9fd22be3855255b6d35680ae25cf47318a7b3f7e62f2fb543ba2092a61b87544",
+    "source/atas.js": "18920b8cf18e43b9e2e742235f75adb4892187f0bdabda14306f79830efa0362",
+    "source/deep.js": "9cf63899a8d18ae124b6efe955b1fa39e390871b9ce608369e9b77891f5597e7",
+    "source/draw2.js": "2bccfcd6d800448c3fce61a5c0f326c2a82af71f43f1c1f82124480c29f0284f",
+    "source/ixr.js": "82ac7292bf93208979c897f2c6bf71c2c07675b7a8f746251aff07b86168eef9",
+    "source/ofplan.js": "5fa07e0aa9a594b739ed543a9c1427776e066cf323989038538ff247c351efcd",
+    "source/orderflow2.js": "8b412432d90f505a435fd919ece16010fedef18ef3b804f4d3ca0a6ee8b9e5b0",
+    "source/qt.js": "f0152e9d2bb30b3fc70f7d55ccb7d49faf28ad5ccde51601525d0fcba57c1620",
+    "source/replay2.js": "b4884ec3db8e31c337e7e173a4210ec3a83357525ab130c6d609bc41a6f5596a",
+    "source/studies.js": "c7729e7ab57064e833ee26aba5cddf292e8e51d042a82e2534548c393d48636a",
+    "verification/price-results.json": "b5fa0a273d307b3392d8d0ecdb3f1fbf050a2e40879a4938f25fb5b115d5d05f",
+    "verification/time-results.json": "331888012dd3e196e53ddfc47609c95f4ac7ae655546aad6458ed5a7e928879d",
+    "CATALOG.vi.md": "1f026fbb51525035d50c9cc1b15980f9cf09ea2e2fee86256c7696b11f2e07da"
+  },
+  "fixture": {
+    "file": "market.fixture.json",
+    "sha256": "e3a1af7065edfb45e1172e5e00b5c8c0274e51e4e741be5bb39ca147fd9f3e13",
+    "columns": [
+      "epochSeconds",
+      "open",
+      "high",
+      "low",
+      "close",
+      "volume"
+    ],
+    "nqDec2": "41 chart minute bars: 2026-12-02 09:30–10:10 New York inclusive.",
+    "localDec2": "Independent 41-bar local NQ RTH window at identical timestamps. Four OHLCV rows differ; all highs and lows match.",
+    "nqDec3": "396 chart minutes: six-bar warm-up followed by the complete 390-bar 2026-12-03 RTH session."
+  },
+  "sourceReplay": {
+    "method": "Isolated numerical source spans and vetted canvas draw routines with explicit data/axes, no remote page execution. Deep.js lines 429–435 / 459–467, atas.js 131–136 exact original/source-derived result comparison by full array, original field order.",
+    "captureSha256": {
+      "truevision": "036b5dd11c3dafd21ce383935b48481933b494b5976f02a864776c6b68229f0f",
+      "local": "6fb6cc0e93753dcb194e04730a7d1d4502fd5c10da8b10b297122e74c2d101fb"
+    },
+    "cut": 1796224200,
+    "fullWindow": {
+      "truevision": {
+        "bars": 3729,
+        "from": 1795993200,
+        "to": 1796224200,
+        "ohlcvDigest": "c39eafc637e67a36280918e31aafb31541985018893af1c006cd089e7fc0c30f",
+        "series": {
+          "TV_IB": {
+            "t0": 1796221800,
+            "hi": 27553,
+            "lo": 27290.5,
+            "prev": false
+          },
+          "DC_FVG": {
+            "count": 853,
+            "open": 14,
+            "sha256": "4c8c30f461e09a07fd76f841ffc586fc663f932364e866a559e38d8a66afc279"
+          },
+          "DC_SWING": {
+            "count": 951,
+            "open": 42,
+            "sha256": "bf86293119c99af3fe11d2842eaf3a5bad33c3f707c389c342d539ef78e2568c"
+          }
+        }
+      },
+      "local": {
+        "bars": 3731,
+        "from": 1795993200,
+        "to": 1796224200,
+        "ohlcvDigest": "1a178517e5eb46b5cf56dbac25a625c289655cf124b65feb713bf9e55a3a701e",
+        "series": {
+          "TV_IB": {
+            "t0": 1796221800,
+            "hi": 27553,
+            "lo": 27290.5,
+            "prev": false
+          },
+          "DC_FVG": {
+            "count": 853,
+            "open": 14,
+            "sha256": "486b392dfb93b0ceb4e8b2decf25acd71db3b2c56f1c42e7d79321a8e9b4dadd"
+          },
+          "DC_SWING": {
+            "count": 951,
+            "open": 42,
+            "sha256": "55a071bc9c64e19a644ae56b6da9c45273b504f90a48fc6fba3ba7489478e8d4"
+          }
+        }
+      }
+    },
+    "signalsNormalizedToUnixSeconds": {
+      "truevision": {
+        "DC_FVG": {
+          "all": "48038af86b1bec8a30abbd778b9dba99a60f5f1be1ed1c35a4a79d8fd7fe072f",
+          "open": "7252cd02484ea834e78c44bc98a3566a809783dcf88d4076016d6a9511d9f9c7"
+        },
+        "DC_SWING": {
+          "all": "4275ee41eaf3d7a64578c062a055d06f569c08df189068a31489cc239e2a67ca",
+          "open": "4d186e935cc2dc58aac433bb1e5729a7ef47167e6667acc197e492ba10059849"
+        }
+      },
+      "local": {
+        "DC_FVG": {
+          "all": "48038af86b1bec8a30abbd778b9dba99a60f5f1be1ed1c35a4a79d8fd7fe072f",
+          "open": "7252cd02484ea834e78c44bc98a3566a809783dcf88d4076016d6a9511d9f9c7"
+        },
+        "DC_SWING": {
+          "all": "4275ee41eaf3d7a64578c062a055d06f569c08df189068a31489cc239e2a67ca",
+          "open": "4d186e935cc2dc58aac433bb1e5729a7ef47167e6667acc197e492ba10059849"
+        }
+      }
+    },
+    "localExtraTimes": [
+      1796135700,
+      1796135760
+    ],
+    "interpretation": "All source/port arrays matched on the same input. Across the two actual feeds, full timestamp-normalized FVG and swing arrays also match, while raw index-based hashes differ because local contains two additional minutes. IB 27290.50–27553.00, midpoint 27421.75 in both. DOM legend 26883.00–27306.75 is not the as-of-cursor drawing."
+  },
+  "partialOrderflow": {
+    "method": "Isolated ofplan.js:6–86,89,96–211 against corresponding local port. Closed session OHLC reconstructed separately from each full-window minute feed; two closed days, no source ETH session profiles, no footprint, no GEX. A 14-vs-15 zone difference between feeds is real even though each port matches its own source oracle.",
+    "byFeed": {
+      "truevision": {
+        "closedDays": 2,
+        "lastClosed": {
+          "t": 1796079600,
+          "eth": {
+            "o": 27081.5,
+            "h": 27613.25,
+            "l": 27036.75,
+            "c": 27545
+          },
+          "ovn": {
+            "o": 27081.5,
+            "h": 27421.75,
+            "l": 27036.75,
+            "c": 27218
+          },
+          "rth": {
+            "o": 27217.5,
+            "h": 27613.25,
+            "l": 27140.5,
+            "c": 27572.25
+          }
+        },
+        "zones": [
+          [
+            27613.25,
+            27613.25,
+            3,
+            "C"
+          ],
+          [
+            27572.25,
+            27572.25,
+            2,
+            "ĐƠN"
+          ],
+          [
+            27544.25,
+            27545,
+            4,
+            "C"
+          ],
+          [
+            27521,
+            27521,
+            2,
+            "R"
+          ],
+          [
+            27473,
+            27481,
+            5,
+            "C"
+          ],
+          [
+            27439,
+            27439,
+            1,
+            "ĐƠN"
+          ],
+          [
+            27382,
+            27382,
+            1,
+            "ĐƠN"
+          ],
+          [
+            27365,
+            27365,
+            1,
+            "ĐƠN"
+          ],
+          [
+            27294,
+            27294,
+            1,
+            "ĐƠN"
+          ],
+          [
+            27252,
+            27252,
+            1,
+            "ĐƠN"
+          ],
+          [
+            27224,
+            27233.75,
+            3,
+            "R"
+          ],
+          [
+            27177.5,
+            27177.5,
+            2,
+            "ĐƠN"
+          ],
+          [
+            27140.5,
+            27140.5,
+            2,
+            "TK"
+          ],
+          [
+            27070,
+            27070,
+            1,
+            "ĐƠN"
+          ]
+        ],
+        "error": null
+      },
+      "local": {
+        "closedDays": 2,
+        "lastClosed": {
+          "t": 1796079600,
+          "eth": {
+            "o": 27081.5,
+            "h": 27613.25,
+            "l": 27036.75,
+            "c": 27545
+          },
+          "ovn": {
+            "o": 27081.5,
+            "h": 27421.75,
+            "l": 27036.75,
+            "c": 27218
+          },
+          "rth": {
+            "o": 27217.5,
+            "h": 27613.25,
+            "l": 27140.5,
+            "c": 27572.5
+          }
+        },
+        "zones": [
+          [
+            27613.25,
+            27613.25,
+            3,
+            "C"
+          ],
+          [
+            27572.5,
+            27572.5,
+            2,
+            "ĐƠN"
+          ],
+          [
+            27544.25,
+            27545,
+            4,
+            "C"
+          ],
+          [
+            27521,
+            27521,
+            2,
+            "R"
+          ],
+          [
+            27473,
+            27481,
+            5,
+            "C"
+          ],
+          [
+            27439,
+            27439,
+            1,
+            "ĐƠN"
+          ],
+          [
+            27382,
+            27382,
+            1,
+            "ĐƠN"
+          ],
+          [
+            27365,
+            27365,
+            1,
+            "ĐƠN"
+          ],
+          [
+            27294,
+            27294,
+            1,
+            "ĐƠN"
+          ],
+          [
+            27252,
+            27252,
+            1,
+            "ĐƠN"
+          ],
+          [
+            27233.75,
+            27233.75,
+            1,
+            "TK"
+          ],
+          [
+            27217,
+            27217,
+            2,
+            "R"
+          ],
+          [
+            27177.5,
+            27177.5,
+            2,
+            "ĐƠN"
+          ],
+          [
+            27140.5,
+            27140.5,
+            2,
+            "TK"
+          ],
+          [
+            27070,
+            27070,
+            1,
+            "ĐƠN"
+          ]
+        ],
+        "error": null
+      }
+    }
+  },
+  "scopeChecks": {
+    "fvg": "Dec 3 RTH: 91 gaps / 81 full fills, versus 92 / 82 with six preceding ETH minutes. In both modes the pivot is drawn on the middle bar but becomes knowable only after the third.",
+    "calendars": "Archived 2340-bar time axis: QT 36 / 143 / 6 cells for default / all rows / active only. CLS Berlin: 9 boxes and 14 marks. CLS NY: 10 boxes and 10 marks. DST mismatch and chart-zone conversion use deterministic calendar controls, not actual settlement events.",
+    "supplemental": "Synthetic source-shaped day profiles, historical VIX closes and ES peer bars on real NQ price windows test feed-specific algorithms without claiming to reproduce a real VIX/ES or published profile feed.",
+    "render": "Code-level paint recorder captures text and logical bar geometry; source Daily Lines, pivots, movement bands, scored-plan hover, sessions/markers, non-retroactive confirmed reactions, and wall-clock timer have scoped assertions."
+  },
+  "limits": [
+    "Calendar placement offers separate panes above or below price (64px initially), or top/bottom strips on the price chart. See reports/truevision-nq/remaining-visual for the native reference; screenshots across providers are not pixel-equivalence evidence.",
+    "Historical VIX data is required for TV_ER. Current VIX is never substituted for a missing 16:15 NY daily close.",
+    "SSMT requires the paired ES/NQ minute stream. Session profile/footprint values are not inferred from NQ OHLC where the original depends on those fields.",
+    "TV_OFPLAN uses the original per-bar OHLCV distribution only in branches in which the source itself falls back to it. Without historical day.prof, composite, weekly and prior-ETH volume profile evidence is unavailable. Current GEX is never injected in replay.",
+    "Independent data vendors can yield different grades/bands even when source code matches. Local candle history is bounded; the matching comparison is specific to the input and cursor."
+  ],
+  "verification": {
+    "command": "cd web && ./node_modules/.bin/vitest run src/replay/truevision/levels/levels.test.ts",
+    "result": "14 passed",
+    "typecheck": "Strict targeted TypeScript check (allowJs, bundler, ES2023, noEmit): exit 0."
+  }
+}

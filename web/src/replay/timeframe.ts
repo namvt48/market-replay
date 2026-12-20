@@ -23,7 +23,7 @@ export function parseTimeframe(input: string): ParsedTimeframe | null {
   if (unit === 's' && (multiplier % 5 !== 0 || multiplier > 55)) return null
   if (unit === 'm' && multiplier > 1440) return null
   if (unit === 'h' && multiplier > 12) return null
-  if (unit === 'd' && multiplier !== 1) return null
+  if (unit === 'd' && multiplier > 365) return null
   if (unit === 'w' && multiplier > 52) return null
   if (unit === 'M' && multiplier > 12) return null
   if (unit === 'm' && multiplier % 60 === 0 && multiplier <= 720) {
@@ -35,7 +35,7 @@ export function parseTimeframe(input: string): ParsedTimeframe | null {
     multiplier,
     unit,
     seconds: multiplier * (unit === 's' ? 1 : unit === 'm' ? 60 : unit === 'h' ? 3600 : unit === 'd' ? 86400 : unit === 'w' ? 604800 : 2_592_000),
-    isSessionDaily: unit === 'd',
+    isSessionDaily: unit === 'd' && multiplier === 1,
   }
 }
 
@@ -69,7 +69,7 @@ export function availableReplayStepTimeframes(minimumTimeframe: Timeframe): Repl
 export const timeframeSchema = z.string().transform((input, context): Timeframe => {
   const normalized = normalizeTimeframe(input)
   if (!normalized) {
-    context.addIssue({ code: 'custom', message: 'Use 5–55s (multiple of 5), 1–1440m, 1–12h, 1d, 1–52w, or 1–12M' })
+    context.addIssue({ code: 'custom', message: 'Use 5–55s (multiple of 5), 1–1440m, 1–12h, 1–365d, 1–52w, or 1–12M' })
     return z.NEVER
   }
   return normalized

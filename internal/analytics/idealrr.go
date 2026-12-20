@@ -30,6 +30,8 @@ type MarketData interface {
 // trade's [EntryTs, ExitTs] window bar-by-bar for stop/target simulation.
 type PriceBar struct {
 	Ts                  int64
+	OpenTicks           int64
+	HasOpen             bool
 	HighTicks, LowTicks int64
 }
 
@@ -87,7 +89,7 @@ func computeIdealRR(stats []*tradeStat, timeframe string, md MarketData) {
 	}
 
 	for _, sym := range symbolOrder {
-		tickValueCents, ok := md.TickValueCents(sym)
+		defaultTick, ok := md.TickValueCents(sym)
 		if !ok {
 			continue
 		}
@@ -96,7 +98,10 @@ func computeIdealRR(stats []*tradeStat, timeframe string, md MarketData) {
 		var windows []TimeWindow
 		for _, i := range bySymbol[sym] {
 			st := stats[i]
-			st.initialRiskAmountCents = float64(st.riskTicks) * float64(st.qty) * tickValueCents
+			tickValueCents := executionTick(st.fillTickValueCents, defaultTick)
+			if st.initialRiskAmountCents == 0 {
+				st.initialRiskAmountCents = float64(st.riskTicks) * float64(st.qty) * tickValueCents
+			}
 			if st.initialRiskAmountCents == 0 {
 				// riskTicks > 0 guarantees this only if qty or tickValueCents
 				// is zero, which would make every R-multiple undefined; treat
@@ -122,13 +127,16 @@ func computeIdealRR(stats []*tradeStat, timeframe string, md MarketData) {
 				continue
 			}
 			st := stats[i]
-			var excursionTicks int64
-			if st.side == "long" {
-				excursionTicks = ext.HighTicks - st.entryPriceTicks
-			} else {
-				excursionTicks = st.entryPriceTicks - ext.LowTicks
+			unit := executionTick(st.fillTickValueCents, defaultTick) * float64(st.qty)
+			cost := float64(st.entryPriceTicks) * unit
+			if st.entryCostCents != nil {
+				cost = float64(*st.entryCostCents)
 			}
-			st.idealR = float64(excursionTicks) * tickValueCents * float64(st.qty) / st.initialRiskAmountCents
+			excursion := float64(ext.HighTicks)*unit - cost
+			if st.side == "short" {
+				excursion = cost - float64(ext.LowTicks)*unit
+			}
+			st.idealR = excursion / st.initialRiskAmountCents
 			st.idealValid = true
 		}
 	}

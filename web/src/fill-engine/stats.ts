@@ -2,6 +2,7 @@ import type { EngineTrade } from './types'
 
 export interface TradeStats {
   trades: number
+  ambiguousTrades?: number
   winRate: number
   netCents: number
   expectancyCents: number
@@ -10,9 +11,7 @@ export interface TradeStats {
 }
 
 export function calculateTradeStats(trades: EngineTrade[]): TradeStats {
-  if (trades.length === 0) {
-    return { trades: 0, winRate: 0, netCents: 0, expectancyCents: 0, averageR: null, profitFactor: null }
-  }
+  let ambiguousTrades = 0
   let wins = 0
   let netCents = 0
   let grossProfit = 0
@@ -20,6 +19,7 @@ export function calculateTradeStats(trades: EngineTrade[]): TradeStats {
   let rTotal = 0
   let rCount = 0
   for (const trade of trades) {
+    if (trade.ambiguous) ambiguousTrades += 1
     netCents += trade.realizedCents
     if (trade.realizedCents > 0) {
       wins += 1
@@ -27,16 +27,17 @@ export function calculateTradeStats(trades: EngineTrade[]): TradeStats {
     } else {
       grossLoss += Math.abs(trade.realizedCents)
     }
-    if (trade.rMultiple !== null) {
+    if (trade.rMultiple !== null && Number.isFinite(trade.rMultiple)) {
       rTotal += trade.rMultiple
       rCount += 1
     }
   }
   return {
     trades: trades.length,
-    winRate: wins / trades.length,
+    ambiguousTrades,
+    winRate: trades.length ? wins / trades.length : 0,
     netCents,
-    expectancyCents: netCents / trades.length,
+    expectancyCents: trades.length ? netCents / trades.length : 0,
     averageR: rCount > 0 ? rTotal / rCount : null,
     profitFactor: grossLoss > 0 ? grossProfit / grossLoss : null,
   }

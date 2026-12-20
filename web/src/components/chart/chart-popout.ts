@@ -4,6 +4,11 @@ export interface ChartPopoutTarget {
 }
 
 function copyWorkspaceHead(targetDocument: Document): void {
+  // A detached about:blank document needs the same asset base as the parent
+  // for relative font and stylesheet URLs, including in the dev server.
+  const base = targetDocument.createElement('base')
+  base.href = document.baseURI
+  targetDocument.head.append(base)
   const viewport = targetDocument.createElement('meta')
   viewport.name = 'viewport'
   viewport.content = 'width=device-width, initial-scale=1'

@@ -97,7 +97,7 @@ function regularSessionBucket(timestamp: number, context: BucketContext): Sessio
 
 function calendarBucket(timestamp: number, context: BucketContext): SessionBucket {
   const { parsed, symbol } = context
-  if (!parsed || (parsed.unit !== 'w' && parsed.unit !== 'M')) return sessionBucket(timestamp, symbol, context.sessionKeyPrefix)
+  if (!parsed) throw new Error(`Unsupported timeframe: ${context.timeframe}`)
   const session = context.marketSession === 'rth'
     ? regularSessionBucket(timestamp, context)
     : sessionBucket(timestamp, symbol, context.sessionKeyPrefix)
@@ -106,7 +106,12 @@ function calendarBucket(timestamp: number, context: BucketContext): SessionBucke
   if (cached) return cached
 
   const date = new Date(`${session.key}T12:00:00Z`)
-  if (parsed.unit === 'w') {
+  if (parsed.unit === 'd') {
+    // Anchor on the civil trading date, not elapsed seconds since a local
+    // midnight. Partial pages and sessions across DST must agree with Go.
+    const epochDay = Math.floor(date.getTime() / 86_400_000)
+    date.setTime(Math.floor(epochDay / parsed.multiplier) * parsed.multiplier * 86_400_000)
+  } else if (parsed.unit === 'w') {
     const daysFromMonday = (date.getUTCDay() + 6) % 7
     date.setUTCDate(date.getUTCDate() - daysFromMonday)
     const anchorDays = Math.floor(Date.UTC(1970, 0, 5) / 86_400_000)
@@ -169,7 +174,7 @@ function bucketContext(timeframe: Timeframe, symbol: SymbolMeta, marketSession: 
     parsed,
     timeframe,
     symbol,
-    mode: parsed?.isSessionDaily ? 'session' : parsed?.unit === 'w' || parsed?.unit === 'M' ? 'calendar' : 'fixed',
+    mode: parsed?.isSessionDaily ? 'session' : parsed && ['d', 'w', 'M'].includes(parsed.unit) ? 'calendar' : 'fixed',
     // 0 when the timeframe is unparseable, so bucketFor still raises through
     // timeframeSeconds on the first bar rather than from a constructor that
     // may never be pushed to.
@@ -191,24 +196,23 @@ function bucketFor(bar: Bar1m, context: BucketContext): DisplayBucket {
 }
 
 export class DisplayAggregator {
-  private currentKey: string | number | null = null
   private current: DisplayBar | null = null
 
   private readonly context: BucketContext
   private readonly tickSize: number
 
-  constructor(timeframe: Timeframe, symbol: SymbolMeta, tickSize: number, marketSession: MarketSession = 'eth') {
+  constructor(timeframe: Timeframe, symbol: SymbolMeta, tickSize: number, marketSession: MarketSession = 'eth', seed?: DisplayBar) {
     this.context = bucketContext(timeframe, symbol, marketSession)
     this.tickSize = tickSize
+    if (seed) this.current = { ...seed }
   }
 
   push(bar: Bar1m): { closed: DisplayBar | null; forming: DisplayBar } {
     const bucket = bucketFor(bar, this.context)
     const price = (ticks: number): number => ticks * this.tickSize
     let closed: DisplayBar | null = null
-    if (this.currentKey !== bucket.key || !this.current) {
+    if (!this.current || this.current.time !== bucket.time) {
       closed = this.current
-      this.currentKey = bucket.key
       this.current = {
         time: bucket.time,
         open: price(bar.openTicks), high: price(bar.highTicks), low: price(bar.lowTicks), close: price(bar.closeTicks), volume: bar.volume,

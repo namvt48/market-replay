@@ -1,3 +1,4 @@
+import { challengeRoute } from '../research/challenge-guard'
 import { useEffect, useState } from 'react'
 import { paneIds } from '../chart-workspace/layout-presets'
 import { persistChartLayout } from '../chart-workspace/layout-storage'
@@ -10,6 +11,7 @@ import { resolveHotkey, type HotkeyCommand, type HotkeyDialogState } from './tra
 export interface HotkeyController {
   dialog: HotkeyDialogState | null
   layoutMenuRequest: number
+  indicatorMenuRequest: number
   statusMessage: string
   closeDialog: () => void
   openShortcutHelp: () => void
@@ -23,7 +25,9 @@ function isEditable(target: EventTarget | null): boolean {
 }
 
 function isInteractive(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('button, a, input, select, textarea, [contenteditable="true"], [role="dialog"], [role="menu"], [role="menuitem"]') !== null
+  return target instanceof Element && target.closest(
+    'button, a, input, select, textarea, [contenteditable="true"], [role="dialog"], [role="menu"], [role="menuitem"], [aria-haspopup="menu"]',
+  ) !== null
 }
 
 function focusActiveChart(activePaneId: string): void {
@@ -37,6 +41,7 @@ export function useHotkeys(): HotkeyController {
   const { state, activate } = useChartWorkspace()
   const [dialog, setDialog] = useState<HotkeyDialogState | null>(null)
   const [layoutMenuRequest, setLayoutMenuRequest] = useState(0)
+  const [indicatorMenuRequest, setIndicatorMenuRequest] = useState(0)
   const [statusMessage, setStatusMessage] = useState('')
 
   useEffect(() => {
@@ -46,13 +51,15 @@ export function useHotkeys(): HotkeyController {
     }
 
     const execute = (command: HotkeyCommand, event: KeyboardEvent): void => {
+      if (challengeRoute && !['toggle-replay','replay-step-forward','speed-up','speed-down','zoom-in','zoom-out','pan-left','pan-right','cancel','reset-chart'].includes(command)) return
       const replay = replayEngine.getSnapshot()
       const ids = paneIds(state.root)
       const activeIndex = Math.max(0, ids.indexOf(state.activePaneId))
       event.preventDefault()
 
       switch (command) {
-        case 'open-symbol-search': setDialog({ type: 'symbol', query: '' }); return
+        case 'open-symbol-search': useUiStore.getState().setCommandPaletteOpen(true); return
+        case 'open-indicators': setIndicatorMenuRequest((request) => request + 1); return
         case 'open-interval-search': setDialog({ type: 'interval', query: '' }); return
         case 'open-layouts': setLayoutMenuRequest((request) => request + 1); return
         case 'save-layout': persistChartLayout(state); announce('Chart layout saved'); return
@@ -109,6 +116,16 @@ export function useHotkeys(): HotkeyController {
       if (event.defaultPrevented || event.isComposing || isEditable(event.target)) return
       if (document.querySelector('[aria-modal="true"]')) return
       const key = event.key.toLowerCase()
+      if (event.target instanceof Element && !event.ctrlKey && !event.metaKey) {
+        // A drawing grip also owns Shift+arrows, which otherwise step replay.
+        if (!event.altKey && (key === 'escape' || key === ' ' || key.startsWith('arrow') || key === 'home' || key === 'end') &&
+            event.target.closest('[data-drawing-inspector],[data-drawing-popover],.drawing-toolbar,.drawing-selected,.drawing-favorites,[data-replay-grip],#replay-controls [aria-expanded=true],#replay-controls [role=listbox],#replay-controls [role=dialog],.rail-size,.rail-grip')) return
+        if (!event.altKey && !event.shiftKey && key === ' ' && event.target.closest('button,summary,[role=button]')) return
+        // Let focused controls handle navigation before chart shortcuts run.
+        if (event.altKey && event.target.closest('.interval-strip') && (key === 'arrowleft' || key === 'arrowright')) return
+        if (!event.altKey && !event.shiftKey && event.target.closest('.trading-dock,[role=tablist],[role=listbox],[role=menu]') &&
+            [' ', 'tab', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'home', 'end'].includes(key)) return
+      }
       const replay = replayEngine.getSnapshot()
 
       // Block the browser's native reload (Ctrl+R / Cmd+R) so replay state is
@@ -149,6 +166,7 @@ export function useHotkeys(): HotkeyController {
   return {
     dialog,
     layoutMenuRequest,
+    indicatorMenuRequest,
     statusMessage,
     closeDialog: () => setDialog(null),
     openShortcutHelp: () => setDialog({ type: 'shortcuts' }),

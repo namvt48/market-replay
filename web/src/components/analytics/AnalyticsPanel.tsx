@@ -39,7 +39,7 @@ function SourceGroup({ label, countLabel, sources, evalAccounts }: SourceGroupPr
     <section aria-labelledby={headingId} className="overflow-hidden border border-line-strong bg-surface-0/35">
       <div className="flex min-h-10 items-center justify-between border-b border-line bg-surface-2/60 px-3">
         <h3 id={headingId} className="text-ui-body font-semibold text-ink">{label}</h3>
-        <span className="text-ui-meta text-dim">{sources.length} {countLabel}{sources.length === 1 ? '' : 's'}</span>
+        <span className="text-ui-meta text-muted">{sources.length} {countLabel}{sources.length === 1 ? '' : 's'}</span>
       </div>
       <ul className="divide-y divide-line">
         {sources.map((source) => {
@@ -52,14 +52,14 @@ function SourceGroup({ label, countLabel, sources, evalAccounts }: SourceGroupPr
             <li key={`${source.type}-${source.id}`}>
               <a
                 href={`/?analytics=${encodeURIComponent(source.id)}&sourceType=${source.type}`}
-                className="group block min-h-16 px-3 py-2.5 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
+                className="group block min-h-16 px-3 py-3 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
                 aria-label={`Open ${type.toLowerCase()} ${name} analytics`}
               >
                 <span className="flex items-center justify-between gap-3">
-                  <strong className="min-w-0 truncate text-ui-body font-semibold text-ink transition-colors group-hover:text-white">{name}</strong>
-                  <span className={`text-[10px] font-semibold uppercase tracking-[0.08em] ${statusTone(status)}`}>{status}</span>
+                  <strong className="min-w-0 truncate text-ui-body font-semibold text-ink transition-colors group-hover:text-active-bright">{name}</strong>
+                  <span className={`text-ui-meta font-medium ${statusTone(status)}`}>{status}</span>
                 </span>
-                <span className="mt-1 block text-ui-meta text-dim">{source.tradeCount} trades{context ? ` · ${context}` : ''}</span>
+                <span className="mt-1 block text-ui-meta text-muted">{source.tradeCount} trades{context ? ` · ${context}` : ''}</span>
               </a>
             </li>
           )
@@ -82,13 +82,13 @@ export function AnalyticsPanel() {
     : { evaluations: [], sessions: [], live: [] }
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex min-h-11 shrink-0 items-center border-b border-line px-3">
-        <h2 className="text-ui-body font-semibold text-ink">Analytics</h2>
+      <header className="flex min-h-[var(--ui-panel)] shrink-0 items-center border-b border-line px-3">
+        <h2 className="text-ui-title font-semibold text-ink">Analytics</h2>
       </header>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-        {sources.status === 'loading' || sources.status === 'idle' ? <p className="py-8 text-center text-ui-meta text-dim">Loading reports…</p> : null}
-        {sources.status === 'error' ? <div className="border-y border-loss/40 py-4 text-ui-meta text-ink"><p>Unable to load analytics reports.</p><button type="button" onClick={() => window.location.reload()} className="mt-2 text-active-bright underline-offset-4 hover:underline">Retry</button></div> : null}
-        {sources.status === 'success' && sources.data.length === 0 ? <div className="border-y border-dashed border-line-strong py-8 text-center"><strong className="text-ui-body text-ink">No reports yet</strong><p className="mt-1 text-ui-meta leading-5 text-dim">Complete trades in an evaluation or replay session to generate analytics.</p></div> : null}
+        {sources.status === 'loading' || sources.status === 'idle' ? <p className="py-8 text-center text-ui-meta text-muted">Loading reports…</p> : null}
+        {sources.status === 'error' ? <div className="border-y border-loss/40 py-4 text-ui-meta text-ink"><p>Unable to load analytics reports.</p><button type="button" onClick={sources.retry} className="mt-2 text-active-bright underline-offset-4 hover:underline">Retry</button></div> : null}
+        {sources.status === 'success' && sources.data.length === 0 ? <div className="border-y border-dashed border-line-strong py-8 text-center"><strong className="text-ui-body text-ink">No reports yet</strong><p className="mt-1 text-ui-meta leading-5 text-muted">Complete trades in an evaluation or replay session to generate analytics.</p></div> : null}
         {sources.status === 'success' ? <>
           <SourceGroup label="Eval accounts" countLabel="account" sources={grouped.evaluations} evalAccounts={evalAccounts} />
           <SourceGroup label="Replay sessions" countLabel="session" sources={grouped.sessions} evalAccounts={evalAccounts} />

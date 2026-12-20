@@ -1,3 +1,4 @@
+import { navigate } from '../../workspace-route'
 import { RotateCcw, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import type { EvalConfig, EvalRuntime, EvalStatus } from '../../eval/rules'
@@ -52,7 +53,7 @@ export function EvalResultCard({
       }
       const first = focusable[0]
       const last = focusable[focusable.length - 1]
-      if (event.shiftKey && document.activeElement === first) {
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
         event.preventDefault()
         last.focus()
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -69,7 +70,7 @@ export function EvalResultCard({
 
   const startFresh = (): void => {
     onAbandon()
-    window.location.assign('/start/eval')
+    void navigate('/start/eval')
   }
 
   const reason = passed
@@ -87,7 +88,7 @@ export function EvalResultCard({
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-surface-0/80 p-4"
+      className="fixed inset-0 z-50 grid place-items-center bg-[var(--ui-overlay)] p-4"
       onClick={onClose}
     >
       <div
@@ -97,13 +98,13 @@ export function EvalResultCard({
         aria-labelledby="eval-result-title"
         aria-describedby="eval-result-description"
         tabIndex={-1}
-        className="relative w-full max-w-md rounded-xl border border-line bg-surface-1 p-6 shadow-overlay outline-none focus-visible:ring-2 focus-visible:ring-active"
+        className="relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-panel border border-line-strong bg-surface-1 p-6 shadow-overlay outline-none focus-visible:ring-2 focus-visible:ring-active"
         onClick={(event) => event.stopPropagation()}
       >
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-2 top-2 grid size-11 place-items-center rounded-control text-muted hover:bg-surface-3 hover:text-ink sm:right-3 sm:top-3 sm:size-8"
+          className="tool-button absolute right-3 top-3"
           aria-label="Close result"
         >
           <X size={16} />
@@ -111,15 +112,15 @@ export function EvalResultCard({
 
         <h2
           id="eval-result-title"
-          className={`text-[22px] font-bold leading-tight ${passed ? 'text-profit-bright' : 'text-loss-bright'}`}
+          className={`pr-8 text-ui-section font-semibold ${passed ? 'text-profit-bright' : 'text-loss-bright'}`}
         >
           {passed ? 'EVALUATION PASSED' : 'EVALUATION FAILED'}
         </h2>
-        <p id="eval-result-description" className="mt-1.5 text-ui-body text-muted">{reason}</p>
+        <p id="eval-result-description" className="mt-2 text-ui-body text-muted">{reason}</p>
 
         <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-control bg-line">
           {stats.map(([label, value]) => (
-            <div key={label} className="bg-surface-1 p-2.5">
+            <div key={label} className="bg-surface-0 p-3">
               <dt className="text-ui-meta text-dim">{label}</dt>
               <dd className="mt-0.5 font-mono text-ui-title text-ink">{value}</dd>
             </div>
@@ -128,18 +129,18 @@ export function EvalResultCard({
 
         <div className="mt-5 flex flex-col gap-2">
           {passed ? (
-            <button type="button" onClick={startFresh} className="primary-button min-h-11 w-full sm:min-h-9">Start new evaluation</button>
+            <button type="button" onClick={startFresh} className="primary-button w-full">Start new evaluation</button>
           ) : (
             <>
-              <button type="button" onClick={onRetry} className="primary-button min-h-11 w-full gap-2 sm:min-h-9">
+              <button type="button" onClick={onRetry} className="primary-button w-full gap-2">
                 Retry same rules <RotateCcw size={14} />
               </button>
-              <button type="button" onClick={startFresh} className="secondary-button min-h-11 w-full sm:min-h-9">
+              <button type="button" onClick={startFresh} className="secondary-button w-full">
                 Start fresh evaluation
               </button>
             </>
           )}
-          <button type="button" onClick={onClose} className="mt-1 min-h-11 text-ui-body text-dim hover:text-muted sm:min-h-9">
+          <button type="button" onClick={onClose} className="min-h-(--ui-button) text-ui-control text-muted hover:text-ink">
             Close
           </button>
         </div>

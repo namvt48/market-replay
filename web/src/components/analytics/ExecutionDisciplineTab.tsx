@@ -1,3 +1,5 @@
+import { EvidenceButton, type TradeGroup } from './TradeEvidence'
+import { handleTabKeys } from './tab-keys'
 /*
 THESIS: Outcome quality and decision quality are different measurements; the review must make their disagreement visible.
 OWN-WORLD: Replay Desk graphite sheets, mono evidence, blue inspection controls, and semantic green/red outcomes.
@@ -27,7 +29,7 @@ const modes: Array<{ id: ReviewMode; label: string; icon: typeof Crosshair }> = 
 
 const matrixCopy: Record<DecisionClassification, { title: string; eyebrow: string; description: string; tone: string }> = {
   goodWin: { title: 'Good win', eyebrow: 'Skill rewarded', description: 'Followed the plan and the outcome paid.', tone: 'border-profit/70 bg-profit/15 text-profit-bright' },
-  goodLoss: { title: 'Good loss', eyebrow: 'Healthy variance', description: 'A valid decision that happened to lose.', tone: 'border-[#4f6f8f] bg-[#12253a] text-[#8fc5ff]' },
+  goodLoss: { title: 'Good loss', eyebrow: 'Healthy variance', description: 'A valid decision that happened to lose.', tone: 'border-line-strong bg-surface-2 text-active-bright' },
   badWin: { title: 'Bad win', eyebrow: 'Luck rewarded', description: 'The outcome can hide a broken process.', tone: 'border-caution/70 bg-caution/15 text-caution-bright' },
   badLoss: { title: 'Bad loss', eyebrow: 'Process leak', description: 'Plan drift and a negative outcome aligned.', tone: 'border-loss/70 bg-loss/15 text-loss-bright' },
 }
@@ -50,10 +52,10 @@ function ScoreRail({ label, score, inverse = false }: { label: string; score: nu
   const caution = inverse ? safeScore <= 50 : safeScore >= 45
   const color = favorable ? 'bg-profit' : caution ? 'bg-caution' : 'bg-loss'
   return (
-    <div className="rounded-lg">
-      <div className="mb-2 flex items-center justify-between gap-4"><span className="text-[13px] text-[#aeb5bf]">{label}</span><strong className="font-mono text-[14px] text-white tabular-nums">{safeScore.toFixed(1)}</strong></div>
+    <div className="rounded-control">
+      <div className="mb-2 flex items-center justify-between gap-4"><span className="text-ui-table text-muted">{label}</span><strong className="font-mono text-ui-body text-ink tabular-nums">{safeScore.toFixed(1)}</strong></div>
       <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(safeScore)} className="grid grid-cols-10 gap-1">
-        {Array.from({ length: 10 }, (_, index) => <span key={index} className={`h-2 rounded-sm ${index < active ? color : 'bg-[#292d32]'}`} />)}
+        {Array.from({ length: 10 }, (_, index) => <span key={index} className={`h-2 rounded-sm ${index < active ? color : 'bg-surface-2'}`} />)}
       </div>
     </div>
   )
@@ -62,20 +64,24 @@ function ScoreRail({ label, score, inverse = false }: { label: string; score: nu
 function ReviewSwitcher({ mode, onChange }: { mode: ReviewMode; onChange: (mode: ReviewMode) => void }) {
   return (
     <div className="overflow-x-auto">
-      <div className="grid w-full grid-cols-3 rounded-xl border border-[#41464d] bg-[#0a0c0e] p-1 sm:max-w-[560px]" role="tablist" aria-label="Execution and discipline review">
-        {modes.map(({ id, label, icon: Icon }) => <button key={id} type="button" role="tab" aria-selected={mode === id} onClick={() => onChange(id)} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-transparent px-1.5 text-center text-[12px] font-medium leading-4 text-[#aeb5bf] transition-colors hover:text-white aria-selected:border-[#424851] aria-selected:bg-[#1a1d21] aria-selected:text-white sm:px-4 sm:text-[13px]"><Icon size={15} strokeWidth={1.8} className="shrink-0" />{label}</button>)}
+      <div className="grid w-full grid-cols-3 rounded-panel border border-line-strong bg-surface-0 p-1 sm:max-w-[560px]" onKeyDown={handleTabKeys} role="tablist" aria-label="Execution and discipline review">
+        {modes.map(({ id, label, icon: Icon }) => <button key={id} type="button" role="tab" tabIndex={mode === id ? 0 : -1} aria-selected={mode === id} onClick={() => onChange(id)} className="flex min-h-[var(--ui-button)] items-center justify-center gap-1.5 rounded-control border border-transparent px-1.5 text-center text-ui-meta font-medium leading-4 text-muted transition-colors hover:text-ink aria-selected:border-active/60 aria-selected:bg-active/15 aria-selected:text-active-bright sm:px-4 sm:text-ui-table"><Icon size={15} strokeWidth={1.8} className="shrink-0" />{label}</button>)}
       </div>
     </div>
   )
 }
 
 function EvidenceHeader({ children }: { children: ReactNode }) {
-  return <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#848c97]">{children}</p>
+  return <p className="text-ui-meta font-semibold text-muted">{children}</p>
 }
 
 export function ExecutionDisciplineTab({ report }: ExecutionDisciplineTabProps) {
   const [mode, setMode] = useState<ReviewMode>('execution')
   const model = { execution: report.execution, decision: report.decision, tilt: report.psychology }
+  const eligible = new Map(report.execution.trades.map(t => [t.tradeId, t.mfeR]))
+  const sample: TradeGroup = { expected: eligible.size, match: p => eligible.has(p.id), evidence: eligible, unit: 'MFE (R)' }
+  const adherence = new Map(report.decision.trades.map(row => [row.tradeId, row.adherenceScore]))
+  const decisions: TradeGroup = { expected: adherence.size, evidence: adherence, unit: 'Adherence (%)', match: p => adherence.has(p.id) }
   const profile = profileCopy[model.tilt.profile]
   const exitReasons = [
     ['manual', model.execution.exitReasonBreakdown.manual], ['stopLoss', model.execution.exitReasonBreakdown.stopLoss],
@@ -84,20 +90,20 @@ export function ExecutionDisciplineTab({ report }: ExecutionDisciplineTabProps) 
   const exitTotal = exitReasons.reduce((sum, [, value]) => sum + value, 0)
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-5">
       <section>
         <DecisionSectionTitle info="Separates entry/exit quality, rule adherence, and behavior under pressure so a profitable outcome cannot conceal a weak decision.">Execution &amp; discipline</DecisionSectionTitle>
         <DecisionPanel className="overflow-hidden">
-          <div className="grid gap-6 p-5 sm:p-7 lg:grid-cols-[1.35fr_1fr] lg:items-center">
+          <div className="grid gap-6 p-5 sm:p-5 lg:grid-cols-[1.35fr_1fr] lg:items-center">
             <div>
-              <SignalBadge label={model.execution.edgeAfterCosts ? 'Edge survives modeled costs' : 'Costs consume the edge'} tone={model.execution.edgeAfterCosts ? 'positive' : 'negative'} />
-              <h3 className="mt-4 text-[25px] font-semibold leading-8 tracking-[-0.025em] text-white">Outcome, process, and behavior—reviewed separately.</h3>
-              <p className="mt-3 max-w-[68ch] text-[13px] leading-6 text-[#aeb5bf]">Recorded commissions are included once. Additional spread and slippage are hypothetical round-trip stress costs on top of actual fills; historical fills already include execution slippage. Plan changes and post-loss behavior are audited across all {report.source.tradeCount} trades.</p>
+              <SignalBadge label={!eligible.size ? 'No eligible sample' : model.execution.edgeAfterCosts ? 'Edge survives modeled costs' : 'Costs consume the edge'} tone={model.execution.edgeAfterCosts ? 'positive' : 'negative'} />
+              <h3 className="mt-4 text-ui-page font-semibold leading-8 tracking-[-0.025em] text-ink">Outcome, process, and behavior—reviewed separately.</h3>
+              <p className="mt-3 max-w-[68ch] text-ui-table leading-6 text-muted">Recorded commissions are included once. Additional spread and slippage are hypothetical round-trip stress costs on top of actual fills; historical fills already include execution slippage. Plan changes and post-loss behavior are audited across all {report.source.tradeCount} trades.</p>
             </div>
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-5 border-t border-[#343940] pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
-              <DecisionMetric label="Stress net expectancy" value={`${model.execution.netExpectancyR.toFixed(3)}R`} tone={model.execution.edgeAfterCosts ? 'positive' : 'negative'} />
-              <DecisionMetric label="Plan adherence" value={percent(model.decision.planAdherenceScore)} tone={model.decision.planAdherenceScore >= 80 ? 'positive' : 'warning'} />
-              <DecisionMetric label="Tilt pressure" value={percent(model.tilt.tiltScore)} tone={model.tilt.tiltScore <= 25 ? 'positive' : 'warning'} />
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-5 border-t border-line pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
+              <DecisionMetric label="Stress net expectancy" help="Mean historical gross R minus actual fees and additional modeled cost in R per eligible trade." group={sample} value={eligible.size ? model.execution.netExpectancyR.toFixed(3) + 'R' : '—'} tone={model.execution.edgeAfterCosts ? 'positive' : 'negative'} />
+              <DecisionMetric label="Plan adherence" group={decisions} help="Mean adherence score across recorded decisions. Starts at 100 before penalties for protection edits and harmful changes." value={percent(model.decision.planAdherenceScore)} tone={model.decision.planAdherenceScore >= 80 ? 'positive' : 'warning'} />
+              <DecisionMetric label="Tilt pressure" group={{}} help="Behavioral pressure score on a 0–100 scale. Lower is better." value={percent(model.tilt.tiltScore)} tone={model.tilt.tiltScore <= 25 ? 'positive' : 'warning'} />
               <DecisionMetric label="Behavior profile" value={profile.title} note="Derived from loss-response telemetry" />
             </dl>
           </div>
@@ -106,48 +112,54 @@ export function ExecutionDisciplineTab({ report }: ExecutionDisciplineTabProps) 
 
       <ReviewSwitcher mode={mode} onChange={setMode} />
 
-      {mode === 'execution' ? <div className="space-y-7" role="tabpanel" aria-label="Execution quality evidence">
+      {mode === 'execution' ? <div className="space-y-5" role="tabpanel" aria-label="Execution quality evidence">
         <section>
           <DecisionSectionTitle info="MFE is normalized by initial risk. Capture ratio compares realized R with the maximum favorable excursion available during each trade.">Execution quality</DecisionSectionTitle>
-          <div className="grid gap-3 xl:grid-cols-[1.45fr_.75fr]">
-            <DecisionPanel className="overflow-x-auto p-4 sm:p-6">
-              <div className="flex items-center justify-between gap-4"><div><EvidenceHeader>Exit location</EvidenceHeader><h3 className="mt-1 text-[17px] font-semibold text-white">Maximum favorable excursion</h3></div><Crosshair size={18} className="text-active-bright" /></div>
+          {!eligible.size ? <p className="rounded-panel border border-line bg-surface-1 p-5 text-ui-body text-muted">No trades with initial risk and excursion data.</p> : <div className="grid gap-3 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,.75fr)]">
+            <DecisionPanel className="overflow-x-auto p-4 sm:p-4">
+              <div className="flex items-center justify-between gap-4"><div><EvidenceHeader>Exit location</EvidenceHeader><h3 className="mt-1 text-ui-title font-semibold text-ink">Maximum favorable excursion</h3></div><Crosshair size={18} className="text-active-bright" /></div>
               <MfeDistributionChart bins={model.execution.mfeHistogram} />
             </DecisionPanel>
-            <DecisionPanel className="grid content-start gap-6 p-5 sm:p-6">
-              <DecisionMetric label="Average exit percentile" value={percent(model.execution.averageMfePercentile)} note="Exit position inside strategy MFE distribution" tone="blue" />
-              <DecisionMetric label="Average capture ratio" value={percent(model.execution.averageCaptureRatio * 100)} note="Realized R divided by available MFE" tone={model.execution.averageCaptureRatio >= 0.55 ? 'positive' : 'warning'} />
-              <DecisionMetric label="Historical gross expectancy" value={`${model.execution.grossExpectancyR.toFixed(3)}R`} note="Before recorded commission; actual fills still include historical slippage" />
-              <DecisionMetric label="Modeled costs" value={`−${model.execution.averageCostR.toFixed(3)}R`} note="Recorded commission + hypothetical additional spread/slippage stress" tone="negative" />
-              <DecisionMetric label="Stress net win rate" value={percent(model.execution.netWinRate)} note="Trades remaining profitable after additional modeled execution stress" />
+            <DecisionPanel className="grid content-start gap-6 p-5 sm:p-4">
+              <DecisionMetric label="Average exit percentile" help="Mean percentile of each realized R against the sample of maximum favorable excursions, in percent." group={sample} value={percent(model.execution.averageMfePercentile)} note="Exit position inside strategy MFE distribution" tone="blue" />
+              <DecisionMetric label="Average capture ratio" help="Mean realized R divided by MFE in R × 100. Zero MFE contributes zero." group={sample} value={percent(model.execution.averageCaptureRatio * 100)} note="Realized R divided by available MFE" tone={model.execution.averageCaptureRatio >= 0.55 ? 'positive' : 'warning'} />
+              <DecisionMetric label="Historical gross expectancy" help="Mean realized R before recorded fees." group={sample} value={`${model.execution.grossExpectancyR.toFixed(3)}R`} note="Before recorded commission; actual fills still include historical slippage" />
+              <DecisionMetric label="Modeled costs" help="Mean recorded fees plus additional modeled spread and slippage, in R per trade." group={sample} value={model.execution.averageCostR ? '−' + model.execution.averageCostR.toFixed(3) + 'R' : '0.000R'} note="Recorded commission + hypothetical additional spread/slippage stress" tone="negative" />
+              <DecisionMetric label="Stress net win rate" help="Positive stress-adjusted net trades ÷ all eligible trades × 100." group={sample} value={percent(model.execution.netWinRate)} note="Trades remaining profitable after additional modeled execution stress" />
             </DecisionPanel>
-          </div>
+          </div>}
         </section>
         <section>
           <DecisionSectionTitle info="Counts the recorded reason that closed each trade and shows its exact share of exits.">Exit reason mix</DecisionSectionTitle>
-          <DecisionPanel className="grid gap-2 p-4 sm:grid-cols-3 sm:p-5">
+          <DecisionPanel className="analytics-stats">
             {exitReasons.filter(([reason, count]) => reason !== 'unknown' || count > 0).map(([reason, count]) => {
               const share = exitTotal === 0 ? 0 : count / exitTotal * 100
               const label = reason === 'takeProfit' ? 'Take profit' : reason === 'stopLoss' ? 'Stop loss' : reason === 'unknown' ? 'Unknown' : 'Manual exit'
-              return <div key={reason} className="rounded-lg border border-[#343940] bg-[#0e1012] p-4 transition-colors hover:border-[#555c66]"><EvidenceHeader>{label}</EvidenceHeader><p className="mt-2 font-mono text-[24px] font-semibold text-white tabular-nums">{count}</p><p className="mt-1 font-mono text-xs text-[#929aa5]">{share.toFixed(1)}% of exits</p></div>
+              const group: TradeGroup = { expected: count, journal: trade => reason === 'unknown' ? !['manual', 'stopLoss', 'takeProfit'].includes(trade.exitReason) : trade.exitReason === reason }
+              return <div key={reason} className="p-4">
+                <EvidenceHeader>{label}</EvidenceHeader>
+                <EvidenceButton group={group} label={label} className="analytics-value">{count}</EvidenceButton>
+                <p className="mt-1 text-ui-table text-muted">{exitTotal ? share.toFixed(1) + '% of exits' : '—'}</p>
+              </div>
             })}
           </DecisionPanel>
         </section>
       </div> : null}
 
-      {mode === 'decision' ? <div className="space-y-7" role="tabpanel" aria-label="Decision quality evidence">
+      {mode === 'decision' ? <div className="space-y-5" role="tabpanel" aria-label="Decision quality evidence">
         <section>
           <DecisionSectionTitle info="A good decision follows the original risk plan regardless of whether variance produces a win or loss. A bad win is still a process failure.">Decision matrix</DecisionSectionTitle>
           <div className="grid gap-3 lg:grid-cols-[1.4fr_.6fr]">
-            <DecisionPanel className="grid gap-2 p-4 sm:grid-cols-2 sm:p-5">
+            <DecisionPanel className="grid gap-px overflow-hidden bg-line sm:grid-cols-2">
               {(Object.keys(matrixCopy) as DecisionClassification[]).map((classification) => {
                 const item = matrixCopy[classification]
                 const count = model.decision.matrix[classification]
-                return <article key={classification} className={`min-h-36 rounded-xl border p-5 transition-transform hover:-translate-y-0.5 ${item.tone}`}><p className="text-[11px] font-semibold uppercase tracking-[0.14em] opacity-80">{item.eyebrow}</p><div className="mt-3 flex items-end justify-between gap-4"><h3 className="text-[18px] font-semibold text-white">{item.title}</h3><strong className="font-mono text-[30px] leading-none tabular-nums">{count}</strong></div><p className="mt-4 text-xs leading-5 text-[#b7bec7]">{item.description}</p></article>
+                const ids = new Set(model.decision.trades.filter(row => row.classification === classification).map(row => row.tradeId))
+                return <article key={classification} className={`min-h-36 bg-surface-1 p-4 ${item.tone}`}><p className="text-ui-meta font-semibold">{item.eyebrow}</p><div className="mt-3 flex items-end justify-between gap-4"><h3 className="text-ui-section font-semibold text-ink">{item.title}</h3><EvidenceButton group={{ ...decisions, expected: count, match: p => ids.has(p.id) }} label={item.title} className="text-ui-kpi font-semibold leading-none tabular-nums">{count}</EvidenceButton></div><p className="mt-4 text-ui-meta leading-5 text-muted">{item.description}</p></article>
               })}
             </DecisionPanel>
-            <DecisionPanel className="grid content-start gap-7 p-5 sm:p-6">
-              <DecisionMetric label="Plan adherence score" value={percent(model.decision.planAdherenceScore)} note="Penalizes harmful and repeated protection changes" tone={model.decision.planAdherenceScore >= 80 ? 'positive' : 'warning'} />
+            <DecisionPanel className="grid content-start gap-7 p-5 sm:p-4">
+              <DecisionMetric label="Plan adherence score" group={decisions} help="Mean adherence score across recorded decisions. Starts at 100 before penalties for protection edits and harmful changes." value={percent(model.decision.planAdherenceScore)} note="Penalizes harmful and repeated protection changes" tone={model.decision.planAdherenceScore >= 80 ? 'positive' : 'warning'} />
               <DecisionMetric label="Rule-following dividend" value={model.decision.ruleFollowingDividendR === null ? 'Unavailable' : `${model.decision.ruleFollowingDividendR >= 0 ? '+' : ''}${model.decision.ruleFollowingDividendR.toFixed(3)}R`} note="Estimated average benefit of respecting original stops" tone={model.decision.ruleFollowingDividendR !== null && model.decision.ruleFollowingDividendR > 0 ? 'positive' : 'neutral'} />
               <DecisionMetric label="Dividend per trade" value={model.decision.ruleFollowingDividendCents === null ? 'Unavailable' : money.format(model.decision.ruleFollowingDividendCents / 100)} note="Available when protection telemetry is sufficient" tone={model.decision.ruleFollowingDividendCents !== null && model.decision.ruleFollowingDividendCents > 0 ? 'positive' : 'neutral'} />
             </DecisionPanel>
@@ -155,16 +167,16 @@ export function ExecutionDisciplineTab({ report }: ExecutionDisciplineTabProps) 
         </section>
       </div> : null}
 
-      {mode === 'psychology' ? <div className="space-y-7" role="tabpanel" aria-label="Psychology evidence">
+      {mode === 'psychology' ? <div className="space-y-5" role="tabpanel" aria-label="Psychology evidence">
         <section>
           <DecisionSectionTitle info="Behavior scores use position size, stop edits, entry timing, and response to losing streaks. They indicate patterns, not a clinical assessment.">Behavior under pressure</DecisionSectionTitle>
           <DecisionPanel className="overflow-hidden">
-            <div className="grid gap-8 p-5 sm:p-7 lg:grid-cols-[.8fr_1.2fr]">
-              <div className="border-b border-[#343940] pb-7 lg:border-b-0 lg:border-r lg:pb-0 lg:pr-7">
+            <div className="grid gap-8 p-5 sm:p-5 lg:grid-cols-[.8fr_1.2fr]">
+              <div className="border-b border-line pb-7 lg:border-b-0 lg:border-r lg:pb-0 lg:pr-7">
                 <ShieldAlert size={24} className={profile.tone === 'positive' ? 'text-profit-bright' : profile.tone === 'negative' ? 'text-loss-bright' : 'text-caution-bright'} />
                 <SignalBadge label={model.tilt.profile.replace('-', ' ')} tone={profile.tone} />
-                <h3 className="mt-4 text-[24px] font-semibold tracking-[-0.02em] text-white">{profile.title}</h3>
-                <p className="mt-3 text-[13px] leading-6 text-[#aeb5bf]">{profile.detail}</p>
+                <h3 className="mt-4 text-ui-page font-semibold tracking-[-0.02em] text-ink">{profile.title}</h3>
+                <p className="mt-3 text-ui-table leading-6 text-muted">{profile.detail}</p>
               </div>
               <div className="grid content-center gap-6">
                 <ScoreRail label="Tilt pressure" score={model.tilt.tiltScore} inverse />

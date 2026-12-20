@@ -111,14 +111,31 @@ export type AnalyticsDrawdown = z.infer<typeof analyticsDrawdownSchema>
 
 const confidenceIntervalSchema = z.object({ lower: z.number(), median: z.number(), upper: z.number() })
 const sensitivitySchema = z.object({
+  proxy: z.boolean().optional(),
   method: z.string(), shape: z.enum(['plateau', 'knife-edge']), rangeR: z.number(),
   points: arrayOrEmpty(z.object({ stopDeltaPercent: z.number(), targetDeltaPercent: z.number(), expectancyR: z.number() })),
 })
+const edgeSampleSchema = z.object({
+  trades: z.number().int().nonnegative(), expectancyR: z.number(),
+  days: z.number().int().nonnegative().optional(), blocks: z.number().int().nonnegative().optional(),
+  startTs: z.number().int().nullable().optional(), endTs: z.number().int().nullable().optional(),
+})
+const edgeDecisionSchema = z.object({
+  status: z.enum(['insufficient', 'no-evidence', 'oos-failed', 'unstable', 'candidate']),
+  reasons: z.array(z.enum([
+    'sample', 'nonpositive-oos', 'full-sample', 'day-blocks', 'holdout', 'interval',
+    'retention', 'windows', 'sensitivity', 'concentration',
+  ])),
+  positiveWindows: z.number().int().nonnegative(), minBlocks: z.number().int().positive(),
+  minOosBlocks: z.number().int().positive(), minOosTrades: z.number().int().positive(), minRetention: z.number().nonnegative(),
+})
 export const analyticsEdgeSchema = z.object({
+  decision: edgeDecisionSchema.optional(),
   source: decisionSourceSchema, calculationVersion: z.string(),
   audit: z.object({
     totalTrades: z.number().int().nonnegative(), eligibleRTrades: z.number().int().nonnegative(), excludedNoRMultiple: z.number().int().nonnegative(),
     eligibleExcursionTrades: z.number().int().nonnegative(), excludedNoInitialRisk: z.number().int().nonnegative(), marketDataCoverageTrades: z.number().int().nonnegative(),
+    missingMarketDataTrades: z.number().int().nonnegative().optional(),
     warnings: arrayOrEmpty(z.string()).optional(),
   }),
   edge: z.object({
@@ -128,17 +145,19 @@ export const analyticsEdgeSchema = z.object({
     verdict: z.enum(['insufficient', 'no-evidence', 'zero-edge', 'edge']),
   }),
   bootstrap: z.object({
+    method: z.enum(['trade-iid', 'trading-day-block']).optional(), blocks: z.number().int().nonnegative().optional(),
     expectancyR: confidenceIntervalSchema, maxDrawdownR: confidenceIntervalSchema, tradeRSharpe: confidenceIntervalSchema.nullable(),
     iterations: z.number().int().positive(), confidence: z.number(), seed: z.number().int(),
   }),
   decomposition: z.object({
+    timingTrades: z.number().int().nonnegative().optional(),
     payoffAsymmetry: z.number(), averageMfeR: z.number(), averageMaeR: z.number(), averageRealizedR: z.number(), captureRatio: z.number(),
     timingFlag: z.enum(['balanced', 'exit-leak', 'entry-good', 'entry-risk']), topN: z.number().int().positive(),
     topNConcentrationPercent: z.number(), concentrationFlag: z.enum(['diversified', 'watch', 'concentrated']),
   }),
   walkForward: z.object({
-    split: z.number(), inSample: z.object({ trades: z.number().int().nonnegative(), expectancyR: z.number() }),
-    outOfSample: z.object({ trades: z.number().int().nonnegative(), expectancyR: z.number() }), expectancyDeltaR: z.number(), retentionRatio: z.number().nullable(),
+    split: z.number(), splitUnit: z.enum(['trade', 'utc-close-day']).optional(),
+    inSample: edgeSampleSchema, outOfSample: edgeSampleSchema, expectancyDeltaR: z.number(), retentionRatio: z.number().nullable(),
     windows: arrayOrEmpty(z.object({ label: z.string(), startTs: z.number().int().nullable(), endTs: z.number().int().nullable(), trades: z.number().int().nonnegative(), expectancyR: z.number() })),
     parameterSensitivity: sensitivitySchema.nullable(),
   }),
@@ -228,6 +247,10 @@ async function parseJson<T>(path: string, schema: z.ZodType<T>, init?: RequestIn
   return schema.parse(await response.json())
 }
 
+export function hasNoEligibleTrades(error: Error): boolean {
+  return 'status' in error && error.status === 422 && error.message.includes('analytics: no eligible trades for simulation')
+}
+
 function sourceQuery(sourceType: AnalyticsSourceType, sourceId: string): URLSearchParams {
   return new URLSearchParams({ sourceType, sourceId })
 }
@@ -237,7 +260,7 @@ export async function fetchAnalyticsSources(signal?: AbortSignal): Promise<Analy
   return (await parseJson('/api/v1/analytics/sources', schema, { signal })).items
 }
 
-export async function fetchAnalyticsPerformance(sourceType: AnalyticsSourceType, sourceId: string, breakevenThreshold = 5, timezone = 'UTC', signal?: AbortSignal): Promise<AnalyticsPerformance> {
+export async function fetchAnalyticsPerformance(sourceType: AnalyticsSourceType, sourceId: string, breakevenThreshold = 0, timezone = 'UTC', signal?: AbortSignal): Promise<AnalyticsPerformance> {
   const query = sourceQuery(sourceType, sourceId)
   query.set('breakevenThreshold', String(breakevenThreshold))
   query.set('timezone', timezone)

@@ -278,25 +278,21 @@ func buildMaximumAdverseExcursion(sorted []model.Trade, md MarketData) MaximumAd
 		if t.RealizedCents <= 0 {
 			continue
 		}
-		if t.InitialStopTicks == nil {
+		riskTicks, ok := tradeRiskTicks(t)
+		if !ok {
 			excludedNoInitialRisk++
 			continue
 		}
-		riskTicks := t.EntryPriceTicks - *t.InitialStopTicks
-		if riskTicks < 0 {
-			riskTicks = -riskTicks
+		lookup := tickValueLookup{cents: float64(t.FillTickValueCents), ok: t.FillTickValueCents > 0}
+		if !lookup.ok {
+			lookup = resolveTickValue(t.Symbol)
 		}
-		if riskTicks <= 0 {
-			excludedNoInitialRisk++
-			continue
-		}
-		lookup := resolveTickValue(t.Symbol)
 		if !lookup.ok {
 			missingMarketData++
 			continue
 		}
 		tickValueCents := lookup.cents
-		initialRiskAmountCents := float64(riskTicks) * float64(t.Qty) * tickValueCents
+		initialRiskAmountCents := riskAmount(t, riskTicks, tickValueCents)
 		if initialRiskAmountCents == 0 {
 			excludedNoInitialRisk++
 			continue

@@ -1,147 +1,211 @@
-/*
- * THESIS: Indicators are a compact workstation library, not a generic app-store grid.
- * OWN-WORLD: Flat graphite registry rows, sparse blue state, Roboto labels and mono study codes.
- * STORY: Find a study, understand its chart role, add it, then return directly to analysis.
- * FIRST VIEWPORT: Search and active count lead; grouped studies fill one scan-friendly column.
- * FORM: Local Replay Desk extension; concept seeding is intentionally not applicable.
- */
-import { Check, ChartSpline, LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react'
-import { useMemo, useRef, useState, type ReactElement } from 'react'
+import { Check, ChevronDown, Clock3, Layers, LoaderCircle, Search, Star, Waves, X } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import type { IndicatorDescriptor } from '../../api/types'
-import { useDismissableLayer } from '../../hooks/use-dismissable-layer'
 import { replayEngine } from '../../replay/replay-engine'
 import { useReplaySelector } from '../../replay/use-replay'
-import { getIndicatorPresentation, INDICATOR_FAMILY_ORDER, indicatorMatchesQuery } from './indicator-presentation'
+import { preferenceStorage } from '../../store/preference-sync'
+import { useUiStore } from '../../store/ui-store'
+import { feedCutoff } from '../../replay/truevision/feed-clock'
+import { groupStudies, loadFavorites, saveFavorites, studyFeed, studyMatches, toggleMember, type FeedMarket } from './indicator-presentation'
+import { trueVisionReview } from './truevision-review'
 import { retryIndicatorCatalog, useIndicatorCatalog } from './use-indicator-catalog'
+import './indicator-menu.css'
 
-interface IndicatorGroup {
-  family: string
-  descriptors: IndicatorDescriptor[]
+const recentKey = 'market-replay:indicator-recent:v1'
+function loadRecent(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(preferenceStorage.getItem(recentKey) ?? '[]')
+    return Array.isArray(parsed) ? [...new Set(parsed.filter((id): id is string => typeof id === 'string'))].slice(0, 12) : []
+  } catch { return [] }
 }
 
-function groupIndicators(descriptors: IndicatorDescriptor[], query: string): IndicatorGroup[] {
-  const matches = descriptors.filter((descriptor) => indicatorMatchesQuery(descriptor, query))
-  return INDICATOR_FAMILY_ORDER.flatMap((family) => {
-    const familyDescriptors = matches.filter((descriptor) => getIndicatorPresentation(descriptor).family === family)
-    return familyDescriptors.length > 0 ? [{ family, descriptors: familyDescriptors }] : []
-  })
+interface StudyProps {
+  study: IndicatorDescriptor
+  market: FeedMarket
+  activeId?: string
+  favorite: boolean
+  highlighted: boolean
+  onAdd: (study: IndicatorDescriptor) => void
+  onFavorite: (id: string) => void
+  onHighlight: (id: string) => void
 }
 
-export function IndicatorMenu(): ReactElement {
-  const [open, setOpen] = useState(false)
+const StudyRow = memo(function StudyRow({study, market, activeId, favorite, highlighted, onAdd, onFavorite, onHighlight}: StudyProps) {
+  const {missing, note} = useMemo(() => studyFeed(study, market), [study, market])
+  const review = trueVisionReview[study.id]
+  const hint = [study.meta.description, note, review].filter(Boolean).join(' · ')
+  return <li className="ic-row" data-highlighted={highlighted || undefined} onMouseEnter={() => onHighlight(study.id)}>
+    <button type="button" className="ic-study" data-study-id={study.id} data-missing-feed={missing || undefined}
+      aria-label={(activeId ? 'Remove ' : 'Add ') + study.name} aria-describedby={'ic-detail-' + study.id}
+      aria-pressed={Boolean(activeId)} disabled={missing && !activeId} title={[study.name, hint].filter(Boolean).join(' — ')}
+      onClick={() => activeId ? replayEngine.removeIndicator(activeId) : onAdd(study)}>
+      <span className="ic-name">{study.name}</span>
+      <span className="ic-details" id={'ic-detail-' + study.id}>
+        {study.meta.description && <span className="ic-description">{study.meta.description}</span>}
+        {note && <span className="ic-note">{note}</span>}
+        {review && <span className="ic-note">{review}</span>}
+      </span>
+      {missing && <span className="ic-unavailable">No feed</span>}
+      {activeId && <span className="ic-added"><Check size={20} aria-hidden="true" /> on chart</span>}
+    </button>
+    <button type="button" className="ic-star" aria-label={(favorite ? 'Unfavorite ' : 'Favorite ') + study.name}
+      aria-pressed={favorite} title={favorite ? 'Remove from favorites' : 'Add to favorites'} onClick={() => onFavorite(study.id)}><Star size={20} aria-hidden="true" fill={favorite ? 'currentColor' : 'none'} /></button>
+  </li>
+})
+
+interface CatalogProps {
+  searchRef: RefObject<HTMLInputElement | null>
+  category: string
+  setCategory: (value: string) => void
+  folded: ReadonlySet<string>
+  toggleFold: (name: string) => void
+  close: () => void
+}
+
+function containFocus(event: KeyboardEvent<HTMLDivElement>, close: () => void) {
+  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return }
+  if (event.key !== 'Tab') return
+  const targets = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input')
+  const edge = event.shiftKey ? targets[0] : targets[targets.length - 1]
+  if (document.activeElement !== edge) return
+  event.preventDefault()
+  ;(event.shiftKey ? targets[targets.length - 1] : targets[0])?.focus()
+}
+
+function IndicatorCatalog({ category, setCategory, folded, toggleFold, searchRef, close }: CatalogProps) {
+  const catalog = useIndicatorCatalog()
   const [query, setQuery] = useState('')
-  const layerRef = useRef<HTMLDivElement>(null)
+  const term = query.trim().toLowerCase()
+  const grouped = Boolean(term) || category === 'Built-in' || category === 'TrueVision'
+  const [searchFolded, setSearchFolded] = useState<ReadonlySet<string>>(new Set())
+  const folds = term ? searchFolded : folded
+  const [favorites, setFavorites] = useState(loadFavorites)
+  const [recent, setRecent] = useState(loadRecent)
+  const [historyError, setHistoryError] = useState(false)
+  const [highlight, setHighlight] = useState<string | undefined>()
+  const listRef = useRef<HTMLDivElement>(null)
+  const snapshot = useReplaySelector(s => {
+    const symbol = (s.activeSymbol ?? s.symbol)?.symbol ?? ''
+    return {symbol, tf:s.timeframe, at:feedCutoff(symbol, s.cursorTs, Boolean(s.symbol?.ranges['5s'])), symbols:s.symbols, indicators:s.indicators, error:s.indicatorError}
+  })
+  const minuteSymbols = useMemo(() => new Set(snapshot.symbols.filter(s => s.ranges['1m']).map(s => s.symbol)), [snapshot.symbols])
+  const {symbol, tf, at} = snapshot
+  const blind = useUiStore(s => s.blindReplay)
+  const market = useMemo(() => ({symbol, tf, at, minuteSymbols, blind}), [symbol, tf, at, minuteSymbols, blind])
+  const active = useMemo(() => new Map(snapshot.indicators.map(s => [s.scriptId, s.id])), [snapshot.indicators])
+  const groups = useMemo(() => groupStudies(catalog.descriptors), [catalog.descriptors])
+  const favoriteStudies = useMemo(() => catalog.descriptors.filter(s => favorites.has(s.id)), [catalog.descriptors, favorites])
+  const vendor = useMemo(() => catalog.descriptors.filter(s => s.meta.family?.startsWith('TrueVision · ')), [catalog.descriptors])
+  const recentStudies = useMemo(() => {
+    const byId = new Map(catalog.descriptors.map(study => [study.id, study]))
+    return recent.flatMap(id => byId.get(id) ?? [])
+  }, [recent, catalog.descriptors])
+  const addStudy = useCallback((study: IndicatorDescriptor) => {
+    replayEngine.addIndicator(study)
+    const next = [study.id, ...recent.filter(id => id !== study.id)].slice(0, 12)
+    setRecent(next)
+    try {
+      preferenceStorage.setItem(recentKey, JSON.stringify(next))
+      setHistoryError(false)
+    } catch { setHistoryError(true) }
+  }, [recent])
+  const visible = useMemo(() => {
+    if (term) return groups.map(([name, studies]): [string, IndicatorDescriptor[]] => [name, studies.filter(s => studyMatches(s, name, term))]).filter(([, studies]) => studies.length)
+    if (category === 'Built-in') return groups
+    if (category === 'TrueVision') return groupStudies(vendor)
+    if (category === 'Recently used') return recentStudies.length ? [['Recently used', recentStudies] as const] : []
+    if (category === 'Favorites') return favoriteStudies.length ? [['Favorites', favoriteStudies] as const] : []
+    return groups.filter(([name]) => name === category)
+  }, [groups, term, category, favoriteStudies, recentStudies, vendor])
+  const highlighted = highlight ?? visible.find(([name]) => !grouped || !folds.has(name))?.[1][0]?.id
+  const toggleFavorite = useCallback((id: string) => {
+    const next = toggleMember(favorites, id)
+    saveFavorites(next)
+    setFavorites(next)
+    setHighlight(undefined)
+  }, [favorites])
+  const chooseCategory = (name: string) => {
+    setCategory(name)
+    setQuery('')
+    setSearchFolded(new Set())
+    setHighlight(undefined)
+    if (listRef.current) listRef.current.scrollTop = 0
+  }
+  const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (!['ArrowDown','ArrowUp','Enter'].includes(event.key) || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    const rows = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[data-study-id]') ?? [])
+    if (!rows.length) return
+    const index = Math.max(0, rows.findIndex(b => b.dataset.studyId === highlighted))
+    if (event.key === 'Enter') { rows[index].click(); return }
+    const row = rows[Math.max(0, Math.min(rows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))]
+    setHighlight(row.dataset.studyId)
+    row.scrollIntoView?.({block:'nearest'})
+  }
+  const categoryButton = (name: string, count: number, icon?: ReactElement) => <button key={name} type="button" aria-label={name}
+    aria-pressed={!term && category === name} className={icon ? undefined : 'ic-sub'} onClick={() => chooseCategory(name)}>
+    {icon}{name}<span className="ic-count">{count}</span>
+  </button>
+
+  return createPortal(<div className="tv-ic-overlay" onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
+    <div role="dialog" aria-label="Indicator library" aria-modal="true" className="tv-ic-dialog" onKeyDown={e => containFocus(e, close)}>
+      <header><h2>Indicators</h2><button className="tool-button" type="button" aria-label="Close indicator library" onClick={close}><X size={20} aria-hidden="true" /></button></header>
+      <div className="ic-search"><Search size={20} aria-hidden="true" /><input ref={searchRef} type="search" autoFocus autoComplete="off" className="field-input" placeholder="Search by name, ID or category" aria-label="Search indicators" value={query}
+        onKeyDown={searchKeys} onChange={e => { setQuery(e.target.value); setHighlight(undefined); if (searchFolded.size) setSearchFolded(new Set()); if (listRef.current) listRef.current.scrollTop = 0 }} /></div>
+      <div className="ic-body">
+        <nav aria-label="Indicator categories" className="ic-categories">
+          {categoryButton('Favorites', favoriteStudies.length, <Star size={20} aria-hidden="true" />)}
+          {categoryButton('Recently used', recentStudies.length, <Clock3 size={20} aria-hidden="true" />)}
+          {categoryButton('Built-in', catalog.descriptors.length, <Layers size={20} aria-hidden="true" />)}
+          {vendor.length > 0 && categoryButton('TrueVision', vendor.length, <Waves size={20} aria-hidden="true" />)}
+          <div className="ic-browse">Categories</div>
+          {groups.map(([name, studies]) => categoryButton(name, studies.length))}
+        </nav>
+        <div ref={listRef} className="ic-list">
+          {catalog.status === 'idle' || catalog.status === 'loading' ? <p role="status">Loading indicators…</p> : null}
+          {catalog.status === 'error' && <p role="alert">{blind ? 'Could not load indicators.' : catalog.error} <button className="secondary-button" onClick={retryIndicatorCatalog}>Retry loading</button></p>}
+          {catalog.status === 'ready' && visible.length === 0 && <p role="status">{!catalog.descriptors.length ? 'No indicators are registered.' : !term && category === 'Favorites' ? 'No favourites yet. Star an indicator to save it here.' : !term && category === 'Recently used' ? 'Add an indicator to see it here.' : 'Nothing found'}</p>}
+          {visible.map(([name, studies]) => {
+            const expanded = !grouped || !folds.has(name)
+            const id = 'ic-family-' + name.replaceAll(' ', '-')
+            return <section key={name}>
+              {grouped && <h3><button type="button" aria-expanded={expanded} aria-controls={id} onClick={() => {
+                if (term) setSearchFolded(old => toggleMember(old, name)); else toggleFold(name)
+                setHighlight(undefined)
+              }}>{name}<ChevronDown size={20} aria-hidden="true" /></button></h3>}
+              <ul id={id} hidden={!expanded}>{expanded && studies.map(study => <StudyRow key={study.id} study={study} market={market}
+                activeId={active.get(study.id)} favorite={favorites.has(study.id)} highlighted={study.id === highlighted}
+                onAdd={addStudy} onFavorite={toggleFavorite} onHighlight={setHighlight} />)}</ul>
+            </section>
+          })}
+        </div>
+      </div>
+      <footer><span role="status">{visible.reduce((count, [, studies]) => count + studies.length, 0)} indicators</span>
+        <span>↑ ↓ Navigate · Enter Add or remove · Esc Close</span></footer>
+      {historyError && <p className="ic-error" role="alert">Could not save recently used indicators.</p>}
+      {snapshot.error && <p className="ic-error" role="alert">Indicator calculation failed{blind ? ' in blind replay' : ': ' + snapshot.error}</p>}
+    </div>
+  </div>, document.body)
+}
+
+export function IndicatorMenu({ openRequest = 0 }: { openRequest?: number }): ReactElement {
+  const [open, setOpen] = useState(false)
+  const [category, setCategory] = useState('Built-in')
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set())
   const triggerRef = useRef<HTMLButtonElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
-  const catalog = useIndicatorCatalog()
-  const active = useReplaySelector((snapshot) => ({ indicators: snapshot.indicators, loading: snapshot.indicatorLoading, error: snapshot.indicatorError }))
-  const activeScriptIds = useMemo(() => new Set((active.indicators ?? []).map((indicator) => indicator.scriptId)), [active.indicators])
-  const activeIndicators = active.indicators ?? []
-  const groups = useMemo(() => groupIndicators(catalog.descriptors, query), [catalog.descriptors, query])
-  const resultCount = groups.reduce((total, group) => total + group.descriptors.length, 0)
-
-  useDismissableLayer({
-    open,
-    layerRef,
-    onDismiss: (reason) => {
-      setOpen(false)
-      if (reason === 'escape') queueMicrotask(() => triggerRef.current?.focus())
-    },
-  })
-
-  const toggleOpen = (): void => {
-    setOpen((current) => {
-      if (!current) queueMicrotask(() => searchRef.current?.focus())
-      return !current
-    })
-  }
-
-  const addIndicator = (descriptor: IndicatorDescriptor): void => {
-    replayEngine.addIndicator(descriptor)
-    setOpen(false)
-    setQuery('')
-    queueMicrotask(() => triggerRef.current?.focus())
-  }
-
-  return (
-    <div ref={layerRef} className="relative shrink-0">
-      <button ref={triggerRef} type="button" onClick={toggleOpen} aria-label="Indicators" aria-expanded={open} aria-haspopup="dialog" className="flex h-8 items-center gap-1.5 rounded-control px-2 text-ui-control font-medium text-muted transition-colors hover:bg-surface-3 hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-active">
-        {active.loading ? <LoaderCircle size={15} className="animate-spin motion-reduce:animate-none" /> : <ChartSpline size={15} strokeWidth={1.75} />}
-        <span className="hidden xl:inline">Indicators</span>
-        {activeIndicators.length > 0 ? <span className="min-w-4 rounded-control bg-surface-3 px-1 font-mono text-ui-meta text-active-bright" aria-label={`${activeIndicators.length} active indicators`}>{activeIndicators.length}</span> : null}
-      </button>
-
-      {open ? (
-        <div role="dialog" aria-labelledby="indicator-library-title" className="fixed inset-x-2 top-12 z-[95] overflow-hidden rounded-panel border border-line-strong bg-surface-1 shadow-overlay sm:absolute sm:inset-x-auto sm:right-0 sm:top-10 sm:w-[28rem]">
-          <header className="flex items-start justify-between gap-3 border-b border-line px-3 py-3">
-            <div className="min-w-0">
-              <div className="flex items-baseline gap-2">
-                <h2 id="indicator-library-title" className="text-ui-title font-semibold text-ink">Indicator library</h2>
-                {catalog.status === 'ready' ? <span className="font-mono text-ui-meta text-dim">{catalog.descriptors.length} studies</span> : null}
-              </div>
-              <p className="mt-0.5 text-ui-meta text-dim">Studies apply to every visible chart in this replay session.</p>
-            </div>
-            <button type="button" onClick={() => setOpen(false)} className="tool-button shrink-0" aria-label="Close indicator library"><X size={15} /></button>
-          </header>
-
-          {catalog.status === 'ready' ? (
-            <div className="border-b border-line p-2.5">
-              <label className="relative block">
-                <span className="sr-only">Search indicators</span>
-                <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-                <input ref={searchRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, family or purpose" className="field h-9 w-full pl-8 pr-3 text-ui-body" />
-              </label>
-            </div>
-          ) : null}
-
-          {catalog.status === 'loading' || catalog.status === 'idle' ? <div className="flex items-center gap-2 px-3 py-6 text-ui-body text-muted"><LoaderCircle size={15} className="animate-spin motion-reduce:animate-none" />Loading indicator library…</div> : null}
-          {catalog.status === 'error' ? <div className="p-3"><p role="alert" className="text-ui-body text-loss-bright">{catalog.error}</p><button type="button" onClick={retryIndicatorCatalog} className="secondary-button mt-3"><RefreshCw size={14} />Retry loading</button></div> : null}
-
-          {catalog.status === 'ready' ? (
-            <div className="max-h-[min(34rem,calc(100dvh-8rem))] overflow-y-auto py-1">
-              {groups.map((group) => {
-                const familyId = `indicator-family-${group.family.replaceAll(' ', '-').toLowerCase()}`
-                return (
-                  <section key={group.family} aria-labelledby={familyId}>
-                    <div className="sticky top-0 z-10 flex h-7 items-center justify-between border-y border-line bg-surface-1 px-3 first:border-t-0">
-                      <h3 id={familyId} className="text-ui-meta font-semibold text-muted">{group.family}</h3>
-                      <span className="font-mono text-ui-meta text-dim">{group.descriptors.length}</span>
-                    </div>
-                    <ul>
-                      {group.descriptors.map((descriptor) => {
-                        const presentation = getIndicatorPresentation(descriptor)
-                        const Icon = presentation.icon
-                        const added = activeScriptIds.has(descriptor.id)
-                        const groupCount = new Set(descriptor.inputs.map((input) => input.group || 'Inputs')).size
-                        return (
-                          <li key={descriptor.id} className="border-b border-line/70 last:border-b-0">
-                            <button type="button" disabled={added} onClick={() => addIndicator(descriptor)} className="group flex min-h-[4.25rem] w-full items-center gap-3 px-3 py-2 text-left hover:bg-surface-2 disabled:cursor-default disabled:bg-transparent">
-                              <span className="grid size-9 shrink-0 place-items-center rounded-control bg-surface-0 text-muted ring-1 ring-inset ring-line group-hover:text-active-bright group-disabled:text-dim"><Icon size={16} strokeWidth={1.65} /></span>
-                              <span className="min-w-0 flex-1">
-                                <span className="flex items-center gap-2"><span className="truncate text-ui-control font-medium text-ink">{descriptor.name}</span><span className="shrink-0 font-mono text-ui-meta text-dim">{presentation.code}</span></span>
-                                <span className="mt-0.5 block truncate text-ui-meta text-muted">{presentation.summary}</span>
-                                <span className="mt-0.5 block text-ui-meta text-dim">{descriptor.meta.onMainPanel ? 'Main chart' : 'Separate pane'} · {groupCount} {groupCount === 1 ? 'group' : 'groups'} · {descriptor.inputs.length} inputs</span>
-                              </span>
-                              <span className={`flex h-8 min-w-[3.75rem] shrink-0 items-center justify-center gap-1 rounded-control px-2 text-ui-meta font-semibold ${added ? 'text-muted' : 'border border-line text-active-bright group-hover:border-active'}`}>
-                                {added ? <><Check size={13} />Added</> : <><Plus size={13} />Add</>}
-                              </span>
-                            </button>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  </section>
-                )
-              })}
-
-              {catalog.descriptors.length === 0 ? <p className="px-3 py-8 text-center text-ui-body text-dim">No indicators are registered on the server.</p> : null}
-              {catalog.descriptors.length > 0 && resultCount === 0 ? <div className="px-4 py-8 text-center"><p className="text-ui-body font-medium text-ink">No matching indicators</p><p className="mt-1 text-ui-meta text-dim">Try a study name such as “Fractals” or a family such as “Sessions”.</p></div> : null}
-            </div>
-          ) : null}
-
-          {active.error ? <p role="alert" className="border-t border-line px-3 py-2 text-ui-meta text-loss-bright">Indicator calculation failed: {active.error}</p> : null}
-        </div>
-      ) : null}
-    </div>
-  )
+  useEffect(() => {
+    if (openRequest <= 0) return
+    setOpen(true)
+    searchRef.current?.focus()
+  }, [openRequest])
+  const loading = useReplaySelector(s => s.indicatorLoading)
+  const close = () => { setOpen(false); triggerRef.current?.focus() }
+  return <>
+    <button ref={triggerRef} type="button" aria-haspopup="dialog" aria-expanded={open} aria-label="Indicators" title="Indicators ( / )" className="topbar-control topbar-action" onClick={() => setOpen(true)}>
+      {loading ? <LoaderCircle size={20} className="animate-spin motion-reduce:animate-none" /> : <Waves size={20} aria-hidden="true" />}<span>Indicators</span>
+    </button>
+    {open && <IndicatorCatalog searchRef={searchRef} category={category} setCategory={setCategory} folded={folded} toggleFold={name => setFolded(f => toggleMember(f, name))} close={close} />}
+  </>
 }

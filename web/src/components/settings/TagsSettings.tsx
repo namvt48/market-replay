@@ -1,101 +1,115 @@
-import { Check, MoreHorizontal, Palette, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
-import { useMemo, useRef, useState, type ReactElement } from 'react'
+import { Check, MoreHorizontal, Palette, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { useDismissableLayer } from '../../hooks/use-dismissable-layer'
-import { useReviewStore, type ReviewTagColor, type ReviewTagGroup } from '../../store/review-store'
+import { useReviewStore, type ReviewTagColor, type ReviewTagGroup, type ReviewTag } from '../../store/review-store'
+import { SaveStatus } from '../review/SaveStatus'
 
-const COLORS: readonly ReviewTagColor[] = ['green', 'blue', 'orange', 'red', 'purple', 'cyan', 'grey']
-const COLOR_CLASS: Record<ReviewTagColor, string> = { green: 'bg-profit/14 text-profit-bright', blue: 'bg-active/14 text-active-bright', orange: 'bg-amber-500/15 text-amber-300', red: 'bg-loss/14 text-loss-bright', purple: 'bg-purple-500/15 text-purple-300', cyan: 'bg-cyan-500/15 text-cyan-300', grey: 'bg-surface-3 text-muted' }
-const COLOR_DOT_CLASS: Record<ReviewTagColor, string> = { green: 'bg-profit-bright', blue: 'bg-active-bright', orange: 'bg-amber-400', red: 'bg-loss-bright', purple: 'bg-purple-400', cyan: 'bg-cyan-400', grey: 'bg-neutral-400' }
-const COLOR_LABEL: Record<ReviewTagColor, string> = { green: 'Green', blue: 'Blue', orange: 'Orange', red: 'Red', purple: 'Purple', cyan: 'Light blue', grey: 'Grey' }
+import { reviewTagColors } from '../review/tag-colors'
 
-interface TagColorPickerProps {
-  name: string
-  value: ReviewTagColor
-  onChange: (color: ReviewTagColor) => void
-}
-
-function TagColorPicker({ name, value, onChange }: TagColorPickerProps): ReactElement {
+function TagColorPicker({ tag, change }: { tag: ReviewTag; change: (color: ReviewTagColor) => void }) {
   const [open, setOpen] = useState(false)
-  const controlRef = useRef<HTMLDivElement>(null)
-  useDismissableLayer({ open, layerRef: controlRef, onDismiss: () => setOpen(false) })
-  return (
-    <div ref={controlRef} className="relative">
-      <button type="button" onClick={() => setOpen((current) => !current)} className="tool-button" aria-label={`Choose ${name} color`} aria-haspopup="dialog" aria-expanded={open} title="Choose color"><Palette size={14} /></button>
-      {open ? <div role="dialog" aria-label={`Color for ${name}`} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(false) } }} className="absolute right-0 top-9 z-40 w-56 rounded-panel border border-line-strong bg-[#111214] p-2 shadow-overlay">
-        <p className="px-2 pb-2 text-ui-meta font-semibold uppercase tracking-[0.06em] text-dim">Tag color</p>
-        <div role="radiogroup" aria-label={`Available colors for ${name}`} className="grid grid-cols-2 gap-1">
-          {COLORS.map((color) => <button key={color} type="button" role="radio" aria-checked={value === color} onClick={() => { onChange(color); setOpen(false) }} className="flex h-9 items-center gap-2 rounded-control px-2 text-left text-ui-body text-muted hover:bg-surface-3 hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-active aria-checked:bg-surface-3 aria-checked:text-ink"><span className={`size-3 rounded-[3px] ${COLOR_DOT_CLASS[color]}`} /><span className="flex-1">{COLOR_LABEL[color]}</span>{value === color ? <Check size={13} className="text-active-bright" /> : null}</button>)}
-        </div>
-      </div> : null}
+  const ref = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  useDismissableLayer({ open, layerRef: ref, onDismiss: reason => {
+    setOpen(false)
+    if (reason === 'escape') trigger.current?.focus()
+  } })
+  return <div ref={ref} className="relative">
+    <button type="button" ref={trigger} onClick={() => setOpen(!open)} className="tool-button" aria-label={'Choose ' + tag.name + ' color'} aria-haspopup="dialog" aria-expanded={open} title="Choose color"><Palette size={15} /></button>
+    {open && <div role="dialog" aria-label={'Color for ' + tag.name} className="absolute right-0 top-full z-40 w-56 rounded-panel border border-line-strong bg-surface-1 p-2 shadow-overlay">
+      <div role="radiogroup" aria-label={'Available colors for ' + tag.name} className="grid grid-cols-2 gap-1">
+        {reviewTagColors.map(({ id: color, className, label }) => <button key={color} type="button" role="radio" aria-checked={tag.color === color}
+          onClick={() => { change(color); setOpen(false); trigger.current?.focus() }}
+          className="flex min-h-(--ui-button) items-center gap-2 rounded-control px-2 text-left text-ui-table text-muted hover:bg-surface-3 aria-checked:bg-surface-3 aria-checked:text-ink">
+          <span className={'size-3 shrink-0 rounded-full ' + className} />{label}
+          {tag.color === color && <Check size={14} className="ml-auto shrink-0 text-active-bright" />}
+        </button>)}
+      </div>
+    </div>}
+  </div>
+}
+
+function TagRow({ group, tag }: { group: string; tag: ReviewTag }) {
+  const update = useReviewStore(s => s.updateTag)
+  const remove = useReviewStore(s => s.deleteTag)
+  const [editing, edit] = useState(false)
+  const color = reviewTagColors.find(item => item.id === tag.color)
+  return <li className="flex min-h-(--ui-row) items-center gap-2 border-b border-line py-1 last:border-none">
+    {color && <span role="img" aria-label={color.label} className={'size-2.5 shrink-0 rounded-full ' + color.className} />}
+    {editing ? <input autoFocus defaultValue={tag.name} onBlur={event => { update(group, tag.id, { name: event.target.value }); edit(false) }}
+      onKeyDown={event => {
+        if (event.key === 'Enter') event.currentTarget.blur()
+        if (event.key === 'Escape') { event.stopPropagation(); event.currentTarget.value = tag.name; edit(false) }
+      }} aria-label={'Rename ' + tag.name} className="field-input min-w-0 flex-1" />
+      : <span className="flex-1 truncate text-ui-body" title={tag.name}>{tag.name}</span>}
+    <div className="flex shrink-0 items-center">
+      <TagColorPicker tag={tag} change={color => update(group, tag.id, { color })} />
+      <button type="button" onClick={() => edit(true)} className="tool-button" aria-label={'Rename ' + tag.name}><Pencil size={14} /></button>
+      <button type="button" onClick={() => { if (window.confirm('Delete ' + tag.name + ' from all reviews?')) remove(group, tag.id) }}
+        className="tool-button hover:text-loss-bright" aria-label={'Delete ' + tag.name}><Trash2 size={14} /></button>
     </div>
-  )
+  </li>
 }
 
-function TagGroupCard({ group }: { group: ReviewTagGroup }): ReactElement {
-  const addTag = useReviewStore((state) => state.addTag)
-  const updateTag = useReviewStore((state) => state.updateTag)
-  const deleteTag = useReviewStore((state) => state.deleteTag)
-  const renameGroup = useReviewStore((state) => state.renameTagGroup)
-  const deleteGroup = useReviewStore((state) => state.deleteTagGroup)
+function Group({ group }: { group: ReviewTagGroup }) {
+  const add = useReviewStore(s => s.addTag)
+  const rename = useReviewStore(s => s.renameTagGroup)
+  const remove = useReviewStore(s => s.deleteTagGroup)
   const [adding, setAdding] = useState(false)
-  const [newName, setNewName] = useState('')
-  const [editingTagId, setEditingTagId] = useState<string | null>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
-
-  const submitTag = (): void => {
-    if (!newName.trim()) return
-    addTag(group.id, newName, 'blue')
-    setNewName('')
-    setAdding(false)
-  }
-
-  return (
-    <article className="relative min-h-56 rounded-panel border border-line-strong bg-surface-0/45">
-      <header className="flex min-h-12 items-center gap-2 border-b border-line px-3">
-        <span aria-hidden="true" className="text-dim">⠿</span>
-        <input aria-label={`Rename ${group.name} tag group`} value={group.name} onChange={(event) => renameGroup(group.id, event.target.value)} className="min-w-0 flex-1 bg-transparent text-ui-title font-semibold text-ink outline-none focus-visible:ring-1 focus-visible:ring-active" />
-        <button type="button" onClick={() => setAdding(true)} className="secondary-button h-8 min-h-8 px-2.5"><Plus size={14} />Tag</button>
-        <div className="relative"><button type="button" onClick={() => setMenuOpen((open) => !open)} className="tool-button" aria-label={`More options for ${group.name}`} aria-expanded={menuOpen}><MoreHorizontal size={16} /></button>{menuOpen ? <div role="menu" className="absolute right-0 top-9 z-20 w-40 rounded-control border border-line-strong bg-surface-2 p-1 shadow-overlay"><button type="button" role="menuitem" onClick={() => { deleteGroup(group.id); setMenuOpen(false) }} className="flex h-9 w-full items-center gap-2 rounded-[3px] px-2.5 text-left text-ui-body text-loss-bright hover:bg-loss/10"><Trash2 size={14} />Delete group</button></div> : null}</div>
-      </header>
-      <div className="p-2">
-        {adding ? <form onSubmit={(event) => { event.preventDefault(); submitTag() }} className="mb-2 flex items-center gap-1 rounded-control border border-active bg-surface-1 p-1"><input autoFocus value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Tag name" aria-label={`New tag in ${group.name}`} className="h-8 min-w-0 flex-1 bg-transparent px-2 text-ui-body text-ink outline-none" /><button type="submit" className="tool-button" aria-label="Add tag"><Check size={15} /></button><button type="button" onClick={() => setAdding(false)} className="tool-button" aria-label="Cancel"><X size={15} /></button></form> : null}
-        <ul className="space-y-1">
-          {group.tags.map((tag) => (
-            <li key={tag.id} className="group flex min-h-10 items-center gap-2 rounded-control px-2 hover:bg-surface-2">
-              <span aria-hidden="true" className="text-dim">⠿</span>
-              {editingTagId === tag.id ? <input autoFocus defaultValue={tag.name} onBlur={(event) => { updateTag(group.id, tag.id, { name: event.target.value }); setEditingTagId(null) }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') setEditingTagId(null) }} aria-label={`Rename ${tag.name}`} className="field-input h-8 min-w-0 flex-1" /> : <span className={`max-w-full truncate rounded-[4px] px-2 py-1 text-ui-body font-medium ${COLOR_CLASS[tag.color]}`}>{tag.name}</span>}
-              <div className="ml-auto flex items-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-                <TagColorPicker name={tag.name} value={tag.color} onChange={(color) => updateTag(group.id, tag.id, { color })} />
-                <button type="button" onClick={() => setEditingTagId(tag.id)} className="tool-button" aria-label={`Rename ${tag.name}`}><Pencil size={13} /></button>
-                <button type="button" onClick={() => deleteTag(group.id, tag.id)} className="tool-button text-loss-bright" aria-label={`Delete ${tag.name}`}><Trash2 size={13} /></button>
-              </div>
-            </li>
-          ))}
-        </ul>
-        {group.tags.length === 0 && !adding ? <button type="button" onClick={() => setAdding(true)} className="flex h-28 w-full items-center justify-center gap-2 text-ui-body text-dim hover:text-ink"><Plus size={15} />Add the first tag</button> : null}
+  const [menu, setMenu] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useDismissableLayer({ open: menu, layerRef: ref, onDismiss: () => setMenu(false) })
+  return <article className="min-w-0 border-t border-line-strong">
+    <header className="flex items-center gap-2 border-b border-line py-2">
+      <input key={group.name} aria-label={'Rename ' + group.name + ' tag group'} defaultValue={group.name}
+        onBlur={event => {
+          const name = event.currentTarget.value.trim() || group.name
+          event.currentTarget.value = name
+          if (name !== group.name) rename(group.id, name)
+        }} onKeyDown={event => {
+          if (event.key === 'Enter') event.currentTarget.blur()
+          if (event.key === 'Escape') { event.stopPropagation(); event.currentTarget.value = group.name; event.currentTarget.blur() }
+        }} className="min-h-(--ui-button) min-w-0 flex-1 rounded-control bg-transparent text-ui-title font-semibold hover:bg-surface-2" />
+      <button type="button" className="secondary-button" onClick={() => setAdding(true)}><Plus size={14} />Tag</button>
+      <div className="relative" ref={ref}>
+        <button type="button" onClick={() => setMenu(!menu)} aria-label={'More options for ' + group.name} aria-expanded={menu} className="tool-button"><MoreHorizontal size={16} /></button>
+        {menu && <div role="menu" className="absolute right-0 top-full z-20 w-40 rounded-control border border-line-strong bg-surface-2 p-1 shadow-overlay">
+          <button type="button" role="menuitem" onClick={() => { if (window.confirm('Delete the group and its tags from all reviews?')) remove(group.id); setMenu(false) }}
+            className="flex min-h-(--ui-button) w-full items-center gap-2 rounded-control px-2 text-ui-body text-loss-bright hover:bg-loss/10"><Trash2 size={14} />Delete group</button>
+        </div>}
       </div>
-    </article>
-  )
+    </header>
+    {adding && <form className="flex gap-1 py-2" onSubmit={event => {
+      event.preventDefault()
+      const name = String(new FormData(event.currentTarget).get('name')).trim()
+      if (name) { add(group.id, name, 'blue'); setAdding(false) }
+    }}>
+      <input autoFocus name="name" required pattern=".*\S.*" placeholder="Tag name" aria-label={'New tag in ' + group.name} className="field-input min-w-0 flex-1" />
+      <button type="submit" className="tool-button" aria-label="Add tag"><Check size={16} /></button>
+      <button type="button" onClick={() => setAdding(false)} className="tool-button" aria-label="Cancel"><X size={16} /></button>
+    </form>}
+    <ul>{group.tags.map(tag => <TagRow key={tag.id} tag={tag} group={group.id} />)}</ul>
+    {!group.tags.length && !adding && <button type="button" onClick={() => setAdding(true)} className="flex items-center gap-2 py-4 text-ui-body text-active-bright"><Plus size={15} />Add the first tag</button>}
+  </article>
 }
 
-export function TagsSettings(): ReactElement {
-  const groups = useReviewStore((state) => state.tagGroups)
-  const addGroup = useReviewStore((state) => state.addTagGroup)
+export function TagsSettings() {
+  const groups = useReviewStore(s => s.tagGroups)
+  const add = useReviewStore(s => s.addTagGroup)
   const [query, setQuery] = useState('')
-  const filtered = useMemo(() => {
-    const normalized = query.trim().toLowerCase()
-    if (!normalized) return groups
-    return groups.filter((group) => group.name.toLowerCase().includes(normalized) || group.tags.some((tag) => tag.name.toLowerCase().includes(normalized)))
-  }, [groups, query])
-  return (
-    <section aria-labelledby="tags-settings-title" className="mx-auto w-full max-w-6xl p-4 sm:p-6 lg:p-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div><p className="text-ui-meta font-semibold uppercase tracking-[0.08em] text-active-bright">Trade review</p><h2 id="tags-settings-title" className="mt-1 text-xl font-semibold tracking-tight text-ink">Tag groups</h2><p className="mt-2 max-w-2xl text-ui-body text-muted">Organize the labels used in every journal review. A trade can use several tags from each group.</p></div>
-        <button type="button" onClick={() => addGroup('New tag group')} className="primary-button shrink-0"><Plus size={15} />New group</button>
-      </div>
-      <label className="relative mt-5 block max-w-sm"><Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-dim" /><span className="sr-only">Search tag groups</span><input value={query} onChange={(event) => setQuery(event.target.value)} className="field-input h-10 w-full pl-9" placeholder="Search groups or tags" /></label>
-      <div className="mt-5 grid gap-4 lg:grid-cols-2 xl:grid-cols-3">{filtered.map((group) => <TagGroupCard key={group.id} group={group} />)}</div>
-      {filtered.length === 0 ? <div className="mt-8 rounded-panel border border-dashed border-line-strong p-10 text-center"><p className="text-ui-title font-semibold text-ink">{groups.length === 0 ? 'No tag groups yet' : 'No matching tags'}</p><p className="mt-1 text-ui-body text-dim">{groups.length === 0 ? 'Create a group for setup, confidence, execution, or any system you use.' : 'Try a different search.'}</p></div> : null}
-    </section>
-  )
+  const search = query.trim().toLowerCase()
+  const filtered = !search ? groups : groups.filter(group => group.name.toLowerCase().includes(search) || group.tags.some(tag => tag.name.toLowerCase().includes(search)))
+  return <section className="p-4 sm:p-6">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-ui-section font-semibold">Tag groups</h2>
+      <SaveStatus />
+    </div>
+    <p className="mt-1 text-ui-body text-muted">Select a group name to rename it. A trade can use several tags from each group.</p>
+    <div className="my-4 flex flex-wrap items-center justify-between gap-3">
+      <input type="search" aria-label="Search tag groups" value={query} onChange={event => setQuery(event.target.value)} className="field-input w-72 max-w-full" placeholder="Search groups or tags" />
+      <button type="button" onClick={() => { setQuery(''); add('New tag group') }} className="primary-button"><Plus size={15} />New group</button>
+    </div>
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-6">{filtered.map(group => <Group key={group.id} group={group} />)}</div>
+    {!filtered.length && <p className="border-t border-line py-8 text-center text-ui-body text-muted" role="status">{groups.length ? 'No matching tags. Try a different search.' : 'No tag groups yet. Create a group to label your trades.'}</p>}
+  </section>
 }

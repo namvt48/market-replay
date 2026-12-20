@@ -9,25 +9,24 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"market-replay/internal/bars"
 	"market-replay/internal/econ"
-	"market-replay/internal/indicators"
 	"market-replay/internal/storage"
 )
 
 // Server wires a bars.Registry and storage.Store into the HTTP API.
 type Server struct {
-	Registry *bars.Registry
-	Store    storage.Store
+	Registry  *bars.Registry
+	Store     storage.Store
+	edgeCache edgeReportCache
 	// Econ is the optional economic calendar. nil is fine: the endpoints then
 	// report an unavailable calendar rather than failing, so an install with
 	// no calendar data behaves exactly as it did before the feature existed.
-	Econ *econ.Store
-	// Indicators runs registered indicator scripts against bars.Registry
-	// data. Never nil in practice (cmd/server always constructs and
-	// registers built-ins into one before wiring the Server).
-	Indicators *indicators.Engine
-	WebFS      fs.FS // static frontend files; nil is fine (no "/" route registered), used in tests
+	Econ   *econ.Store
+	DBPath string // optional path to SQLite DB file for 1-click backup export
+	WebFS  fs.FS  // static frontend files; nil is fine (no "/" route registered), used in tests
 }
 
 // Handler builds the *http.ServeMux for this Server. Go 1.22+'s enhanced
@@ -36,10 +35,15 @@ type Server struct {
 // order here doesn't matter.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.registerChallengeRoutes(mux)
+	mux.HandleFunc("GET /api/v1/branches", s.handleBranches)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/branches", s.handleBranches)
 
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.registerDataRoutes(mux)
 
 	mux.HandleFunc("GET /api/v1/symbols", s.handleSymbols)
+	mux.HandleFunc("POST /api/v1/market-context", s.handleMarketContexts)
 	mux.HandleFunc("GET /api/v1/bars", s.handleBars)
 	mux.HandleFunc("GET /api/v1/bars/at", s.handleBarsAt)
 	mux.HandleFunc("GET /api/v1/chart-bars/at", s.handleChartBarsAt)
@@ -55,6 +59,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.handleDeleteSession)
 	mux.HandleFunc("PUT /api/v1/sessions/{id}/trades", s.handleReplaceTrades)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/trades", s.handleListTrades)
+	mux.HandleFunc("GET /api/v1/sessions/{id}/revisions", s.handleRevisions)
+	mux.HandleFunc("GET /api/v1/data-version", s.handleDataVersion)
+	for _, kind := range []string{"reviews", "research"} {
+		mux.HandleFunc("GET /api/v1/"+kind, s.records(kind))
+		mux.HandleFunc("PUT /api/v1/"+kind+"/{key}", s.records(kind))
+	}
 
 	mux.HandleFunc("POST /api/v1/sessions/{id}/images", s.handleUploadJournalImage)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/images", s.handleListJournalImages)
@@ -91,9 +101,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/workspace-snapshots/{ownerType}/{ownerId}", s.handleGetWorkspaceSnapshot)
 	mux.HandleFunc("DELETE /api/v1/workspace-snapshots/{ownerType}/{ownerId}", s.handleDeleteWorkspaceSnapshot)
 
-	mux.HandleFunc("GET /api/v1/indicators", s.handleListIndicators)
-	mux.HandleFunc("POST /api/v1/indicators/run", s.handleRunIndicator)
-
 	if s.WebFS != nil {
 		mux.Handle("GET /", withStaticCacheControl(http.FileServerFS(s.WebFS)))
 
@@ -105,6 +112,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /start/eval", s.handleSPA)
 		mux.HandleFunc("GET /start/", s.handleSPA)
 		mux.HandleFunc("GET /analytics", s.handleSPA)
+		mux.HandleFunc("GET /research", s.handleSPA)
+		mux.HandleFunc("GET /home", s.handleSPA)
 		mux.HandleFunc("GET /analytics/", s.handleSPA)
 		mux.HandleFunc("GET /live", s.handleSPA)
 		mux.HandleFunc("GET /live/", s.handleSPA)
@@ -142,6 +151,20 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.NotFound(w, r)
 		return
+	}
+	// Start the direct journal read while the browser parses the SPA bundle.
+	// Never construct a response header from a raw query string, or prefetch
+	// an unrevealed experiment. The normal API still runs its own checks.
+	if r.URL.Path == "/research" && s.Store != nil {
+		for _, path := range []string{"sessions?summary=true", "research"} {
+			w.Header().Add("Link", "</api/v1/"+path+">; rel=preload; as=fetch; crossorigin")
+		}
+		if key, err := uuid.Parse(r.URL.Query().Get("session")); err == nil {
+			id := key.String()
+			if sealed, err := s.Store.HoldoutSealed(r.Context(), id); err == nil && !sealed {
+				w.Header().Add("Link", "</api/v1/sessions/"+id+"/trades>; rel=preload; as=fetch; crossorigin")
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "text/html")
 	w.Header().Set("Cache-Control", "no-cache")

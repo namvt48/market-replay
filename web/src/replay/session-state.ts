@@ -1,6 +1,8 @@
 import { z } from 'zod'
+import { executionModelSchema } from '../fill-engine/execution-model'
 import type { ActiveIndicator, ClosedTrade, ReplaySession } from '../api/types'
 import type { EngineTrade, FillEngineState } from '../fill-engine/types'
+import { withoutRetiredInstances } from './retired-indicators'
 
 const orderSchema = z.object({
   id: z.string(),
@@ -10,6 +12,8 @@ const orderSchema = z.object({
   qty: z.number().int().positive(),
   priceTicks: z.number().int().nullable(),
   createdAtTs: z.number(),
+  skipThroughBar: z.number().int().nonnegative().optional(),
+  expectedPositionQty: z.number().int().optional(),
   ocoGroup: z.string().nullable(),
   active: z.boolean().default(true),
   parentId: z.string().nullable().default(null),
@@ -18,6 +22,9 @@ const orderSchema = z.object({
 const positionSchema = z.object({
   qty: z.number().int(),
   avgPriceTicks: z.number().int(),
+  costBasisCents: z.number().int().optional(),
+  entryFeesCents: z.number().int().nonnegative().optional(),
+  ambiguous: z.boolean().optional(),
   entryTs: z.number(),
   mfeTicks: z.number(),
   maeTicks: z.number(),
@@ -39,18 +46,27 @@ const activeIndicatorSchema = z.object({
   inputs: z.record(z.string(), indicatorInputValueSchema),
 })
 
+const persistedFill = z.object({
+  config: z.object({
+    symbol: z.string().min(1), tickValueCents: z.number().positive(), commissionPerSideCents: z.number().int().nonnegative(),
+    executionModel: executionModelSchema.optional(),
+    slippageTicks: z.number().finite().nonnegative(), maxContracts: z.number().int().positive(), startingEquityCents: z.number().int(),
+  }).optional(),
+  rejectedOrders: z.number().int().nonnegative().optional(),
+  executionBar: z.number().int().nonnegative().optional(),
+  previousRangeTicks: z.number().int().nonnegative().optional(),
+  position: positionSchema,
+  orders: z.array(orderSchema),
+  realizedCents: z.number(), unrealizedCents: z.number(), equityCents: z.number(),
+  lastTs: z.number(), sequence: z.number().int().nonnegative(),
+})
+
 const runtimeSchema = z.object({
   version: z.literal(1),
-  fill: z.object({
-    position: positionSchema,
-    orders: z.array(orderSchema),
-    realizedCents: z.number(),
-    unrealizedCents: z.number(),
-    equityCents: z.number(),
-    lastTs: z.number(),
-    sequence: z.number().int().nonnegative(),
-  }),
-  indicators: z.array(activeIndicatorSchema).optional(),
+  fill: persistedFill,
+  bySymbol: z.record(z.string(), persistedFill).optional(),
+  indicators: z.preprocess(withoutRetiredInstances, z.array(activeIndicatorSchema)).optional(),
+  indicatorsByView: z.record(z.string(), z.preprocess(withoutRetiredInstances, z.array(activeIndicatorSchema))).optional(),
 })
 
 /** Stable, compact display id. The canonical UUID remains the API identity. */
@@ -63,20 +79,25 @@ export function shortReplaySessionHash(sessionId: string): string {
   return (hash >>> 0).toString(36).toUpperCase().padStart(6, '0').slice(-6)
 }
 
-export function serializeReplayRuntime(fill: FillEngineState, indicators: ActiveIndicator[] = []): Record<string, unknown> {
+export function serializeReplayRuntime(fill: FillEngineState, indicators: ActiveIndicator[] = [], indicatorsByView?: Record<string, ActiveIndicator[]>, fills?: ReadonlyMap<string, FillEngineState>): Record<string, unknown> {
   return {
     version: 1,
-    fill: {
-      position: fill.position,
-      orders: fill.orders,
-      realizedCents: fill.realizedCents,
-      unrealizedCents: fill.unrealizedCents,
-      equityCents: fill.equityCents,
-      lastTs: fill.lastTs,
-      sequence: fill.sequence,
-    },
-    indicators,
+    fill: compactFill(fill),
+    bySymbol: fills && Object.fromEntries(Array.from(fills, ([symbol, state]) => [symbol, compactFill(state)])),
+    indicators: withoutRetiredInstances(indicators),
+    ...(indicatorsByView ? { indicatorsByView: Object.fromEntries(Object.entries(indicatorsByView).map(([id, list]) => [id, withoutRetiredInstances(list)])) } : {}),
   }
+}
+
+function compactFill(fill: FillEngineState) {
+  const { config, position, orders, realizedCents, unrealizedCents, equityCents, lastTs, sequence, rejectedOrders } = fill
+  return { config, position, orders, realizedCents, unrealizedCents, equityCents, lastTs, sequence, rejectedOrders,
+    executionBar: fill.executionBar, previousRangeTicks: fill.previousRangeTicks }
+}
+
+export function runtimeSymbols(session: ReplaySession): string[] {
+  const parsed = runtimeSchema.safeParse(session.config)
+  return parsed.success ? Object.keys(parsed.data.bySymbol ?? {}) : []
 }
 
 export function restoreReplayIndicators(session: ReplaySession): ActiveIndicator[] {
@@ -84,7 +105,12 @@ export function restoreReplayIndicators(session: ReplaySession): ActiveIndicator
   return parsed.success ? parsed.data.indicators ?? [] : []
 }
 
-function toEngineTrade(trade: ClosedTrade): EngineTrade {
+export function restoreReplayIndicatorsByView(session: ReplaySession): Record<string, ActiveIndicator[]> | null {
+  const parsed = runtimeSchema.safeParse(session.config)
+  return parsed.success ? parsed.data.indicatorsByView ?? null : null
+}
+
+export function toEngineTrade(trade: ClosedTrade): EngineTrade {
   return {
     id: trade.id,
     symbol: trade.symbol,
@@ -94,6 +120,10 @@ function toEngineTrade(trade: ClosedTrade): EngineTrade {
     entryPriceTicks: trade.entryPriceTicks,
     exitTs: trade.exitTs,
     exitPriceTicks: trade.exitPriceTicks,
+    entryCostCents: trade.entryCostCents,
+    fillTickValueCents: trade.fillTickValueCents,
+    initialRiskCents: trade.initialRiskCents,
+    stopSlippageCents: trade.stopSlippageCents,
     realizedCents: trade.realizedCents,
     feesCents: trade.feesCents,
     mfeTicks: trade.mfeTicks,
@@ -103,21 +133,26 @@ function toEngineTrade(trade: ClosedTrade): EngineTrade {
     initialTakeProfitTicks: trade.initialTakeProfitTicks,
     protectionAdjustments: trade.protectionAdjustments,
     exitReason: trade.exitReason,
+    ambiguous: trade.ambiguous,
   }
 }
 
 export function restoreReplayRuntime(base: FillEngineState, session: ReplaySession, trades: ClosedTrade[]): FillEngineState {
   const parsed = runtimeSchema.safeParse(session.config)
   const journal = trades.map(toEngineTrade)
-  if (!parsed.success) {
-    const realizedCents = journal.reduce((sum, trade) => sum + trade.realizedCents, 0)
+  const saved = parsed.success ? (parsed.data.bySymbol?.[base.config.symbol] ?? parsed.data.fill) : null
+  const realizedCents = journal.reduce((sum, trade) => sum + trade.realizedCents, 0)
+  // A legacy runtime cannot inherit latency or stress from today's preferences.
+  const legacy = base.config.executionModel ? { ...base.config, executionModel: undefined } : base.config
+  if (!saved || (saved.config?.symbol ?? session.symbol) !== base.config.symbol) {
     return {
-      ...base,
-      trades: journal,
-      realizedCents,
-      equityCents: session.equityCents || base.config.startingEquityCents + realizedCents,
+      ...base, config: legacy, executionBar: undefined, previousRangeTicks: undefined, trades: journal, realizedCents,
+      equityCents: base.config.startingEquityCents + realizedCents,
       sequence: Math.max(base.sequence, journal.length * 2),
     }
   }
-  return { ...base, ...parsed.data.fill, trades: journal }
+  const config = saved.config ?? legacy
+  return { ...base, ...saved, config, trades: journal, realizedCents,
+    executionBar: saved.executionBar, previousRangeTicks: saved.previousRangeTicks,
+    equityCents: config.startingEquityCents + realizedCents + saved.unrealizedCents }
 }

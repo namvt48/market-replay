@@ -1,8 +1,12 @@
-import { useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useState, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
+import { formatFullTime, indexAtOrBefore, normalizeTimes, tickCountForWidth, timeTicks } from './time-axis'
+import { useElementWidth } from './use-element-width'
+import { envelope } from './plot-envelope'
 
 export interface DrawdownPoint {
   date: string
+  time?: number | null
   equity: number
   peak: number
   dollars: number
@@ -27,10 +31,17 @@ interface TooltipData {
   rows: TooltipRow[]
 }
 
+/** Plot rectangle as fractions (0-1) of the container; the pointer only inspects inside it. */
+export interface PlotFractions { left: number; right: number; top: number; bottom: number }
+
 interface InspectorProps {
+  count?: number
   children: ReactNode
   className: string
+  plot?: PlotFractions
   inspect: (xRatio: number, yRatio: number) => TooltipData
+  onLeave?: () => void
+  measureRef?: Ref<HTMLDivElement>
 }
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 })
@@ -74,20 +85,25 @@ function domainTicks(minimum: number, maximum: number, maxLines = 5): { minimum:
   return { minimum: axisMinimum, maximum: axisMaximum, values: Array.from({ length: count }, (_, index) => axisMinimum + index * step) }
 }
 
-function Inspector({ children, className, inspect }: InspectorProps) {
+function Inspector({ children, className, inspect, plot, onLeave, measureRef, count }: InspectorProps) {
   const [tooltip, setTooltip] = useState<(TooltipData & { x: number; y: number; placement: 'above' | 'below' }) | null>(null)
   const [crosshairX, setCrosshairX] = useState<number | null>(null)
 
   const showAt = (element: HTMLDivElement, clientX: number, clientY: number): void => {
     const bounds = element.getBoundingClientRect()
-    const xRatio = Math.min(1, Math.max(0, (clientX - bounds.left) / Math.max(1, bounds.width)))
-    const yRatio = Math.min(1, Math.max(0, (clientY - bounds.top) / Math.max(1, bounds.height)))
-    setCrosshairX(xRatio * 100)
+    const fx = (clientX - bounds.left) / Math.max(1, bounds.width)
+    const fy = (clientY - bounds.top) / Math.max(1, bounds.height)
+    const area = plot ?? { left: 0, right: 0, top: 0, bottom: 0 }
+    const inside = fx >= area.left && fx <= 1 - area.right && fy >= area.top && fy <= 1 - area.bottom
+    if (!inside) { setTooltip(null); setCrosshairX(null); return }
+    const xRatio = (fx - area.left) / Math.max(1e-6, 1 - area.left - area.right)
+    const yRatio = (fy - area.top) / Math.max(1e-6, 1 - area.top - area.bottom)
+    setCrosshairX(fx * 100)
     setTooltip({
       ...inspect(xRatio, yRatio),
       x: Math.min(window.innerWidth - 120, Math.max(120, clientX)),
       y: clientY,
-      placement: clientY < 180 ? 'below' : 'above',
+      placement: clientY < window.innerHeight / 2 ? 'below' : 'above',
     })
   }
 
@@ -99,28 +115,42 @@ function Inspector({ children, className, inspect }: InspectorProps) {
     if (tone === 'profit') return 'text-profit-bright'
     if (tone === 'loss') return 'text-loss-bright'
     if (tone === 'blue') return 'text-active-bright'
-    return 'text-white'
+    return 'text-ink'
   }
 
   return (
     <div
+      ref={measureRef}
       className={`relative ${className}`}
+      tabIndex={count ? 0 : undefined}
+      onKeyDown={event => {
+        if (!count || !['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Escape'].includes(event.key)) return
+        event.preventDefault()
+        if (event.key === 'Escape') { setTooltip(null); setCrosshairX(null); return }
+        const bounds = event.currentTarget.getBoundingClientRect()
+        const left = plot?.left ?? 0
+        const range = 1 - left - (plot?.right ?? 0)
+        const index = Math.round(((crosshairX ?? -100) / 100 - left) * (count - 1) / range)
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : Math.max(0, Math.min(count - 1, index + (event.key === 'ArrowRight' ? 1 : -1)))
+        showAt(event.currentTarget, bounds.left + bounds.width * (left + range * (next + 0.5) / count), bounds.top + bounds.height * 0.5)
+      }}
+      onBlur={() => { setTooltip(null); setCrosshairX(null); onLeave?.() }}
       onPointerMove={handlePointerMove}
-      onPointerLeave={() => { setTooltip(null); setCrosshairX(null) }}
+      onPointerLeave={() => { setTooltip(null); setCrosshairX(null); onLeave?.() }}
     >
       {children}
-      {crosshairX !== null ? <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 z-10 border-l border-dashed border-[#aeb4bd]/45" style={{ left: `${crosshairX}%` }} /> : null}
+      {crosshairX !== null ? <span aria-hidden="true" className="pointer-events-none absolute z-10 border-l border-dashed border-muted/45" style={{ left: `${crosshairX}%`, top: `${(plot?.top ?? 0) * 100}%`, bottom: `${(plot?.bottom ?? 0) * 100}%` }} /> : null}
       {tooltip && typeof document !== 'undefined' ? createPortal(
         <div
-          role="tooltip"
+          role="tooltip" aria-live="polite"
           style={{ left: tooltip.x, top: tooltip.y }}
-          className={`pointer-events-none fixed z-[140] min-w-52 -translate-x-1/2 rounded-md border border-[#626975] bg-[#090b0e] px-3 py-2.5 shadow-[0_16px_38px_rgba(0,0,0,0.72)] ${tooltip.placement === 'above' ? '-translate-y-[calc(100%+12px)]' : 'translate-y-3'}`}
+          className={`pointer-events-none fixed z-[140] min-w-56 -translate-x-1/2 rounded-control border border-line-strong bg-surface-0 px-3 py-2.5 shadow-overlay ${tooltip.placement === 'above' ? '-translate-y-[calc(100%+12px)]' : 'translate-y-3'}`}
         >
-          <p className="whitespace-nowrap text-ui-meta font-semibold text-[#e6e9ed]">{tooltip.title}</p>
+          <p className="whitespace-nowrap text-ui-meta font-semibold text-ink">{tooltip.title}</p>
           <dl className="mt-2 space-y-1.5">
             {tooltip.rows.map((row) => (
               <div key={`${row.label}-${row.value}`} className="flex items-center justify-between gap-6 text-ui-meta">
-                <dt className="whitespace-nowrap text-[#9ba2ad]">{row.label}</dt>
+                <dt className="whitespace-nowrap text-muted">{row.label}</dt>
                 <dd className={`whitespace-nowrap font-mono font-semibold tabular-nums ${toneClass(row.tone)}`}>{row.value}</dd>
               </div>
             ))}
@@ -137,65 +167,87 @@ interface DrawdownChartProps {
 }
 
 export function DrawdownChart({ points, mode }: DrawdownChartProps) {
-  const width = 1120
-  const height = 310
-  const plot = { left: 106, right: 18, top: 26, bottom: 68 }
-  const values = points.map((point) => mode === 'dollar' ? point.dollars : point.percent)
-  const minimum = Math.min(-1, ...values)
-  const axis = domainTicks(minimum, 0)
-  const y = (value: number): number => plot.top + (axis.maximum - value) / Math.max(1, axis.maximum - axis.minimum) * (height - plot.top - plot.bottom)
+  const [measureRef, measuredWidth] = useElementWidth<HTMLDivElement>(1100)
+  const width = Math.max(480, measuredWidth)
+  const height = 320
+  const plot = { left: 84, right: 16, top: 14, bottom: 36 }
   const plotWidth = width - plot.left - plot.right
-  const x = (index: number): number => points.length === 1
-    ? plot.left + plotWidth / 2
-    : plot.left + index / Math.max(1, points.length - 1) * plotWidth
-  const barWidth = Math.max(1.2, Math.min(28, plotWidth / Math.max(1, points.length) * 0.62))
+  const times = normalizeTimes(points.map((point) => point.time ?? null))
+  const startTime = times[0] ?? 0
+  const endTime = times.at(-1) ?? startTime
+  const values = points.map((point) => mode === 'dollar' ? point.dollars : point.percent)
+  const axis = domainTicks(values.reduce((low, v) => Math.min(low, v), -1), 0)
+  const y = (value: number): number => plot.top + (axis.maximum - value) / Math.max(1e-9, axis.maximum - axis.minimum) * (height - plot.top - plot.bottom)
+  const x = (time: number): number => plot.left + (endTime > startTime ? (time - startTime) / (endTime - startTime) : 0.5) * plotWidth
+  const ticks = timeTicks(startTime, endTime, tickCountForWidth(plotWidth))
+  // Step-after: drawdown holds its value until the next closed trade.
+  const zeroY = y(0)
+  const indexes = envelope(values.length, width, i => x(times[i]), i => values[i])
+  const stepPoints = indexes.flatMap((index, position) => {
+    const value = values[index] ?? 0
+    const px = x(times[index] ?? startTime)
+    const nextX = position < indexes.length - 1 ? x(times[indexes[position + 1]]) : px
+    return [`${px.toFixed(1)},${y(value).toFixed(1)}`, `${nextX.toFixed(1)},${y(value).toFixed(1)}`]
+  })
+  const firstX = x(startTime)
+  const lastX = x(endTime)
+  const areaPath = points.length > 0 ? `${firstX.toFixed(1)},${zeroY.toFixed(1)} ${stepPoints.join(' ')} ${lastX.toFixed(1)},${zeroY.toFixed(1)}` : ''
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null)
+  const [keyboardIndex, setKeyboardIndex] = useState<number>(0)
   const inspect = (ratio: number): TooltipData => {
-    const index = Math.round(ratio * Math.max(0, points.length - 1))
+    const index = indexAtOrBefore(times, startTime + ratio * (endTime - startTime))
+    setHoverIndex(index)
     const point = points[index] ?? points[0]
     return {
-      title: point?.date ?? 'Trade',
+      title: point.time === null ? 'Opening balance' : formatFullTime(times[index] ?? startTime),
       rows: [
-        { label: 'Trade', value: `${index + 1} of ${points.length}` },
+        { label: 'Trade', value: `${index} of ${Math.max(0, points.length - 1)}` },
         { label: 'Equity', value: money.format(point?.equity ?? 0) },
         { label: 'Peak equity', value: money.format(point?.peak ?? 0) },
         { label: 'Drawdown', value: mode === 'dollar' ? money.format(point?.dollars ?? 0) : `${(point?.percent ?? 0).toFixed(2)}%`, tone: 'loss' },
       ],
     }
   }
-  const [keyboardIndex, setKeyboardIndex] = useState<number>(0)
   const handleKeyDown = (event: KeyboardEvent<SVGSVGElement>): void => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
     setKeyboardIndex((current) => Math.min(points.length - 1, Math.max(0, current + (event.key === 'ArrowRight' ? 1 : -1))))
   }
-
+  const [focused, setFocused] = useState(false)
+  if (!points.length) return <p className="p-4 text-ui-body text-muted">No drawdown observations.</p>
+  const marker = hoverIndex ?? keyboardIndex
+  const markerPoint = points[marker]
   return (
-    <Inspector className="h-[330px] min-w-[820px] w-full" inspect={(ratio) => inspect(ratio)}>
+    <Inspector
+      measureRef={measureRef}
+      className="w-full"
+      plot={{ left: plot.left / width, right: plot.right / width, top: plot.top / height, bottom: plot.bottom / height }}
+      inspect={(ratio) => inspect(ratio)}
+      onLeave={() => setHoverIndex(null)}
+    >
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="h-full w-full outline-none focus-visible:ring-2 focus-visible:ring-active"
+        className="block h-auto w-full outline-none focus-visible:ring-2 focus-visible:ring-active"
         role="img"
-        aria-label={`Drawdown on equity in ${mode === 'dollar' ? 'dollars' : 'percent'}. Move the pointer or use arrow keys to inspect trades.`}
+        aria-label={`Drawdown on equity in ${mode === 'dollar' ? 'dollars' : 'percent'} over time. Move the pointer or use arrow keys to inspect trades.`}
         tabIndex={0}
+        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         onKeyDown={handleKeyDown}
       >
         {axis.values.map((value) => {
           const lineY = y(value)
-          return <g key={value}><line x1={plot.left} x2={width - plot.right} y1={lineY} y2={lineY} stroke="#656a72" strokeDasharray="8 7" opacity="0.78" /><text x={plot.left - 14} y={lineY + 4} textAnchor="end" fill="#9ba2ad" fontSize="11" fontFamily="Roboto Variable">{mode === 'dollar' ? compactMoney.format(Math.abs(value)) : `${value.toFixed(0)}%`}</text></g>
+          return <g key={value}><line x1={plot.left} x2={width - plot.right} y1={lineY} y2={lineY} stroke="var(--color-line-strong)" strokeDasharray="8 7" opacity="0.7" /><text x={plot.left - 10} y={lineY + 4} textAnchor="end" fill="var(--color-muted)" fontSize="12" fontFamily="var(--font-mono)">{mode === 'dollar' ? (value === 0 ? '$0' : compactMoney.format(-Math.abs(value))) : `${Number(value.toFixed(2))}%`}</text></g>
         })}
-        {points.map((point, index) => {
-          const value = mode === 'dollar' ? point.dollars : point.percent
-          const barY = y(value)
-          return <rect key={`${point.date}-${index}`} x={x(index) - barWidth / 2} y={plot.top} width={barWidth} height={Math.max(0.8, barY - plot.top)} rx="0.8" fill={index === keyboardIndex ? '#ff8a80' : '#d9574c'} opacity={value === 0 ? 0.35 : 0.93} />
-        })}
-        <line x1={x(keyboardIndex)} x2={x(keyboardIndex)} y1={plot.top} y2={height - plot.bottom} stroke="#f1f3f5" strokeDasharray="3 4" opacity="0.48" />
-        {points.filter((_, index) => index % Math.max(1, Math.ceil(points.length / 9)) === 0).map((point, index) => {
-          const originalIndex = index * Math.max(1, Math.ceil(points.length / 9))
-          return <text key={point.date} x={x(originalIndex)} y={height - 42} transform={`rotate(-43 ${x(originalIndex)} ${height - 42})`} textAnchor="end" fill="#8f97a3" fontSize="11" fontFamily="JetBrains Mono Variable">{point.date}</text>
-        })}
-        <text x={width / 2} y={height - 5} textAnchor="middle" fill="#f1f3f5" fontSize="12" fontWeight="600">Trade date</text>
-        <text x="24" y={height / 2} transform={`rotate(-90 24 ${height / 2})`} textAnchor="middle" fill="#f1f3f5" fontSize="12" fontWeight="600">{mode === 'dollar' ? 'Drawdown ($)' : 'Drawdown (% of peak)'}</text>
+        {areaPath ? <polygon points={areaPath} fill="var(--color-loss)" fillOpacity="0.32" /> : null}
+        {stepPoints.length > 0 ? <polyline points={stepPoints.join(' ')} fill="none" stroke="var(--color-loss-bright)" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" /> : null}
+        <line x1={plot.left} x2={width - plot.right} y1={zeroY} y2={zeroY} stroke="var(--color-muted)" strokeWidth="1.2" />
+        {ticks.map((tick, index) => <g key={tick.time}><line x1={x(tick.time)} x2={x(tick.time)} y1={height - plot.bottom} y2={height - plot.bottom + 5} stroke="var(--color-dim)" /><text x={x(tick.time)} y={height - plot.bottom + 22} textAnchor={index === 0 && ticks.length > 1 ? 'start' : index === ticks.length - 1 && ticks.length > 1 ? 'end' : 'middle'} fill="var(--color-muted)" fontSize="12" fontFamily="var(--font-mono)">{tick.label}</text></g>)}
+        {markerPoint ? <circle cx={x(times[marker] ?? startTime)} cy={y(mode === 'dollar' ? markerPoint.dollars : markerPoint.percent)} r="5" fill="var(--color-surface-0)" stroke="var(--color-ink)" strokeWidth="2" /> : null}
+        <text x="14" y={(height - plot.bottom + plot.top) / 2} transform={`rotate(-90 14 ${(height - plot.bottom + plot.top) / 2})`} textAnchor="middle" fill="var(--color-ink)" fontSize="12" fontWeight="600">{mode === 'dollar' ? 'Drawdown ($)' : 'Drawdown (% of peak)'}</text>
       </svg>
+      {focused && markerPoint && <span role="status" className="absolute right-2 top-1 rounded-control bg-desk px-2 py-1 text-ui-table text-ink">
+        {markerPoint.time === null ? 'Opening balance' : formatFullTime(times[marker])} · Equity {money.format(markerPoint.equity)} · Drawdown {mode === 'dollar' ? money.format(markerPoint.dollars) : markerPoint.percent.toFixed(2) + '%'}
+      </span>}
     </Inspector>
   )
 }
@@ -205,9 +257,10 @@ interface HistogramChartProps {
 }
 
 export function HistogramChart({ bins }: HistogramChartProps) {
-  const width = 1060
-  const height = 250
-  const inset = { left: 82, right: 16, top: 20, bottom: 46 }
+  const [measureRef, measuredWidth] = useElementWidth<HTMLDivElement>(1100)
+  const width = Math.max(480, measuredWidth)
+  const height = 280
+  const inset = { left: 48, right: 12, top: 14, bottom: 52 }
   const maximum = Math.max(1, ...bins.map((bin) => bin.value))
   const tickStep = Math.max(1, Math.ceil(maximum / 4))
   const axisMaximum = Math.ceil(maximum / tickStep) * tickStep
@@ -218,20 +271,20 @@ export function HistogramChart({ bins }: HistogramChartProps) {
     return { title: `MAE ${bin?.label ?? ''}R`, rows: [{ label: 'Winning trades', value: String(bin?.value ?? 0) }, { label: 'Share', value: `${(((bin?.value ?? 0) / Math.max(1, bins.reduce((sum, item) => sum + item.value, 0))) * 100).toFixed(1)}%` }] }
   }
   return (
-    <Inspector className="h-[270px] min-w-[720px] w-full" inspect={(ratio) => inspect(ratio)}>
-      <svg viewBox={`0 0 ${width} ${height}`} className="h-full w-full" role="img" aria-label="Maximum adverse excursion distribution. Move the pointer across bars for exact values.">
+    <Inspector count={bins.length} measureRef={measureRef} className="w-full" plot={{ left: inset.left / width, right: inset.right / width, top: inset.top / height, bottom: inset.bottom / height }} inspect={(ratio) => inspect(ratio)}>
+      <svg viewBox={`0 0 ${width} ${height}`} className="block h-auto w-full" role="img" aria-label="Maximum adverse excursion distribution. Move the pointer across bars for exact values.">
         {yTicks.map((value) => {
           const lineY = inset.top + (1 - value / axisMaximum) * (height - inset.top - inset.bottom)
-          return <g key={value}><line x1={inset.left} x2={width - inset.right} y1={lineY} y2={lineY} stroke="#5d626a" strokeDasharray="8 7" opacity="0.75" /><text x={inset.left - 12} y={lineY + 4} textAnchor="end" fill="#9ba2ad" fontSize="10">{value}</text></g>
+          return <g key={value}><line x1={inset.left} x2={width - inset.right} y1={lineY} y2={lineY} stroke="var(--color-line-strong)" strokeDasharray="8 7" opacity="0.75" /><text x={inset.left - 12} y={lineY + 4} textAnchor="end" fill="var(--color-muted)" fontSize="12">{value}</text></g>
         })}
         {bins.map((bin, index) => {
           const slot = (width - inset.left - inset.right) / bins.length
-          const barWidth = Math.min(80, Math.max(2, slot - 5))
+          const barWidth = Math.min(96, Math.max(2, slot * 0.78))
           const barHeight = bin.value / axisMaximum * (height - inset.top - inset.bottom)
           const x = inset.left + index * slot + (slot - barWidth) / 2
-          return <g key={bin.label}><rect x={x} y={height - inset.bottom - barHeight} width={barWidth} height={barHeight} rx="5" fill="#d9685b" stroke="#f0796d" opacity="0.92" /><text x={inset.left + index * slot + slot / 2} y={height - 23} textAnchor="middle" fill="#aab0b9" fontSize="11">{bin.label}</text></g>
+          return <g key={bin.label}><rect x={x} y={height - inset.bottom - barHeight} width={barWidth} height={barHeight} rx="5" fill="var(--color-loss)" stroke="var(--color-loss-bright)" opacity="0.92" /><text x={inset.left + index * slot + slot / 2} y={height - 30} textAnchor="middle" fill="var(--color-muted)" fontSize="12">{bin.label}</text></g>
         })}
-        <text x={width / 2} y={height - 2} textAnchor="middle" fill="#eff1f4" fontSize="12" fontWeight="600">MAE (in R)</text>
+        <text x={width / 2} y={height - 8} textAnchor="middle" fill="var(--color-ink)" fontSize="12" fontWeight="600">MAE (in R)</text>
       </svg>
     </Inspector>
   )
@@ -248,12 +301,19 @@ interface MultiSeriesChartProps {
 }
 
 export function MultiSeriesChart({ series, selectedId, yLabel, valueFormatter, tooltipRows, ariaLabel, includeZero = true }: MultiSeriesChartProps) {
-  const width = 1080
+  const [measureRef, measuredWidth] = useElementWidth<HTMLDivElement>(1100)
+  const width = Math.max(480, measuredWidth)
   const height = 320
-  const plot = { left: 108, right: 18, top: 24, bottom: 46 }
-  const allValues = series.flatMap((item) => item.values)
-  const rawMinimum = Math.min(...allValues)
-  const rawMaximum = Math.max(...allValues)
+  const plot = { left: 92, right: 16, top: 14, bottom: 20 }
+  let rawMinimum = Infinity
+  let rawMaximum = -Infinity
+  for (const item of series) {
+    for (const value of item.values) {
+      rawMinimum = Math.min(rawMinimum, value)
+      rawMaximum = Math.max(rawMaximum, value)
+    }
+  }
+  if (!Number.isFinite(rawMinimum)) return <p role="status" className="p-4 text-ui-body text-muted">No simulated closes available.</p>
   const padding = Math.max(1, (rawMaximum - rawMinimum) * 0.08)
   const rawLower = includeZero ? Math.min(0, rawMinimum - padding) : rawMinimum - padding
   const rawUpper = includeZero ? Math.max(1, rawMaximum + padding) : rawMaximum + padding
@@ -272,14 +332,14 @@ export function MultiSeriesChart({ series, selectedId, yLabel, valueFormatter, t
     return { title: `${nearest?.label ?? 'Scenario'} · trade ${index + 1}`, rows: tooltipRows(nearest, index) }
   }
   return (
-    <Inspector className="h-[340px] min-w-[820px] w-full" inspect={inspect}>
-      <svg viewBox={`0 0 ${width} ${height}`} className="h-full w-full" role="img" aria-label={`${ariaLabel}. Move the pointer over a line to inspect the scenario.`}>
+    <Inspector count={selected?.values.length} measureRef={measureRef} className="w-full" plot={{ left: plot.left / width, right: plot.right / width, top: plot.top / height, bottom: plot.bottom / height }} inspect={inspect}>
+      <svg viewBox={`0 0 ${width} ${height}`} className="block h-auto w-full" role="img" aria-label={`${ariaLabel}. Move the pointer over a line to inspect the scenario.`}>
         {axis.values.map((value) => {
           const lineY = y(value)
-          return <g key={value}><line x1={plot.left} x2={width - plot.right} y1={lineY} y2={lineY} stroke="#535860" strokeDasharray="8 7" opacity="0.78" /><text x={plot.left - 14} y={lineY + 4} textAnchor="end" fill="#9ba2ad" fontSize="10" fontFamily="JetBrains Mono Variable">{valueFormatter(value)}</text></g>
+          return <g key={value}><line x1={plot.left} x2={width - plot.right} y1={lineY} y2={lineY} stroke="var(--color-line-strong)" strokeDasharray="8 7" opacity="0.78" /><text x={plot.left - 14} y={lineY + 4} textAnchor="end" fill="var(--color-muted)" fontSize="12" fontFamily="var(--font-mono)">{valueFormatter(value)}</text></g>
         })}
-        {series.map((item) => <polyline key={item.id} points={item.values.map((value, index) => `${x(index, item.values.length).toFixed(1)},${y(value).toFixed(1)}`).join(' ')} fill="none" stroke={item.color} strokeWidth={item.id === selectedId ? 2.3 : 1.35} opacity={item.id === selectedId ? 1 : 0.74} vectorEffect="non-scaling-stroke" />)}
-        <text x="26" y={height / 2} transform={`rotate(-90 26 ${height / 2})`} textAnchor="middle" fill="#e9ecf0" fontSize="12" fontWeight="600">{yLabel}</text>
+        {series.map((item) => <polyline key={item.id} points={envelope(item.values.length, width, i => x(i, item.values.length), i => item.values[i]).map(i => x(i, item.values.length).toFixed(1) + ',' + y(item.values[i]).toFixed(1)).join(' ')} fill="none" stroke={item.color} strokeWidth={item.id === selectedId ? 2.3 : 1.35} opacity={item.id === selectedId ? 1 : 0.74} vectorEffect="non-scaling-stroke" />)}
+        <text x="14" y={height / 2} transform={`rotate(-90 14 ${height / 2})`} textAnchor="middle" fill="var(--color-ink)" fontSize="12" fontWeight="600">{yLabel}</text>
       </svg>
     </Inspector>
   )
@@ -298,7 +358,7 @@ export function MonteCarloChart({ series }: MonteCarloChartProps) {
       valueFormatter={(value) => compactMoney.format(value)}
       ariaLabel="Monte Carlo balance simulations"
       includeZero={false}
-      tooltipRows={(_, index) => series.slice(0, 10).map((item) => ({ label: item.label, value: money.format(item.values[index] ?? 0) }))}
+      tooltipRows={(_, index) => series.slice(0, 10).map((item) => ({ label: item.label, value: item.values[index] === undefined ? '—' : money.format(item.values[index]) }))}
     />
   )
 }

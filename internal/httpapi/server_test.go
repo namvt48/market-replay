@@ -91,3 +91,18 @@ func TestHandleRootStaticFile(t *testing.T) {
 		t.Errorf("body missing index.html content: %s", rec.Body.String())
 	}
 }
+
+func TestRetiredIndicatorAPIIsNotServed(t *testing.T) {
+	s := &Server{WebFS: fstest.MapFS{"index.html": {Data: []byte("app shell")}}}
+	handler := s.Handler()
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/indicators"},
+		{http.MethodPost, "/api/v1/indicators/run"},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s: got %d, want missing route", tc.method, tc.path, rec.Code)
+		}
+	}
+}

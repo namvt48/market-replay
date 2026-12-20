@@ -83,9 +83,19 @@ func (s *Server) handleAnalyticsEdge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	key := s.edgeKey(sess, trades, seed, bootstrapIterations, confidence)
+	if cached := s.edgeCache.lookup(key); cached != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, cached)
+		return
+	}
 	iterations := int(bootstrapIterations)
+	var market analytics.MarketData = &barsMarketData{registry: s.Registry, session: sess}
+	if dynamicCosts(sess.Config) {
+		market = nil
+	}
 	report, err := analytics.BuildEdgeReport(r.Context(), analytics.EdgeReportRequest{
-		Session: sess, Trades: trades, MarketData: &barsMarketData{registry: s.Registry},
+		Session: sess, Trades: trades, MarketData: market,
 		Seed: seed,
 		BootstrapOptions: analytics.BootstrapOptions{
 			Iterations: &iterations,
@@ -97,8 +107,12 @@ func (s *Server) handleAnalyticsEdge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if market == nil {
+		report.Audit.Warnings = append(report.Audit.Warnings, "SL / TP re-walk disabled: delayed or variable fills cannot be repriced from closed trades.")
+	}
 	// Depends on the live trade journal, same reasoning as
 	// handleAnalyticsPerformance's no-store.
 	w.Header().Set("Cache-Control", "no-store")
+	s.edgeCache.save(key, &report)
 	writeJSON(w, http.StatusOK, report)
 }

@@ -3,6 +3,13 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { timeframePreferenceStore } from '../../replay/timeframe-preferences'
 import { TimeframeMenu } from './TimeframeMenu'
+import { useUiStore } from '../../store/ui-store'
+import { ChartWorkspaceProvider } from '../../chart-workspace/ChartWorkspaceContext'
+
+function BoundPicker() {
+  const active = useUiStore(state => state.activeTf)
+  return <TimeframeMenu active={active} onSelect={useUiStore.getState().setActiveTf} hasSecondsData />
+}
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -32,106 +39,69 @@ describe('TimeframeMenu', () => {
     expect(firstPortalLeft).toBe('120px')
   })
 
-  it('sorts custom intervals numerically inside each timeframe group', async () => {
-    const user = userEvent.setup()
-    expect(timeframePreferenceStore.addCustom('7m')).toEqual({ ok: true, value: '7m' })
-    render(<TimeframeMenu active="1m" onSelect={vi.fn()} />)
-
-    await user.click(screen.getByRole('button', { name: 'Timeframe menu' }))
-
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Add custom interval…',
-      '1 minute', '2 minutes', '3 minutes', '5 minutes', '7 minutes', '10 minutes', '15 minutes', '30 minutes', '45 minutes',
-      '1 hour', '2 hours', '3 hours', '4 hours', '6 hours', '12 hours',
-      '1 day',
-      '1 week',
-      '1 month',
-    ])
-  })
-
-  it('adds, canonicalizes, selects and persists a custom timeframe', async () => {
+  it('presents native compact time groups and changes the interval without exposing legacy units', async () => {
     const user = userEvent.setup()
     const onSelect = vi.fn()
-    render(<TimeframeMenu active="1m" onSelect={onSelect} />)
-    await user.click(screen.getByRole('button', { name: 'Timeframe menu' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Add custom interval…' }))
-    await user.type(screen.getByLabelText('Interval'), '7')
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    expect(onSelect).toHaveBeenCalledWith('7m')
-    expect(screen.queryByRole('dialog', { name: 'Add custom interval' })).not.toBeInTheDocument()
-    expect(window.localStorage.getItem('market-replay:timeframe-preferences')).toContain('7m')
-  })
-
-  it('adds custom week and month intervals', async () => {
-    const user = userEvent.setup()
-    const onSelect = vi.fn()
-    render(<TimeframeMenu active="1m" onSelect={onSelect} />)
-
-    await user.click(screen.getByRole('button', { name: 'Timeframe menu' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Add custom interval…' }))
-    await user.selectOptions(screen.getByLabelText('Type'), 'w')
-    await user.type(screen.getByLabelText('Interval'), '2')
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    expect(onSelect).toHaveBeenLastCalledWith('2w')
-
-    await user.click(screen.getByRole('button', { name: 'Timeframe menu' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Add custom interval…' }))
-    await user.selectOptions(screen.getByLabelText('Type'), 'M')
-    await user.type(screen.getByLabelText('Interval'), '3')
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    expect(onSelect).toHaveBeenLastCalledWith('3M')
-    expect(window.localStorage.getItem('market-replay:timeframe-preferences')).toContain('2w')
-    expect(window.localStorage.getItem('market-replay:timeframe-preferences')).toContain('3M')
-  })
-
-  it('shows normalized duplicate validation inline', async () => {
-    const user = userEvent.setup()
-    render(<TimeframeMenu active="1m" onSelect={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: 'Timeframe menu' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Add custom interval…' }))
-    await user.type(screen.getByLabelText('Interval'), '60')
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('1h already exists')
-  })
-
-  it('omits the SECONDS group and custom-interval Seconds option when the symbol has no 5s data', async () => {
-    const user = userEvent.setup()
-    render(<TimeframeMenu active="1m" onSelect={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: 'Timeframe menu' }))
-    expect(screen.queryByText('SECONDS')).not.toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: '5 seconds' })).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('menuitem', { name: 'Add custom interval…' }))
-    expect(screen.queryByRole('option', { name: 'Seconds' })).not.toBeInTheDocument()
-  })
-
-  it('shows a SECONDS group and lets a custom seconds interval be added when the symbol has 5s data', async () => {
-    const user = userEvent.setup()
-    const onSelect = vi.fn()
+    window.localStorage.setItem('market-replay:timeframe-preferences', JSON.stringify({ version: 1, customTimeframes: ['7m', '2w'], starredTimeframes: ['1M'] }))
+    timeframePreferenceStore.reload()
     render(<TimeframeMenu active="1m" onSelect={onSelect} hasSecondsData />)
     await user.click(screen.getByRole('button', { name: 'Timeframe menu' }))
-    expect(screen.getByText('SECONDS')).toBeInTheDocument()
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent).slice(0, 4)).toEqual([
-      'Add custom interval…', '5 seconds', '15 seconds', '30 seconds',
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      '1m', '2m', '3m', '5m', '7m', '9m', '10m', '15m', '21m', '30m', '1h', '2h', '4h', '7h', 'D', '5s', '15s', '30s',
     ])
-
-    await user.click(screen.getByRole('menuitem', { name: 'Add custom interval…' }))
-    await user.selectOptions(screen.getByLabelText('Type'), 's')
-    await user.type(screen.getByLabelText('Interval'), '10')
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    expect(onSelect).toHaveBeenCalledWith('10s')
+    await user.click(screen.getByRole('menuitem', { name: '21m' }))
+    expect(onSelect).toHaveBeenCalledWith('21m')
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
-  it('stars and unstars an interval and supports arrow-key menu navigation', async () => {
+  it.each(['10s', '7m', '3h', '2d'] as const)('applies %s inline and restores it on the active chart after a reload', async value => {
+    const user = userEvent.setup()
+    const mount = () => render(<ChartWorkspaceProvider><BoundPicker /></ChartWorkspaceProvider>)
+    const initial = mount()
+    await user.click(screen.getByRole('button', { name: 'Timeframe menu' }))
+    await user.type(screen.getByRole('textbox', { name: 'Custom' }), value + '{Enter}')
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(useUiStore.getState().activeTf).toBe(value)
+    initial.unmount()
+    useUiStore.getState().setActiveTf('1m')
+    timeframePreferenceStore.reload()
+    mount()
+    expect(useUiStore.getState().activeTf).toBe(value)
+    await user.click(screen.getByRole('button', { name: 'Timeframe menu' }))
+    expect(screen.getByRole('menuitem', { name: value })).toHaveAttribute('aria-current', 'true')
+  })
+
+  it('blocks unbacked seconds, unsupported units and partial base bars without changing the active chart', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const view = render(<TimeframeMenu active="1m" onSelect={onSelect} />)
+    await user.click(screen.getByRole('button', { name: 'Timeframe menu' }))
+    expect(screen.getByRole('menuitem', { name: '5s' })).toBeDisabled()
+    const input = screen.getByRole('textbox', { name: 'Custom' })
+    await user.type(input, '10s{Enter}')
+    expect(screen.getByRole('alert')).toHaveTextContent('5-second history')
+    view.rerender(<TimeframeMenu active="1m" onSelect={onSelect} hasSecondsData />)
+    for (const invalid of ['7s', '2w', '3M', '40R', '500T']) {
+      await user.clear(input)
+      await user.type(input, invalid + '{Enter}')
+      expect(screen.getByRole('alert')).toHaveTextContent('multiples of 5')
+    }
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(timeframePreferenceStore.getSnapshot().customTimeframes).toEqual([])
+  })
+
+  it('toggles a favourite without closing and supports arrow keys and Escape', async () => {
     const user = userEvent.setup()
     render(<TimeframeMenu active="1m" onSelect={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: 'Timeframe menu' }))
-    const first = screen.getByRole('menuitem', { name: '1 minute' })
-    first.focus()
-    await user.keyboard('{ArrowDown}')
-    expect(screen.getByRole('menuitem', { name: '2 minutes' })).toHaveFocus()
+    const trigger = screen.getByRole('button', { name: 'Timeframe menu' })
+    await user.click(trigger)
+    expect(screen.getByRole('menuitem', { name: '1m' })).toHaveFocus()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByRole('menuitem', { name: '2m' })).toHaveFocus()
     await user.click(screen.getByRole('button', { name: 'Unstar 5m' }))
-    expect(screen.getByRole('button', { name: 'Star 5m' })).toBeInTheDocument()
-    expect(timeframePreferenceStore.getSnapshot().starredTimeframes).not.toContain('5m')
+    expect(screen.getByRole('button', { name: 'Star 5m' })).toHaveAttribute('aria-pressed', 'false')
+    await user.keyboard('{Escape}')
+    expect(trigger).toHaveFocus()
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 })

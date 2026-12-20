@@ -6,7 +6,7 @@ export class BarSource {
 
   constructor(frame: BarFrame) { this.frame = frame }
 
-  append(page: BarFrame): BarSource {
+  append(page: BarFrame, drop = 0): BarSource {
     if (page.count === 0) return this
     if (page.tickNum !== this.frame.tickNum || page.tickDen !== this.frame.tickDen) {
       throw new Error('Cannot append bars with a different tick size')
@@ -15,25 +15,26 @@ export class BarSource {
     while (pageFrom < page.count && page.ts[pageFrom] <= this.lastTs) pageFrom += 1
     if (pageFrom === page.count) return this
     const appended = page.count - pageFrom
-    const count = this.frame.count + appended
+    const kept = this.frame.count - drop
+    const count = kept + appended
     const ts = new Uint32Array(count)
     const open = new Int32Array(count)
     const high = new Int32Array(count)
     const low = new Int32Array(count)
     const close = new Int32Array(count)
     const volume = new Uint32Array(count)
-    ts.set(this.frame.ts)
-    open.set(this.frame.open)
-    high.set(this.frame.high)
-    low.set(this.frame.low)
-    close.set(this.frame.close)
-    volume.set(this.frame.volume)
-    ts.set(page.ts.subarray(pageFrom), this.frame.count)
-    open.set(page.open.subarray(pageFrom), this.frame.count)
-    high.set(page.high.subarray(pageFrom), this.frame.count)
-    low.set(page.low.subarray(pageFrom), this.frame.count)
-    close.set(page.close.subarray(pageFrom), this.frame.count)
-    volume.set(page.volume.subarray(pageFrom), this.frame.count)
+    ts.set(drop ? this.frame.ts.subarray(drop) : this.frame.ts)
+    open.set(drop ? this.frame.open.subarray(drop) : this.frame.open)
+    high.set(drop ? this.frame.high.subarray(drop) : this.frame.high)
+    low.set(drop ? this.frame.low.subarray(drop) : this.frame.low)
+    close.set(drop ? this.frame.close.subarray(drop) : this.frame.close)
+    volume.set(drop ? this.frame.volume.subarray(drop) : this.frame.volume)
+    ts.set(page.ts.subarray(pageFrom), kept)
+    open.set(page.open.subarray(pageFrom), kept)
+    high.set(page.high.subarray(pageFrom), kept)
+    low.set(page.low.subarray(pageFrom), kept)
+    close.set(page.close.subarray(pageFrom), kept)
+    volume.set(page.volume.subarray(pageFrom), kept)
     return new BarSource({
       count,
       tickNum: this.frame.tickNum,

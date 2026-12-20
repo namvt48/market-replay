@@ -47,7 +47,7 @@ export function buildTradeFromForm(form: TradeForm): BuiltTrade {
   const entryTs = form.entryTime ? Date.parse(form.entryTime) : now
   const exitTs = form.exitTime ? Date.parse(form.exitTime) : now
   return {
-    id: `live_${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+    id: crypto.randomUUID(),
     symbol: form.symbol.trim().toUpperCase(),
     side: form.side,
     qty,

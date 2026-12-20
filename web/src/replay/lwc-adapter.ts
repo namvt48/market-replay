@@ -14,16 +14,20 @@ import {
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type LineData,
+  type LineWidth,
   type LogicalRange,
   type MouseEventParams,
   type SeriesMarker,
+  type TickMarkType,
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts'
+import { station } from '../store/workstation'
 import {
   DrawingManager,
   getToolRegistry,
   type Anchor,
+
   type DrawingEvent,
   type DrawingToolDefinition,
   type IDrawing,
@@ -44,12 +48,19 @@ import {
   type DrawingVisibilityUnit,
   type DrawingWorkbenchOptions,
 } from './drawing-appearance'
+import { isPosition, validCoordinates, validPosition } from './drawing-coordinates'
 import { DrawingLabelsPrimitive } from './drawing-labels-primitive'
 import { EconomicEventMarkersPrimitive } from './economic-event-markers-primitive'
 import { IndicatorDrawingsPrimitive } from './indicator-drawings-primitive'
+import { blindIndicators } from './blind-indicators'
+import { ChartHudLayout, VOLUME_PANE_KEY, type ChartHudEvents } from './chart-hud-layout'
+import { IndicatorPanes } from './indicator-panes'
+import { CalendarTopPanes, isTopCalendar } from './calendar-top-panes'
+import { overlayKeys } from './truevision/paint-overlay'
 import { projectDrawingsToHistory } from './drawing-projection'
 import { DEFAULT_CHART_APPEARANCE, type ChartAppearanceSettings } from './chart-settings'
-import { DEFAULT_CHART_TIMEZONE, formatChartTime, type ChartTimezone } from './chart-timezone'
+import { DEFAULT_CHART_TIMEZONE, chartTimezoneQueryValue, formatChartTime, formatAxisDate, type ChartTimezone } from './chart-timezone'
+import { useUiStore } from '../store/ui-store'
 import { parseTimeframe, timeframeSeconds } from './timeframe'
 import {
   IDLE_DRAWING_PLACEMENT,
@@ -63,13 +74,21 @@ import {
 } from './drawing-placement'
 import { OrderLinesPrimitive } from './order-lines-primitive'
 import { HoverBarStore, type HoverBarSnapshot } from './hover-bar-store'
+import { ViewportNotes } from './viewport-notes'
 import { ReplaySelectionPrimitive } from './replay-selection-primitive'
 import { TradeConnectionsPrimitive } from './trade-connections-primitive'
+import { MAX_VIEWPORT_DISPLAY_BARS } from './viewport-data'
+import { cameraSettings, subscribeCamera } from './camera-settings'
+import { CameraMotion } from './camera-motion'
+import { cameraPriceRange, cameraReserve } from './camera-price'
+import { magnetPrice, magnetSettings } from './drawing-magnet'
+import type { AutoscaleInfoProvider } from 'lightweight-charts'
 
 const PREVIEW_ID = '__drawing-preview__'
-const UI_FONT_FAMILY = '"Roboto Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+const UI_FONT_FAMILY = '"Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
 const CHART_FONT_SIZE = 14
-const MAX_ADAPTER_HISTORY_BARS = 6_000
+// Leave enough room for a page and its prefetch band at either edge.
+const MAX_VISIBLE_SPAN = Math.floor(MAX_VIEWPORT_DISPLAY_BARS * 0.6)
 const BULK_PUSH_BARS = 32
 const CURSOR_MODE_CLASSES = ['chart-cursor-cross', 'chart-cursor-dot', 'chart-cursor-arrow', 'chart-cursor-demonstration', 'chart-cursor-eraser'] as const
 const MAX_PRICE_LABEL_CACHE = 4_096
@@ -96,6 +115,7 @@ interface DrawingDragState {
   anchors: Anchor[]
   moved: boolean
   cloneOnDrag: boolean
+  handle?: number
   screenAnchor?: { x: number; y: number }
 }
 
@@ -244,10 +264,17 @@ interface RenderedIndicator {
 const DRAW_STYLE_KEYS = [
   'linecolor', 'color', 'backgroundColor', 'fillColor', 'borderColor',
   'textcolor', 'textColor', 'linewidth', 'lineWidth', 'borderWidth',
+  'tvHover', 'tvLayer', 'textScale',
   'linestyle', 'lineStyle', 'extendRight', 'showLabel', 'fontSize', 'labelPosition',
   'char', 'text', 'textAlign', 'position', 'display',
   'screenAnchor', 'screenOffsetX', 'screenOffsetY', 'screenWidth', 'screenHeight', 'lineHeight', 'padding',
 ] as const
+
+type PlotSeries = ISeriesApi<'Line'> | ISeriesApi<'Histogram'>
+
+function chartPoint(point: IndicatorPlotPoint, color = point.color): LineData<Time> {
+  return color === undefined ? { time: toTime(point.time), value: point.value } : { time: toTime(point.time), value: point.value, color }
+}
 
 function sameIndicatorResults(next: readonly IndicatorRenderResult[], previous: readonly IndicatorRenderResult[]): boolean {
   if (next === previous) return true
@@ -277,6 +304,11 @@ function sameIndicatorDraws(next: readonly IndicatorDrawIntent[], previous: read
     if (a.id !== b.id || a.kind !== b.kind || a.t0 !== b.t0 || a.y0 !== b.y0
       || a.t1 !== b.t1 || a.y1 !== b.y1 || a.xOffset0 !== b.xOffset0
       || a.xOffset1 !== b.xOffset1 || a.label !== b.label) return false
+    // Worker payloads are immutable structured clones. A new object must paint;
+    // walking thousands of footprint cells just to avoid one canvas invalidation costs more.
+    if (a.style !== b.style && (a.style.points !== b.style.points || a.style.tvRightMarginPx !== b.style.tvRightMarginPx
+      || a.style.tvGutter !== b.style.tvGutter
+      || overlayKeys.some((key) => a.style[key] !== b.style[key]))) return false
     for (const key of DRAW_STYLE_KEYS) {
       if (!sameStyleValue(a.style[key], b.style[key])) return false
     }
@@ -287,16 +319,15 @@ function sameIndicatorDraws(next: readonly IndicatorDrawIntent[], previous: read
 type PlotDelta = { kind: 'identical' } | { kind: 'append'; from: number } | { kind: 'replace' }
 
 function samePlotPoint(a: IndicatorPlotPoint, b: IndicatorPlotPoint): boolean {
-  return a === b || (a.time === b.time && a.value === b.value && a.key === b.key)
+  return a === b || (a.time === b.time && a.value === b.value && a.key === b.key && a.color === b.color
+    && a.kind === b.kind && a.breakBefore === b.breakBefore && a.lineWidth === b.lineWidth && a.lineStyle === b.lineStyle)
 }
 
 /**
  * Classifies a new plot stream against the rendered one.
  *
- * The point that used to be last is checked first, on its own: if it no
- * longer matches, the stream was recomputed rather than extended, which is
- * the rewind and timeframe-change case, and the full walk would only confirm
- * that the slow way. When it does match the prefix is still walked in full —
+ * A forming candle may change at the same timestamp. A tail update is safe
+ * only if key, style and continuity are preserved. Check the entire prefix —
  * an input change can alter mid-series values while leaving the first and
  * last point identical, and that has to land on 'replace' rather than being
  * silently skipped.
@@ -306,11 +337,19 @@ function plotDelta(previous: readonly IndicatorPlotPoint[] | undefined, next: re
   if (next === previous) return { kind: 'identical' }
   if (next.length < previous.length) return { kind: 'replace' }
   const boundary = previous.length - 1
-  if (boundary >= 0 && !samePlotPoint(previous[boundary], next[boundary])) return { kind: 'replace' }
+  let from = previous.length
+  if (boundary >= 0 && !samePlotPoint(previous[boundary], next[boundary])) {
+    const a = previous[boundary], b = next[boundary]
+    if (a.time !== b.time || a.key !== b.key || a.kind !== b.kind || a.breakBefore || b.breakBefore ||
+        a.lineWidth !== b.lineWidth || a.lineStyle !== b.lineStyle || !Number.isFinite(a.value) || !Number.isFinite(b.value)) {
+      return { kind: 'replace' }
+    }
+    from = boundary
+  }
   for (let index = 0; index < boundary; index += 1) {
     if (!samePlotPoint(previous[index], next[index])) return { kind: 'replace' }
   }
-  return next.length === previous.length ? { kind: 'identical' } : { kind: 'append', from: previous.length }
+  return next.length === from ? { kind: 'identical' } : { kind: 'append', from }
 }
 
 export class LwcAdapter implements ChartAdapter {
@@ -329,6 +368,7 @@ export class LwcAdapter implements ChartAdapter {
   private lastWidth = 0
   private lastHeight = 0
   private history: DisplayBar[] = []
+  private replayTail?: DisplayBar
   /** @internal Exposed for deterministic adapter interaction tests. */
   readonly orderPrimitive = new OrderLinesPrimitive()
   /** @internal Exposed for deterministic adapter interaction tests. */
@@ -336,13 +376,28 @@ export class LwcAdapter implements ChartAdapter {
   /** @internal Exposed for deterministic adapter interaction tests. */
   readonly economicEventMarkersPrimitive = new EconomicEventMarkersPrimitive()
   readonly indicatorDrawingsPrimitive = new IndicatorDrawingsPrimitive()
-  private indicatorSeries = new Map<string, ISeriesApi<'Line'>>()
+  private indicatorSeries = new Map<string, PlotSeries>()
+  private indicatorPlotStyles = new Map<string, IndicatorPlotPoint>()
+  private hudLayout?: ChartHudLayout
+  private indicatorPanes = new IndicatorPanes(() => this.hudLayout?.refresh(), () => this.latestStudyX())
+  private topCalendars?: CalendarTopPanes
+  private indicatorMarginPx = 0
+  private readonly motion: CameraMotion = new CameraMotion(range => this.renderMotion(range))
+  private panScaleHeld = false
+  private unsubscribeCamera?: () => void
+  private currentSymbol?: SymbolMeta
+  private orderDragOffset = 0
+  private cursorX?: number
+  private gestureReserve = 0
+  private nativePanPointer?: number
   /** Newest rendered timestamp per series key — what update() must stay ahead of. */
   private indicatorSeriesTail = new Map<string, number>()
   /** Color slot per series key, assigned once and never released. */
   private indicatorPlotColors = new Map<string, number>()
   private renderedIndicators = new Map<string, RenderedIndicator>()
-  private renderedIndicatorResults: readonly IndicatorRenderResult[] = []
+  private sourceIndicatorResults: IndicatorRenderResult[] | null = null
+
+  private renderedIndicatorResults: readonly IndicatorRenderResult[] | null = []
   /**
    * The chart the three maps above describe. A destroy()/init() cycle — which
    * is exactly what popping a pane out does — leaves the memo describing a
@@ -372,8 +427,11 @@ export class LwcAdapter implements ChartAdapter {
   private viewportSyncFrame = 0
   private drawingSyncFrame = 0
   private pendingDrawingChange: { drawingId?: string } | null = null
-  private lastViewportDemandAt = Number.NEGATIVE_INFINITY
+  private lastViewportDemand: (ViewportDemand & { at: number }) | null = null
+  private viewportDemandFrame = 0
+  private replacingHistory = false
   private drawingManager = new DrawingManager()
+  private readonly measuredDrawings = new Map<string, IDrawing>()
   private drawingLabelsPrimitive = new DrawingLabelsPrimitive(
     () => this.drawingManager.getAllDrawings(),
     (price) => price.toFixed(this.pricePrecision),
@@ -381,6 +439,7 @@ export class LwcAdapter implements ChartAdapter {
   private activeTool: string | null = null
   private cursorMode: ChartCursorMode = 'cross'
   private cursorIndicator: HTMLDivElement | null = null
+  private draggingAxis: { axis: 'price' | 'time'; pointerId: number } | null = null
   private placement: DrawingPlacementState = IDLE_DRAWING_PLACEMENT
   private pathAnchors: PlacementAnchor[] = []
   private freehandGesture: FreehandGesture | null = null
@@ -396,7 +455,7 @@ export class LwcAdapter implements ChartAdapter {
   private protectionDrag: ProtectionDragState | null = null
   private suppressNextOrderActionClick = false
   private quantityEditor: HTMLDivElement | null = null
-  private textEditor: HTMLInputElement | null = null
+  private textEditor: HTMLTextAreaElement | null = null
   private textEditorDrawingId: string | null = null
   private textEditorOriginalText = ''
   private textEditorDirty = false
@@ -422,14 +481,23 @@ export class LwcAdapter implements ChartAdapter {
   private lastClose = 0
   private appearance: ChartAppearanceSettings = { ...DEFAULT_CHART_APPEARANCE }
   private displayTimezone: ChartTimezone = DEFAULT_CHART_TIMEZONE
+  private unsubscribeBlind?: () => void
   private secondsVisible = false
   private currentTimeframe: Timeframe = '1m'
   private volumePaneHeight = 100
   private hoverUnsubscribe: (() => void) | null = null
   private readonly hoverStore: HoverBarStore
+  private readonly viewportNotes: ViewportNotes
 
-  constructor(hoverStore: HoverBarStore = new HoverBarStore()) {
+  private hud?: ChartHudEvents
+
+  constructor(hoverStore: HoverBarStore = new HoverBarStore(), hud?: ChartHudEvents) {
+    this.hud = hud
     this.hoverStore = hoverStore
+    this.viewportNotes = new ViewportNotes(hoverStore)
+    this.indicatorDrawingsPrimitive.viewportNote = this.viewportNotes.publish
+    this.indicatorDrawingsPrimitive.labelSlots = this.orderPrimitive.indicatorSlots
+    this.indicatorDrawingsPrimitive.latestX = () => this.latestStudyX()
   }
 
   async init(element: HTMLElement, symbol: SymbolMeta, timeframe: Timeframe): Promise<void> {
@@ -443,12 +511,28 @@ export class LwcAdapter implements ChartAdapter {
       cursorMode: this.cursorMode,
     }
     this.destroy()
+    this.unsubscribeBlind = useUiStore.subscribe((state, previous) => {
+      if (state.blindReplay === previous.blindReplay) return
+      this.setDisplayTimezone(this.displayTimezone)
+      this.publishLatestBar()
+      if (state.blindReplay) {
+        this.economicEventMarkersPrimitive.setMarkers([])
+        this.indicatorDrawingsPrimitive.setPointer(undefined)
+        this.indicatorPanes.setPointer(0, undefined)
+      }
+
+      if (this.sourceIndicatorResults) this.setIndicators(this.sourceIndicatorResults)
+    })
     this.drawingsHidden = drawingControls.hidden
     this.drawingsLocked = drawingControls.locked
     this.keepDrawing = drawingControls.keepDrawing
     this.cursorMode = drawingControls.cursorMode
+    this.measuredDrawings.clear()
     this.drawingManager = new DrawingManager()
     this.container = element
+    this.currentSymbol = symbol
+    this.orderPrimitive.smartLabels = cameraSettings().labels
+    this.unsubscribeCamera = subscribeCamera(this.refreshCamera)
     this.pricePrecision = symbol.priceDecimals
     this.tickSize = symbol.tickSize
     this.symbolCode = symbol.symbol
@@ -459,7 +543,7 @@ export class LwcAdapter implements ChartAdapter {
     // a fallback raster on first paint.
     if ('fonts' in document) {
       try {
-        await document.fonts.load(`${CHART_FONT_SIZE}px "Roboto Variable"`)
+        await document.fonts.load(`${CHART_FONT_SIZE}px "Inter Variable"`)
       } catch {
         // The system fallbacks remain valid when a browser cannot expose the
         // Font Loading API (for example in an embedded webview).
@@ -471,12 +555,12 @@ export class LwcAdapter implements ChartAdapter {
       // Lightweight Charts autoSize enabled creates a second observer whose
       // queued callback can outlive a chart moved back from a pop-out window.
       autoSize: false,
-      layout: { background: { type: ColorType.Solid, color: this.appearance.backgroundColor }, textColor: this.appearance.textColor, fontFamily: UI_FONT_FAMILY, fontSize: CHART_FONT_SIZE, attributionLogo: false, panes: { separatorColor: '#2a2e39', enableResize: true } },
+      layout: { background: { type: ColorType.Solid, color: this.appearance.backgroundColor }, textColor: this.appearance.textColor, fontFamily: UI_FONT_FAMILY, fontSize: CHART_FONT_SIZE, attributionLogo: false, panes: { separatorColor: '#343944', separatorHoverColor: '#5b8cff88', enableResize: true } },
       grid: { vertLines: { color: this.appearance.verticalGridColor, visible: this.appearance.showGrid }, horzLines: { color: this.appearance.horizontalGridColor, visible: this.appearance.showGrid } },
       crosshair: { mode: CrosshairMode.Normal, vertLine: { color: '#787b8688', labelBackgroundColor: '#2a2e39' }, horzLine: { color: '#787b8688', labelBackgroundColor: '#2a2e39' } },
       rightPriceScale: { borderColor: '#434651', scaleMargins: { top: 0.08, bottom: 0.06 } },
-      timeScale: { borderColor: '#434651', rightOffset: 12, barSpacing: 7, shiftVisibleRangeOnNewBar: true, timeVisible: true, secondsVisible: this.secondsVisible, tickMarkFormatter: (time: Time) => formatChartTime(timestampFromTime(time) ?? 0, this.displayTimezone, false, this.secondsVisible) },
-      localization: { priceFormatter: createPriceFormatter(symbol.priceDecimals), timeFormatter: (time: Time) => formatChartTime(timestampFromTime(time) ?? 0, this.displayTimezone, true, this.secondsVisible) },
+      timeScale: { borderColor: '#434651', rightOffset: 12, barSpacing: 7, fixLeftEdge: true, shiftVisibleRangeOnNewBar: true, timeVisible: true, secondsVisible: this.secondsVisible, tickMarkFormatter: this.axisLabel },
+      localization: { priceFormatter: createPriceFormatter(symbol.priceDecimals), timeFormatter: (time: Time) => formatChartTime(timestampFromTime(time) ?? 0, this.displayTimezone, !useUiStore.getState().blindReplay, this.secondsVisible) },
       handleScale: true,
       handleScroll: true,
     })
@@ -489,15 +573,16 @@ export class LwcAdapter implements ChartAdapter {
       borderUpColor: this.appearance.borderUpColor, borderDownColor: this.appearance.borderDownColor, borderVisible: this.appearance.borderVisible,
       priceFormat: { type: 'price', precision: symbol.priceDecimals, minMove: symbol.tickSize },
       visible: this.activeChartType === 'candles',
+      autoscaleInfoProvider: this.priceAutoscale,
     })
     this.lineSeries = this.chart.addSeries(LineSeries, {
       color: this.appearance.upColor,
       lineWidth: 2,
       priceFormat: { type: 'price', precision: symbol.priceDecimals, minMove: symbol.tickSize },
       visible: this.activeChartType === 'line',
+      autoscaleInfoProvider: this.priceAutoscale,
     })
     this.priceSeries = this.activeChartType === 'line' ? this.lineSeries : this.candleSeries
-    this.volume = this.chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: '' }, 1)
     this.spacer = this.chart.addSeries(LineSeries, { visible: false, priceLineVisible: false, lastValueVisible: false })
     this.markers = createSeriesMarkers(this.priceSeries)
     this.markers.setMarkers(this.tradeMarkerData)
@@ -508,12 +593,19 @@ export class LwcAdapter implements ChartAdapter {
         if (drawing.id !== PREVIEW_ID) drawing.detach()
       }
     }
+    if (this.hud) this.hudLayout = new ChartHudLayout(this.chart, element, () => {
+      const indexes = [...this.indicatorPanes.indexes()]
+      if (this.volume) indexes.push([VOLUME_PANE_KEY, this.volume.getPane().paneIndex()])
+      return indexes
+    }, this.hud)
     this.bindDrawingEvents()
     this.bindInteractions()
     this.chart.subscribeCrosshairMove(this.handleCrosshairMove)
     this.chart.timeScale().subscribeVisibleLogicalRangeChange(this.handleVisibleLogicalRangeChange)
     this.chart.timeScale().subscribeVisibleTimeRangeChange(this.handleVisibleTimeRangeChange)
     this.applyAppearance(this.appearance)
+    this.refreshText()
+    window.addEventListener('mr:appearance', this.refreshText)
     this.applyReplaySelectionState()
     // ResizeObserver is the fallback path for size changes we don't drive
     // ourselves (window resize, a pop-out window's own OS-level resize). It
@@ -531,7 +623,9 @@ export class LwcAdapter implements ChartAdapter {
     if (!this.chart || !this.container) return
     const width = this.container.clientWidth
     const height = this.container.clientHeight
+    if (!width || !height) return
     if (width === this.lastWidth && height === this.lastHeight) return
+    if (height !== this.lastHeight) this.indicatorPanes.layout(this.chart, height, true)
     this.lastWidth = width
     this.lastHeight = height
     // Resizing this pane's own width changes how many bars fit at a fixed
@@ -544,9 +638,16 @@ export class LwcAdapter implements ChartAdapter {
       this.fillChartContainer()
     })
     this.positionInlineTextEditor()
+    this.scheduleCoverage()
+    this.topCalendars?.invalidate()
   }
 
   setSymbol(symbol: SymbolMeta): void {
+    this.currentSymbol = symbol
+    if (this.symbolCode !== symbol.symbol) {
+      this.chart?.clearCrosshairPosition()
+      this.hoverStore.emit(null)
+    }
     this.pricePrecision = symbol.priceDecimals
     this.tickSize = symbol.tickSize
     this.symbolCode = symbol.symbol
@@ -560,55 +661,57 @@ export class LwcAdapter implements ChartAdapter {
   }
 
   setHistory(bars: DisplayBar[], options: HistoryUpdateOptions = {}): void {
+    if (this.viewportDemandFrame) window.cancelAnimationFrame(this.viewportDemandFrame)
+    this.viewportDemandFrame = 0
+    this.replacingHistory = true
+    this.lastViewportDemand = null
     const manualPriceRange = options.preserveViewport ? this.captureManualPriceRange() : null
-    const previousLogicalRange = options.preserveViewport ? this.chart?.timeScale().getVisibleLogicalRange() : null
-    const previousAnchorIndex = previousLogicalRange && this.history.length > 0
-      ? Math.max(0, Math.min(this.history.length - 1, Math.floor(previousLogicalRange.from)))
-      : -1
-    const previousAnchorTs = this.history[previousAnchorIndex]?.time
-    const secondsVisible = bars.some((bar, index) => index > 0 && bar.time > bars[index - 1].time && bar.time - bars[index - 1].time < 60)
-    if (bars.length > 1 && secondsVisible !== this.secondsVisible) {
+    if (!options.preserveViewport) this.cancelMotion()
+    const previousLogicalRange = options.preserveViewport ? this.motion.submitted ?? this.chart?.timeScale().getVisibleLogicalRange() : null
+    const anchor = previousLogicalRange ? this.historyAnchor(previousLogicalRange.from) : undefined
+    this.currentTimeframe = options.timeframe ?? this.currentTimeframe
+    const secondsVisible = this.currentTimeframe.endsWith('s')
+    if (secondsVisible !== this.secondsVisible) {
       this.secondsVisible = secondsVisible
       this.chart?.applyOptions({
-        localization: { timeFormatter: (time: Time) => formatChartTime(timestampFromTime(time) ?? 0, this.displayTimezone, true, this.secondsVisible) },
-        timeScale: { secondsVisible, tickMarkFormatter: (time: Time) => formatChartTime(timestampFromTime(time) ?? 0, this.displayTimezone, false, this.secondsVisible) },
+        localization: { timeFormatter: (time: Time) => formatChartTime(timestampFromTime(time) ?? 0, this.displayTimezone, !useUiStore.getState().blindReplay, this.secondsVisible) },
+        timeScale: { secondsVisible, tickMarkFormatter: this.axisLabel },
       })
     }
-    this.history = bars.slice(-MAX_ADAPTER_HISTORY_BARS)
+    if (this.container) {
+      if (!bars.length) this.container.dataset.boundary = 'No candles through this cursor'
+      else delete this.container.dataset.boundary
+    }
+    this.replayTail = options.replayTail
+    this.history = bars.length > MAX_VIEWPORT_DISPLAY_BARS ? bars.slice(-MAX_VIEWPORT_DISPLAY_BARS) : bars.slice()
     this.lastClose = this.history.at(-1)?.close ?? 0
+    this.orderPrimitive.currentPrice = this.history.at(-1)?.close
     this.setPriceSeriesData(this.history)
     this.volume?.setData(this.history.map(toVolume))
-    const shiftedAnchorIndex = previousAnchorTs === undefined ? -1 : this.history.findIndex((bar) => bar.time === previousAnchorTs)
-    if (previousLogicalRange && shiftedAnchorIndex >= 0) {
-      const logicalShift = shiftedAnchorIndex - previousAnchorIndex
+    const shiftedAnchorIndex = anchor ? this.history.findIndex(bar => bar.time === anchor.time) : -1
+    if (previousLogicalRange && anchor && shiftedAnchorIndex >= 0) {
+      const logicalShift = this.priceIndex(shiftedAnchorIndex) - anchor.logical
+      this.motion.rebase(logicalShift)
       this.withExternalSync(() => {
         this.chart?.timeScale().setVisibleLogicalRange({
           from: previousLogicalRange.from + logicalShift,
           to: previousLogicalRange.to + logicalShift,
         })
       })
-    } else if (options.resetView || !options.preserveViewport) {
+    } else if (options.resetView || !options.preserveViewport || !previousLogicalRange) {
       this.resetView()
+    } else if (this.history.length) {
+      // A distant seek has no common anchor. Keep the zoom, not an unrelated index.
+      this.focusTime(this.history[this.history.length - 1].time)
     }
+    this.scheduleCoverage()
     this.restoreManualPriceRange(manualPriceRange)
     this.publishLatestBar()
     this.applyReplaySelectionState()
+    this.replacingHistory = false
   }
 
-  pushBar(bar: DisplayBar): void {
-    const manualPriceRange = this.captureManualPriceRange()
-    const previousRange = this.chart?.timeScale().getVisibleLogicalRange() ?? null
-    const last = this.history.at(-1)
-    const appended = last?.time === bar.time ? 0 : 1
-    if (appended === 0) this.history[this.history.length - 1] = bar
-    else this.history.push(bar)
-    this.updatePriceSeriesData(bar)
-    this.volume?.update(toVolume(bar))
-    this.followLatestBar(previousRange, appended)
-    this.restoreManualPriceRange(manualPriceRange)
-    this.lastClose = bar.close
-    this.publishLatestBar()
-  }
+  pushBar(bar: DisplayBar): void { this.pushBars([bar]) }
 
   pushBars(bars: DisplayBar[]): void {
     if (bars.length === 0) return
@@ -632,17 +735,13 @@ export class LwcAdapter implements ChartAdapter {
         appended += 1
       }
     }
-    // Unconditional slice(-MAX) copies the whole history array even when
-    // it's already within budget (slice on a shorter-than-limit array still
-    // allocates a full copy) — every animation frame during replay. Only
-    // pay for the copy once there's actually something to trim.
+    // Trim both the retained array and the actual series together, in batches.
     let trimmed = 0
-    if (this.history.length > MAX_ADAPTER_HISTORY_BARS) {
-      trimmed = this.history.length - MAX_ADAPTER_HISTORY_BARS
-      this.history = this.history.slice(-MAX_ADAPTER_HISTORY_BARS)
+    if (this.history.length > MAX_VIEWPORT_DISPLAY_BARS * 1.1) {
+      trimmed = this.history.length - MAX_VIEWPORT_DISPLAY_BARS
+      this.history = this.history.slice(trimmed)
     }
-
-    if (bulk) {
+    if (bulk || trimmed) {
       this.setPriceSeriesData(this.history)
       this.volume?.setData(this.history.map(toVolume))
     } else {
@@ -652,7 +751,9 @@ export class LwcAdapter implements ChartAdapter {
       }
     }
 
-    this.followLatestBar(previousRange, appended - trimmed)
+    this.orderPrimitive.currentPrice = this.history.at(-1)?.close
+    if (this.motion.active) this.motion.rebase(-trimmed)
+    else if (this.nativePanPointer === undefined) this.followLatestBar(previousRange, appended - trimmed)
 
     this.restoreManualPriceRange(manualPriceRange)
     this.lastClose = bars.at(-1)?.close ?? this.lastClose
@@ -663,7 +764,10 @@ export class LwcAdapter implements ChartAdapter {
     const manualPriceRange = this.captureManualPriceRange()
     const keep = this.history.filter((bar) => bar.time <= timestamp)
     const removeCount = this.history.length - keep.length
+    this.replayTail = undefined
     this.history = keep
+    this.lastClose = keep.at(-1)?.close ?? 0
+    this.orderPrimitive.currentPrice = keep.at(-1)?.close
     if (removeCount > 0 && removeCount <= 200) {
       this.priceSeries?.pop(removeCount)
       this.volume?.pop(removeCount)
@@ -672,12 +776,19 @@ export class LwcAdapter implements ChartAdapter {
       this.volume?.setData(keep.map(toVolume))
     }
     this.restoreManualPriceRange(manualPriceRange)
+    this.publishLatestBar()
   }
 
   setSpacerTimes(times: number[]): void { this.spacer?.setData(times.map((time) => ({ time: toTime(time) }))) }
 
   applyAppearance(settings: ChartAppearanceSettings): void {
     this.appearance = { ...settings }
+    const rgb = parseInt(settings.backgroundColor.slice(1), 16)
+    const light = ((rgb >> 16) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114) > 128000
+    this.indicatorDrawingsPrimitive.light = light
+    this.indicatorDrawingsPrimitive.backgroundColor = settings.backgroundColor
+    this.indicatorPanes.setTheme(light, settings.backgroundColor)
+    this.topCalendars?.invalidate()
     this.candleSeries?.applyOptions({
       upColor: settings.upColor,
       downColor: settings.downColor,
@@ -687,7 +798,7 @@ export class LwcAdapter implements ChartAdapter {
       borderDownColor: settings.borderDownColor,
       borderVisible: settings.borderVisible,
     })
-    this.lineSeries?.applyOptions({ color: settings.upColor })
+    this.lineSeries?.applyOptions({ color: settings.lineColor })
     this.setActiveChartType(settings.chartType)
     this.chart?.applyOptions({
       layout: { background: { type: ColorType.Solid, color: settings.backgroundColor }, textColor: settings.textColor },
@@ -770,12 +881,11 @@ export class LwcAdapter implements ChartAdapter {
 
   private setVolumeVisibility(showVolume: boolean): void {
     if (showVolume) {
-      if (!this.volume && this.chart) {
-        this.volume = this.chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: '' }, 1)
-        this.volume.setData(this.history.map(toVolume))
-      }
-      this.volume?.applyOptions({ visible: true })
-      this.volume?.getPane()?.setHeight(this.volumePaneHeight)
+      if (this.volume || !this.chart) return
+      this.volume = this.chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: '', lastValueVisible: false, priceLineVisible: false }, 1)
+      if (this.history.length) this.volume.setData(this.history.map(toVolume))
+      this.volume.getPane().setHeight(this.volumePaneHeight)
+      this.hudLayout?.refresh()
       return
     }
     const volume = this.volume
@@ -784,14 +894,29 @@ export class LwcAdapter implements ChartAdapter {
     if (pane && pane.getHeight() > 0) this.volumePaneHeight = pane.getHeight()
     volume.applyOptions({ visible: false })
     this.chart.removeSeries(volume)
+    this.hudLayout?.refresh()
     this.volume = null
+  }
+
+  private axisLabel = (time: Time, type: TickMarkType): string => {
+    const ts = timestampFromTime(time) ?? 0
+    if (useUiStore.getState().blindReplay || type > 2) {
+      return formatChartTime(ts, this.displayTimezone, false, this.secondsVisible)
+    }
+    return formatAxisDate(ts, this.displayTimezone, type)
   }
 
   setDisplayTimezone(timezone: ChartTimezone): void {
     this.displayTimezone = timezone
+    const blind = useUiStore.getState().blindReplay
+    for (const drawing of this.drawingManager.getAllDrawings()) this.syncDrawingDates(drawing, blind)
+    const zone = chartTimezoneQueryValue(timezone).replace(/^UTC(?=[+-])/, '')
+    this.indicatorDrawingsPrimitive.chartTimezone = zone
+    this.indicatorPanes.setTimezone(zone)
+    this.topCalendars?.invalidate()
     this.chart?.applyOptions({
-      localization: { timeFormatter: (time: Time) => formatChartTime(timestampFromTime(time) ?? 0, timezone, true, this.secondsVisible) },
-      timeScale: { tickMarkFormatter: (time: Time) => formatChartTime(timestampFromTime(time) ?? 0, timezone, false, this.secondsVisible) },
+      localization: { timeFormatter: (time: Time) => formatChartTime(timestampFromTime(time) ?? 0, timezone, !useUiStore.getState().blindReplay, this.secondsVisible) },
+      timeScale: { tickMarkFormatter: this.axisLabel },
     })
   }
 
@@ -811,10 +936,12 @@ export class LwcAdapter implements ChartAdapter {
     this.withExternalSync(() => {
       if (!state) {
         this.chart?.clearCrosshairPosition()
+        this.publishHoverTime(null)
         return
       }
       const activeSeries = this.activeChartType === 'line' ? this.lineSeries : this.candleSeries
       if (activeSeries) this.chart?.setCrosshairPosition(state.price, toTime(state.time), activeSeries)
+      this.publishHoverTime(state.time)
     })
   }
 
@@ -830,6 +957,7 @@ export class LwcAdapter implements ChartAdapter {
     // first pane to publish its viewport threw across the others — surfacing
     // as "Data could not be loaded" on every pane of a saved layout.
     if (this.history.length === 0) return
+    this.cancelMotion()
     const timeScale = this.chart.timeScale()
     const current = timeScale.getVisibleLogicalRange()
     const currentSpan = current && current.to > current.from ? current.to - current.from : null
@@ -839,12 +967,15 @@ export class LwcAdapter implements ChartAdapter {
     const span = state.logicalSpan ?? currentSpan
     if (span === null || !Number.isFinite(span) || span <= 0) return
     const center = Number(centerIndex)
-    this.withExternalSync(() => {
-      timeScale.setVisibleLogicalRange({ from: center - span / 2, to: center + span / 2 })
-    })
+    const range = { from: center - span / 2, to: center + span / 2 }
+    // Pane nhận cũng phải giữ lề đã kéo. Nếu không, coverage sẽ trả
+    // nến cuối về lề mặc định giữa hai lần đồng bộ liên tiếp.
+    this.gestureReserve = Math.max(0, range.to - this.priceIndex(this.history.length - 1))
+    this.withExternalSync(() => timeScale.setVisibleLogicalRange(range))
   }
 
   focusTime(timestamp: number): void {
+    this.cancelMotion()
     if (!this.chart || this.history.length === 0) return
     let low = 0
     let high = this.history.length
@@ -855,12 +986,12 @@ export class LwcAdapter implements ChartAdapter {
     }
     const after = Math.min(this.history.length - 1, low)
     const before = Math.max(0, after - 1)
-    const index = Math.abs(this.history[after].time - timestamp) < Math.abs(this.history[before].time - timestamp) ? after : before
+    const nearest = Math.abs(this.history[after].time - timestamp) < Math.abs(this.history[before].time - timestamp) ? after : before
+    const index = this.priceIndex(nearest)
     const current = this.chart.timeScale().getVisibleLogicalRange()
-    const span = Math.max(60, current ? current.to - current.from : 80)
-    this.withExternalSync(() => {
-      this.chart?.timeScale().setVisibleLogicalRange({ from: index - span * 0.72, to: index + span * 0.28 })
-    })
+    const span = current && current.to > current.from ? current.to - current.from : 80
+    const to = Math.min(index + span * 0.28, this.priceIndex(this.history.length - 1) + this.rightReserve(span, this.chart.timeScale().width()))
+    this.withExternalSync(() => this.chart?.timeScale().setVisibleLogicalRange({ from: to - span, to }))
   }
 
   setReplaySelection(state: ReplaySelectionState): void {
@@ -871,7 +1002,31 @@ export class LwcAdapter implements ChartAdapter {
 
   onReplayBarSelect(handler: (timestamp: number) => void): void { this.replaySelectionHandler = handler }
 
+  private contextMarkers: TradeMarker[] = []
+
+  contextAt(x: number, y: number): { price: number | null; time: number | null; marker?: TradeMarker } | null {
+    const scale = this.chart?.timeScale()
+    if (!scale || !this.priceSeries || x < 0 || x >= scale.width() || y < 0 || y >= this.priceSeries.getPane().getHeight()) return null
+    const price = this.priceSeries.coordinateToPrice(y)
+    const bar = this.nearestReplayBarAt(x)
+    const time = timestampFromTime(scale.coordinateToTime(x) ?? undefined)
+    if (!bar || time !== bar.time) return { price, time: null }
+    let distance = 19
+    let marker: TradeMarker | undefined
+    for (const candidate of this.contextMarkers) {
+      if (candidate.time < time || candidate.time >= time + timeframeSeconds(this.currentTimeframe)) continue
+      const up = candidate.shape === 'arrowUp'
+      const at = up ? bar.low : candidate.shape === 'arrowDown' ? bar.high : bar.close
+      const pixel = this.priceSeries.priceToCoordinate(at)
+      if (pixel === null) continue
+      const dy = Math.abs(y - pixel - (candidate.shape === 'circle' ? 0 : up ? 10 : -10))
+      if (dy < distance) { distance = dy; marker = candidate }
+    }
+    return { price, time, marker }
+  }
+
   setTradeMarkers(markers: TradeMarker[]): void {
+    this.contextMarkers = markers
     this.tradeMarkerData = markers.map((marker) => ({
       time: toTime(marker.time),
       position: marker.shape === 'arrowUp' ? 'belowBar' : marker.shape === 'arrowDown' ? 'aboveBar' : 'inBar',
@@ -884,7 +1039,24 @@ export class LwcAdapter implements ChartAdapter {
   }
 
   setEconomicEventMarkers(markers: EconomicEventMarker[]): void {
-    this.economicEventMarkersPrimitive.setMarkers(markers)
+    this.economicEventMarkersPrimitive.setMarkers(useUiStore.getState().blindReplay ? [] : markers)
+  }
+
+  invalidateIndicatorData(): void {
+    this.sourceIndicatorResults = null
+    if (!this.renderedIndicatorResults?.length) return
+    this.viewportNotes.bind([])
+    // Removing the last series also removes its pane. Blank data in place so a
+    // late worker response cannot reveal future bars or reset separator drags.
+    for (const series of this.indicatorSeries.values()) series.setData([])
+    this.indicatorDrawingsPrimitive.setDraws([])
+    this.indicatorPanes.invalidateData()
+    this.topCalendars?.invalidateData()
+    this.indicatorSeriesTail.clear()
+    this.renderedIndicatorResults = null
+    for (const [id, rendered] of this.renderedIndicators) {
+      this.renderedIndicators.set(id, { ...rendered, plots: [], draws: [] })
+    }
   }
 
   /**
@@ -899,58 +1071,104 @@ export class LwcAdapter implements ChartAdapter {
    * treat the forward case as what it is, an append, rather than replacing
    * ~1,500 points per series to add one.
    */
-  setIndicators(results: IndicatorRenderResult[]): void {
+  setIndicators(source: IndicatorRenderResult[]): void {
+    this.sourceIndicatorResults = source
+    const results = useUiStore.getState().blindReplay ? blindIndicators(source) : source
     const chart = this.chart
     if (!chart) {
       // The primitive holds state without a canvas; series cannot. Push the
       // drawings and deliberately memoize nothing, so the first call after
       // init() still builds every series from scratch.
-      this.indicatorDrawingsPrimitive.setDraws(results.flatMap((result) => result.draws))
+      this.indicatorDrawingsPrimitive.setDraws(results.flatMap((result) => result.onMainPanel === false ? [] : result.draws))
       return
     }
+    const previousResults = this.renderedIndicatorResults
     const rebuiltChart = chart !== this.renderedIndicatorChart
     if (rebuiltChart) {
       // The handles belong to a chart that is gone; removeSeries on the new
       // one would throw. Drop them and rebuild.
       this.indicatorSeries.clear()
+      this.indicatorPlotStyles.clear()
+      this.indicatorPanes.clear()
       this.indicatorSeriesTail.clear()
       this.renderedIndicators.clear()
-    } else if (sameIndicatorResults(results, this.renderedIndicatorResults)) {
+    } else if (previousResults && sameIndicatorResults(results, previousResults)) {
       return
+    }
+    if (this.container && results.some(isTopCalendar)) {
+      this.topCalendars ??= new CalendarTopPanes(this.container, this.indicatorDrawingsPrimitive, () => chart.timeScale().width())
+      this.topCalendars.sync(results)
+    } else if (this.topCalendars) {
+      this.topCalendars.destroy()
+      this.topCalendars = undefined
     }
 
     const drawsChanged = rebuiltChart
-      || results.length !== this.renderedIndicators.size
-      || results.some((result) => !sameIndicatorDraws(result.draws, this.renderedIndicators.get(result.indicatorId)?.draws))
-    if (drawsChanged) this.indicatorDrawingsPrimitive.setDraws(results.flatMap((result) => result.draws))
+      || !previousResults || results.length !== previousResults.length
+      || results.some((result, i) => {
+        const previous = previousResults[i]
+        return result.indicatorId !== previous.indicatorId || (result.onMainPanel !== false) !== (previous.onMainPanel !== false)
+          || (result.onMainPanel !== false && !sameIndicatorDraws(result.draws, previous.draws))
+      })
+    if (drawsChanged) {
+      this.viewportNotes.bind(results)
+      const draws = results.flatMap((result) => result.onMainPanel === false ? [] : result.draws)
+      this.indicatorDrawingsPrimitive.setDraws(draws)
+      this.updateIndicatorMargin(draws)
+    }
 
     const present = new Set<string>()
     for (const result of results) {
+      if (isTopCalendar(result)) continue
       present.add(result.indicatorId)
       let rendered = this.renderedIndicators.get(result.indicatorId)
       if (rendered && rendered.onMainPanel !== (result.onMainPanel !== false)) {
         for (const key of rendered.seriesKeys) this.removeIndicatorSeries(key)
+        this.indicatorPanes.remove(chart, result.indicatorId)
         this.renderedIndicators.delete(result.indicatorId)
         rendered = undefined
       }
-      const delta = plotDelta(rendered?.plots, result.plots)
+      this.indicatorPanes.prepare(chart, result, this.firstPlotSeries(rendered), this.history.at(-1)?.time,
+        result.onMainPanel === false && !sameIndicatorDraws(result.draws, rendered?.draws))
+      const delta = plotDelta(previousResults ? rendered?.plots : undefined, result.plots)
       if (delta.kind === 'identical') {
         // Geometry may still have moved, so the memoized draws have to
         // advance even though no series is touched.
         if (rendered) this.renderedIndicators.set(result.indicatorId, { ...rendered, draws: result.draws })
         else this.renderedIndicators.set(result.indicatorId, { plots: result.plots, draws: result.draws, seriesKeys: new Set(), onMainPanel: result.onMainPanel !== false })
-        continue
-      }
-      if (delta.kind === 'append') this.appendIndicatorPlots(result, delta.from)
+      } else if (delta.kind === 'append') this.appendIndicatorPlots(result, delta.from)
       else this.replaceIndicatorPlots(result)
+      if (result.onMainPanel === false) this.indicatorPanes.configure(result, this.firstPlotSeries(this.renderedIndicators.get(result.indicatorId)))
     }
     for (const [indicatorId, rendered] of this.renderedIndicators) {
       if (present.has(indicatorId)) continue
       for (const key of rendered.seriesKeys) this.removeIndicatorSeries(key)
+      this.indicatorPanes.remove(chart, indicatorId)
       this.renderedIndicators.delete(indicatorId)
     }
+    this.indicatorPanes.layout(chart, this.container?.clientHeight ?? 0)
     this.renderedIndicatorResults = results
     this.renderedIndicatorChart = chart
+  }
+
+  private firstPlotSeries(rendered: RenderedIndicator | undefined): PlotSeries | undefined {
+    if (!rendered) return undefined
+    for (const key of rendered.seriesKeys) {
+      const series = this.indicatorSeries.get(key)
+      if (series) return series
+    }
+    return undefined
+  }
+
+  private updateIndicatorMargin(draws: IndicatorDrawIntent[]): void {
+    let margin = 0
+    for (const { style } of draws) {
+      const px = style.tvRightMarginPx
+      if (typeof px === 'number' && Number.isFinite(px)) margin = Math.max(margin, px)
+    }
+    if (margin === this.indicatorMarginPx) return
+    this.indicatorMarginPx = margin
+    this.alignReplayMargin()
   }
 
   /**
@@ -969,9 +1187,10 @@ export class LwcAdapter implements ChartAdapter {
     for (let index = from; index < result.plots.length; index += 1) {
       const point = result.plots[index]
       if (!Number.isFinite(point.time) || !Number.isFinite(point.value)) continue
+      if (point.breakBefore) { this.replaceIndicatorPlots(result); return }
       const key = `${result.indicatorId}:${point.key}`
       const points = suffix.get(key) ?? []
-      points.push({ time: toTime(point.time), value: point.value })
+      points.push(chartPoint(point))
       suffix.set(key, points)
     }
     for (const points of suffix.values()) {
@@ -1002,42 +1221,56 @@ export class LwcAdapter implements ChartAdapter {
     if (!this.chart) return
     // Map per key so a repeated timestamp resolves last-write-wins; setData
     // rejects duplicates.
-    const grouped = new Map<string, Map<number, LineData<Time>>>()
+    const grouped = new Map<string, Map<number, IndicatorPlotPoint>>()
     for (const point of result.plots) {
       if (!Number.isFinite(point.time) || !Number.isFinite(point.value)) continue
       const key = `${result.indicatorId}:${point.key}`
-      const points = grouped.get(key) ?? new Map<number, LineData<Time>>()
-      points.set(point.time, { time: toTime(point.time), value: point.value })
+      const points = grouped.get(key) ?? new Map<number, IndicatorPlotPoint>()
+      points.set(point.time, point)
       grouped.set(key, points)
     }
-    for (const key of this.renderedIndicators.get(result.indicatorId)?.seriesKeys ?? []) {
-      if (!grouped.has(key)) this.removeIndicatorSeries(key)
-    }
-    // Resolve from a live series: removing another indicator can renumber panes.
-    const existing = [...grouped.keys()].map((key) => this.indicatorSeries.get(key)).find((series) => series !== undefined)
-    const paneIndex = result.onMainPanel !== false ? 0 : existing?.getPane().paneIndex() ?? this.chart.panes().length
+    // Add replacement series before removing the last old one: LWC otherwise
+    // destroys the pane when a study's plot keys change completely.
+    const previous = this.renderedIndicators.get(result.indicatorId)
+    const paneIndex = result.onMainPanel !== false ? 0 : this.indicatorPanes.index(result.indicatorId)
+      ?? this.firstPlotSeries(previous)?.getPane().paneIndex() ?? this.chart.panes().length
     for (const [key, points] of grouped) {
-      const data = [...points.values()].sort((left, right) => Number(left.time) - Number(right.time))
-      this.ensureIndicatorSeries(key, paneIndex).setData(data)
-      this.indicatorSeriesTail.set(key, Number(data[data.length - 1].time))
+      const sorted = [...points.values()].sort((a, b) => a.time - b.time)
+      // LWC line segments take their *starting* point's color; whitespace bars
+      // do not interrupt a line. Suppress precisely the segment before a break.
+      const data = sorted.map((point, i) => chartPoint(point,
+        (point.kind ?? 'line') === 'line' && sorted[i + 1]?.breakBefore ? 'transparent' : point.color))
+      this.ensureIndicatorSeries(key, paneIndex, sorted[0]).setData(data)
+      this.indicatorSeriesTail.set(key, sorted[sorted.length - 1].time)
+    }
+    for (const key of previous?.seriesKeys ?? []) {
+      if (!grouped.has(key)) this.removeIndicatorSeries(key)
     }
     this.renderedIndicators.set(result.indicatorId, {
       plots: result.plots, draws: result.draws, seriesKeys: new Set(grouped.keys()), onMainPanel: result.onMainPanel !== false,
     })
   }
 
-  private ensureIndicatorSeries(key: string, paneIndex: number): ISeriesApi<'Line'> {
+  private ensureIndicatorSeries(key: string, paneIndex: number, point: IndicatorPlotPoint): PlotSeries {
     const existing = this.indicatorSeries.get(key)
-    if (existing) return existing
-    const createsPane = paneIndex >= this.chart!.panes().length
-    const series = this.chart!.addSeries(LineSeries, {
+    const previous = this.indicatorPlotStyles.get(key)
+    if (existing && previous && previous.kind === point.kind && previous.lineWidth === point.lineWidth && previous.lineStyle === point.lineStyle) return existing
+    const common = {
       color: INDICATOR_PLOT_COLORS[this.indicatorPlotColorSlot(key)],
-      lineWidth: 2,
-      priceLineVisible: false,
-      lastValueVisible: false,
-      crosshairMarkerVisible: false,
-    }, paneIndex)
-    if (createsPane) series.getPane().setHeight(120)
+      priceLineVisible: false, lastValueVisible: false,
+      autoscaleInfoProvider: paneIndex === 0 ? this.overlayAutoscale : undefined,
+    }
+    // The canvas renderer scales CSS pixels by devicePixelRatio; rounding here loses native fractional widths on HiDPI.
+    const width = Math.max(1, Math.min(4, point.lineWidth ?? 2)) as LineWidth
+    const series = point.kind === 'histogram'
+      ? this.chart!.addSeries(HistogramSeries, common, paneIndex)
+      : this.chart!.addSeries(LineSeries, {
+        ...common, crosshairMarkerVisible: false, lineWidth: width,
+        lineStyle: point.lineStyle === 'dashed' ? LineStyle.Dashed : point.lineStyle === 'dotted' ? LineStyle.Dotted : LineStyle.Solid,
+        lineVisible: point.kind !== 'circle', pointMarkersVisible: point.kind === 'circle', pointMarkersRadius: width,
+      }, paneIndex)
+    if (existing) this.chart!.removeSeries(existing)
+    this.indicatorPlotStyles.set(key, point)
     this.indicatorSeries.set(key, series)
     return series
   }
@@ -1073,6 +1306,7 @@ export class LwcAdapter implements ChartAdapter {
     const series = this.indicatorSeries.get(key)
     if (series && this.chart) this.chart.removeSeries(series)
     this.indicatorSeries.delete(key)
+    this.indicatorPlotStyles.delete(key)
     this.indicatorSeriesTail.delete(key)
     // The color slot is deliberately retained — see indicatorPlotColorSlot.
   }
@@ -1082,10 +1316,12 @@ export class LwcAdapter implements ChartAdapter {
   }
 
   setOrderLines(lines: OrderLine[]): void {
+    const occupancyChanged = Boolean(lines.length) !== Boolean(this.orderPrimitive.lines.length)
     const draggingOrder = this.draggingOrder
     if (!draggingOrder) {
       this.orderPrimitive.setLines(lines)
       this.syncOrderKeyboardState(lines)
+      if (occupancyChanged && cameraSettings().smart) this.alignReplayMargin()
       return
     }
 
@@ -1114,6 +1350,21 @@ export class LwcAdapter implements ChartAdapter {
     this.applyCursorMode()
   }
 
+  private cursorStroke: { style: LineStyle; width: LineWidth } = { style: LineStyle.Dashed, width: 1 }
+  private refreshText = (): void => {
+    if (!this.chart) return
+    const root = getComputedStyle(document.documentElement)
+    const line = root.getPropertyValue('--chart-crosshair-style').trim()
+    this.cursorStroke = {
+      style: line === 'solid' ? LineStyle.Solid : line === 'dotted' ? LineStyle.Dotted : LineStyle.Dashed,
+      width: Number(root.getPropertyValue('--chart-crosshair-width')) === 2 ? 2 : 1,
+    }
+    const fontFamily = root.getPropertyValue('--price-font-family').trim() || UI_FONT_FAMILY
+    const fontSize = Math.round(CHART_FONT_SIZE * station().chartZoom / 100)
+    this.chart.applyOptions({ layout: { fontFamily, fontSize },
+      crosshair: { vertLine: this.cursorStroke, horzLine: this.cursorStroke } })
+  }
+
   private applyCursorMode(): void {
     const showsCrosshair = this.cursorMode === 'cross' || this.cursorMode === 'demonstration'
     this.chart?.applyOptions({
@@ -1124,28 +1375,87 @@ export class LwcAdapter implements ChartAdapter {
           labelVisible: showsCrosshair,
           color: '#787b8688',
           labelBackgroundColor: '#2a2e39',
-          style: LineStyle.Dashed,
+          ...this.cursorStroke,
         },
         horzLine: {
           visible: showsCrosshair,
           labelVisible: showsCrosshair,
           color: '#787b8688',
           labelBackgroundColor: '#2a2e39',
-          style: LineStyle.Dashed,
+          ...this.cursorStroke,
         },
       },
     })
     if (!this.container) return
     this.container.classList.remove(...CURSOR_MODE_CLASSES)
     this.container.classList.add(`chart-cursor-${this.cursorMode}`)
-    if (this.replaySelectionState.mode !== 'selecting') {
+    if (this.replaySelectionState.mode !== 'selecting' && !this.draggingAxis) {
       this.container.style.cursor = this.cursorMode === 'arrow' ? 'default' : this.cursorMode === 'eraser' ? 'crosshair' : this.cursorMode === 'cross' ? 'crosshair' : 'none'
     }
     if (this.cursorMode !== 'dot' && this.cursorMode !== 'demonstration') this.removeCursorIndicator()
   }
 
+  private hitTestAxis(event: PointerEvent): 'price' | 'time' | null {
+    if (!this.container || !this.chart) return null
+    const target = event.target
+    const rect = this.container.getBoundingClientRect()
+    const x = event.clientX - rect.left
+    const y = event.clientY - rect.top
+    if (x < 0 || y < 0 || x > rect.width || y > rect.height) return null
+    const rightWidth = this.chart.priceScale?.('right')?.width?.() ?? 0
+    const leftWidth = this.chart.priceScale?.('left')?.width?.() ?? 0
+    const timeHeight = this.chart.timeScale().height?.() ?? 0
+    const inRightAxis = rightWidth > 0 && x >= rect.width - rightWidth
+    const inLeftAxis = leftWidth > 0 && x <= leftWidth
+    const inTimeAxis = timeHeight > 0 && y >= rect.height - timeHeight
+    if ((inRightAxis || inLeftAxis) && inTimeAxis) return null
+    if (inRightAxis || inLeftAxis) return 'price'
+    // A draggable primitive gives the whole chart an ns-resize cursor.
+    // Only use CSS as a fallback when axis dimensions aren't available.
+    if (!rightWidth && !leftWidth && !timeHeight && target instanceof Element) {
+      if (target.closest('[style*="cursor: ns-resize"]')) return 'price'
+      if (target.closest('[style*="cursor: ew-resize"]')) return 'time'
+    }
+    if (inTimeAxis) return 'time'
+    return null
+  }
+
+  private startAxisDrag(axis: 'price' | 'time', pointerId: number): void {
+    this.endAxisDrag()
+    if (!this.container) return
+    this.draggingAxis = { axis, pointerId }
+    this.removeCursorIndicator()
+    this.container.classList.add(axis === 'price' ? 'chart-axis-dragging-price' : 'chart-axis-dragging-time')
+    this.container.style.cursor = axis === 'price' ? 'ns-resize' : 'ew-resize'
+    const chartWindow = this.container.ownerDocument.defaultView ?? window
+    chartWindow.addEventListener('pointerup', this.handleWindowAxisPointerUp)
+    chartWindow.addEventListener('pointercancel', this.handleWindowAxisPointerUp)
+  }
+
+  private endAxisDrag(pointerId?: number): void {
+    if (!this.draggingAxis) return
+    if (pointerId !== undefined && this.draggingAxis.pointerId !== pointerId) return
+    this.draggingAxis = null
+    const chartWindow = this.container?.ownerDocument.defaultView ?? window
+    chartWindow.removeEventListener('pointerup', this.handleWindowAxisPointerUp)
+    chartWindow.removeEventListener('pointercancel', this.handleWindowAxisPointerUp)
+    this.container?.classList.remove('chart-axis-dragging-price', 'chart-axis-dragging-time')
+    if (this.container && this.replaySelectionState.mode !== 'selecting') {
+      if (this.activeTool) this.container.style.cursor = 'crosshair'
+      else this.applyCursorMode()
+    }
+  }
+
+  private handleWindowAxisPointerUp = (event: PointerEvent): void => {
+    this.endAxisDrag(event.pointerId)
+  }
+
   private updateCursorIndicator(event: PointerEvent): void {
     if (!this.container || this.activeTool || (this.cursorMode !== 'dot' && this.cursorMode !== 'demonstration')) return
+    if (this.draggingAxis || this.hitTestAxis(event) !== null) {
+      this.removeCursorIndicator()
+      return
+    }
     const rect = this.container.getBoundingClientRect()
     const x = event.clientX - rect.left
     const y = event.clientY - rect.top
@@ -1187,12 +1497,12 @@ export class LwcAdapter implements ChartAdapter {
       this.removeCursorIndicator()
       this.container?.classList.remove(...CURSOR_MODE_CLASSES)
       this.container?.classList.add('chart-cursor-cross')
-      if (this.container) this.container.style.cursor = 'crosshair'
+      if (this.container && !this.draggingAxis) this.container.style.cursor = 'crosshair'
       this.chart?.applyOptions({
         crosshair: {
           mode: CrosshairMode.Normal,
-          vertLine: { visible: true, labelVisible: true, color: '#787b8688', labelBackgroundColor: '#2a2e39', style: LineStyle.Dashed },
-          horzLine: { visible: true, labelVisible: true, color: '#787b8688', labelBackgroundColor: '#2a2e39', style: LineStyle.Dashed },
+          vertLine: { visible: true, labelVisible: true, color: '#787b8688', labelBackgroundColor: '#2a2e39', ...this.cursorStroke },
+          horzLine: { visible: true, labelVisible: true, color: '#787b8688', labelBackgroundColor: '#2a2e39', ...this.cursorStroke },
         },
       })
     } else this.applyCursorMode()
@@ -1235,6 +1545,10 @@ export class LwcAdapter implements ChartAdapter {
     const drawing = this.drawingManager.getSelectedDrawing()
     if (!drawing) return
     const current = this.getDrawingAppearance(drawing)
+    if (patch.coordinates) {
+      if (!this.history.length || patch.coordinates.length !== drawing.anchors.length || !validCoordinates({ ...current, coordinates: patch.coordinates })) return
+      if (isPosition(drawing.type) && !validPosition(drawing.type, patch.coordinates, this.tickSize)) return
+    }
     let nextPatch = patch
     if (drawing.type === 'text-annotation' && patch.textAnchored !== undefined && patch.textAnchored !== current.textAnchored) {
       const width = Math.max(1, this.chart?.timeScale().width() ?? this.container?.clientWidth ?? 1)
@@ -1254,11 +1568,14 @@ export class LwcAdapter implements ChartAdapter {
         if (time !== null && time !== undefined && price !== null && price !== undefined) drawing.updateAnchor(0, { time, price })
       }
     }
-    if (nextPatch.coordinates && nextPatch.coordinates.length === drawing.anchors.length) {
-      drawing.setAnchors(nextPatch.coordinates.map((coordinate, index) => {
-        const fallback = drawing.anchors[index]
-        const bar = this.history[Math.min(Math.max(0, coordinate.bar), Math.max(0, this.history.length - 1))]
-        return { time: bar ? toTime(bar.time) : fallback.time, price: coordinate.price }
+    if (nextPatch.coordinates) {
+      drawing.setAnchors(nextPatch.coordinates.map(({ bar, price }, index) => {
+        const original = drawing.anchors[index]
+        const previous = current.coordinates?.[index]
+        return {
+          time: previous?.bar === bar ? original.time : toTime(this.history[bar].time),
+          price: previous?.price === price ? original.price : price,
+        }
       }))
     }
     const appearance = mergeDrawingAppearance(this.getDrawingAppearance(drawing), nextPatch)
@@ -1347,6 +1664,7 @@ export class LwcAdapter implements ChartAdapter {
         : anchor.time,
       price: anchor.price + (direction === 'up' ? this.tickSize : direction === 'down' ? -this.tickSize : 0),
     })))
+    this.syncMeasurement(drawing)
     this.recordDrawingHistory('drawing:updated', drawing.id)
     this.drawingLabelsPrimitive.requestUpdate()
     this.drawingSelectionHandler(this.getDrawingAppearance(drawing))
@@ -1386,32 +1704,36 @@ export class LwcAdapter implements ChartAdapter {
   setKeepDrawing(enabled: boolean): void { this.keepDrawing = enabled }
   drawingCount(): number { return this.getDrawings().length }
 
+  private positionBand(drawing: IDrawing): DrawingAppearance['positionBand'] {
+    if (!this.priceSeries || !isPosition(drawing.type)) return
+    let top = Infinity, bottom = -Infinity
+    for (const anchor of drawing.anchors) {
+      const y = this.priceSeries.priceToCoordinate(anchor.price)
+      if (y === null) return
+      top = Math.min(top, y)
+      bottom = Math.max(bottom, y)
+    }
+    return top <= bottom ? { top, bottom } : undefined
+  }
+
   private getDrawingAppearance(drawing: IDrawing): DrawingAppearance {
     const appearance = getDrawingAppearance(drawing, (time) => {
       const timestamp = timestampFromTime(time)
       if (timestamp === null || this.history.length === 0) return 0
-      let closestIndex = 0
-      let closestDistance = Math.abs(this.history[0].time - timestamp)
-      for (let index = 1; index < this.history.length; index += 1) {
-        const distance = Math.abs(this.history[index].time - timestamp)
-        if (distance >= closestDistance) continue
-        closestIndex = index
-        closestDistance = distance
-      }
-      return closestIndex
+      const next = this.lowerBoundBar(timestamp)
+      if (next === this.history.length) return next - 1
+      return next && timestamp - this.history[next - 1].time <= this.history[next].time - timestamp ? next - 1 : next
     })
-    const rangeStart = appearance.coordinates?.[0]?.bar ?? 0
-    const rangeEnd = appearance.coordinates?.[1]?.bar ?? rangeStart
-    const from = Math.max(0, Math.min(rangeStart, rangeEnd))
-    const to = Math.min(this.history.length - 1, Math.max(rangeStart, rangeEnd))
-    const rangeVolume = this.history.slice(from, to + 1).reduce((total, bar) => total + bar.volume, 0)
+    const rangeVolume = drawing.type === 'date-range' ? this.volumeBetweenAnchors(drawing.anchors) : undefined
     return {
       ...appearance,
+      lastBarIndex: this.history.length ? this.history.length - 1 : undefined,
       positionTickSize: this.tickSize,
       positionPricePrecision: this.pricePrecision,
+      positionBand: this.positionBand(drawing),
       rangeVolume,
       rangeBarIntervalSeconds: timeframeSeconds(this.currentTimeframe),
-      coordinates: appearance.coordinates?.map((coordinate) => ({
+      coordinates: isPosition(drawing.type) ? appearance.coordinates : appearance.coordinates?.map((coordinate) => ({
         ...coordinate,
         price: Number(coordinate.price.toFixed(this.pricePrecision)),
       })),
@@ -1419,6 +1741,7 @@ export class LwcAdapter implements ChartAdapter {
   }
 
   private isDrawingVisibleAtCurrentTimeframe(appearance: DrawingAppearance): boolean {
+    if (appearance.objectHidden) return false
     const parsed = parseTimeframe(this.currentTimeframe)
     if (!parsed) return true
     const rule = appearance.visibility[TIMEFRAME_VISIBILITY_UNITS[parsed.unit]]
@@ -1454,7 +1777,7 @@ export class LwcAdapter implements ChartAdapter {
       const registry = getToolRegistry()
       this.drawingManager.importDrawings(structuredClone(drawings), (type, data) => registry.createDrawing(type, data.id, data.anchors, data.style, data.options))
       this.drawingManager.getAllDrawings().forEach((drawing) => {
-        const appearance = this.getDrawingAppearance(drawing)
+        const appearance = getDrawingAppearance(drawing)
         drawing.updateOptions({ visible: this.isDrawingVisibleAtCurrentTimeframe(appearance) })
       })
       if (this.drawingsLocked) this.drawingManager.getAllDrawings().forEach((drawing) => drawing.updateOptions({ locked: true }))
@@ -1473,7 +1796,12 @@ export class LwcAdapter implements ChartAdapter {
   getDrawings(): SerializedDrawing[] {
     return this.drawingManager.getAllDrawings().filter((drawing) => drawing.id !== PREVIEW_ID).map((drawing) => {
       const serialized = drawing.toJSON()
-      return { ...serialized, options: { ...serialized.options, ...drawing.options } }
+      const options: SerializedDrawing['options'] & Pick<DrawingWorkbenchOptions, 'currentPrice' | 'hideDate'> = {
+        ...serialized.options, ...drawing.options,
+      }
+      delete options.currentPrice
+      delete options.hideDate
+      return { ...serialized, options }
     })
   }
 
@@ -1485,7 +1813,7 @@ export class LwcAdapter implements ChartAdapter {
       const projected = projectDrawingsToHistory(drawings, this.history)
       this.drawingManager.importDrawings(projected, (type, data) => registry.createDrawing(type, data.id, data.anchors, data.style, data.options))
       this.drawingManager.getAllDrawings().forEach((drawing) => {
-        const appearance = this.getDrawingAppearance(drawing)
+        const appearance = getDrawingAppearance(drawing)
         drawing.updateOptions({ visible: this.isDrawingVisibleAtCurrentTimeframe(appearance) })
       })
       if (this.drawingsLocked) this.drawingManager.getAllDrawings().forEach((drawing) => drawing.updateOptions({ locked: true }))
@@ -1544,6 +1872,7 @@ export class LwcAdapter implements ChartAdapter {
   }
 
   panView(logicalBars: number): void {
+    this.cancelMotion()
     const timeScale = this.chart?.timeScale()
     const range = timeScale?.getVisibleLogicalRange()
     if (!timeScale || !range || !Number.isFinite(logicalBars) || logicalBars === 0) return
@@ -1553,13 +1882,17 @@ export class LwcAdapter implements ChartAdapter {
   }
 
   zoomView(factor: number): void {
+    this.cancelMotion()
     const timeScale = this.chart?.timeScale()
     const range = timeScale?.getVisibleLogicalRange()
     if (!timeScale || !range || !Number.isFinite(factor) || factor <= 0) return
     const center = (range.from + range.to) / 2
     const halfSpan = Math.max(2, ((range.to - range.from) * factor) / 2)
     this.suppressViewportEchoUntilGesture = false
-    timeScale.setVisibleLogicalRange({ from: center - halfSpan, to: center + halfSpan })
+    const width = timeScale.width()
+    const shift = this.cursorX === undefined || !width ? 0
+      : (0.5 - (width - 1 - this.cursorX) / width) * (range.to - range.from - 2 * halfSpan)
+    timeScale.setVisibleLogicalRange({ from: center + shift - halfSpan, to: center + shift + halfSpan })
     this.scheduleViewportSync()
   }
 
@@ -1581,20 +1914,40 @@ export class LwcAdapter implements ChartAdapter {
     const canvas = this.chart.takeScreenshot(true, true)
     const anchor = document.createElement('a')
     anchor.download = `market-replay-${this.symbolCode}-${new Date().toISOString().replaceAll(':', '-')}.png`
-    anchor.href = canvas.toDataURL('image/png')
+    anchor.href = (this.topCalendars?.snapshot(canvas) ?? canvas).toDataURL('image/png')
     anchor.click()
   }
 
+  // Study warm-up samples can precede the first candle. Logical coordinates
+  // then belong to the union of all series, not the price array alone.
+  private priceIndex(index: number): number {
+    if (!this.indicatorSeries.size) return index
+    return this.chart?.timeScale().timeToIndex(toTime(this.history[index].time)) ?? index
+  }
+
+  private historyAnchor(left: number): { time: number; logical: number } | undefined {
+    if (!this.history.length) return undefined
+    let lo = 0, hi = this.history.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1
+      if (this.priceIndex(mid) <= left) lo = mid
+      else hi = mid - 1
+    }
+    return { time: this.history[lo].time, logical: this.priceIndex(lo) }
+  }
+
   resetView(): void {
+    this.cancelMotion()
     if (!this.chart || this.history.length === 0) return
     const width = this.container?.clientWidth || this.container?.getBoundingClientRect().width || 960
-    const visibleBars = Math.max(60, Math.min(160, Math.floor(width / 8)))
-    const rightOffset = 12
-    const to = this.history.length - 1 + rightOffset
+    const visibleBars = Math.max(60, Math.floor(width / 8))
+    this.gestureReserve = 0
+    const rightOffset = Math.max(12, this.rightReserve(visibleBars, width))
+    const to = this.priceIndex(this.history.length - 1) + rightOffset
     // A reset/TF switch is programmatic. Suppress only callbacks caused by
     // this mutation instead of starting a wall-clock throttle that can eat
     // the user's first real pan and leave the chart pinned at its cache edge.
-    this.lastViewportDemandAt = Number.NEGATIVE_INFINITY
+    this.lastViewportDemand = null
     this.withExternalSync(() => {
       this.priceSeries?.priceScale().applyOptions({ autoScale: true })
       this.chart?.timeScale().applyOptions({ barSpacing: 7, rightOffset })
@@ -1604,20 +1957,23 @@ export class LwcAdapter implements ChartAdapter {
 
   private captureManualPriceRange(): ManualPriceRange | null {
     const scale = this.priceSeries?.priceScale()
-    if (!scale || scale.options().autoScale) return null
+    if (!scale || this.panScaleHeld || scale.options().autoScale) return null
     const range = scale.getVisibleRange()
     if (!range || range.to <= range.from) return null
     return { from: range.from, to: range.to }
   }
 
   private followLatestBar(previousRange: LogicalRange | null, logicalShift: number): void {
+    if (!useUiStore.getState().followLatest) return
     const timeScale = this.chart?.timeScale()
     if (!timeScale || !previousRange || previousRange.to <= previousRange.from || this.history.length === 0) return
     const span = previousRange.to - previousRange.from
     const shifted = { from: previousRange.from + logicalShift, to: previousRange.to + logicalShift }
-    const latestIndex = this.history.length - 1
-    const rightReserve = Math.max(2, Math.min(12, Math.floor(span * 0.15)))
-    const target = latestIndex < shifted.from || latestIndex > shifted.to - rightReserve
+    const latestIndex = this.priceIndex(this.history.length - 1)
+    this.gestureReserve = 0
+    const rightReserve = this.rightReserve(span, timeScale.width())
+    const target = latestIndex < shifted.from || latestIndex > shifted.to - rightReserve ||
+      (cameraSettings().smart && shifted.to - latestIndex > rightReserve + 1)
       ? { from: latestIndex + rightReserve - span, to: latestIndex + rightReserve }
       : shifted
     if (target.from === previousRange.from && target.to === previousRange.to) return
@@ -1663,13 +2019,32 @@ export class LwcAdapter implements ChartAdapter {
   }
 
   destroy(): void {
+    this.unsubscribeCamera?.()
+    this.unsubscribeCamera = undefined
+    this.cancelMotion()
+    this.cursorX = undefined
+    this.orderPrimitive.currentPrice = undefined
+    this.gestureReserve = 0
+    window.removeEventListener('mr:appearance', this.refreshText)
+    this.unsubscribeBlind?.()
+    this.unsubscribeBlind = undefined
+    if (this.viewportDemandFrame) window.cancelAnimationFrame(this.viewportDemandFrame)
+    this.viewportDemandFrame = 0
+    this.lastViewportDemand = null
+    this.hudLayout?.destroy()
+    this.hudLayout = undefined
+    this.hud?.onTrendAnchor(false)
+    this.viewportNotes.bind([])
     const chart = this.chart
     const chartWindow = this.container?.ownerDocument.defaultView
+    this.endAxisDrag()
     this.removeCursorIndicator()
     this.container?.classList.remove(...CURSOR_MODE_CLASSES, 'chart-replay-selecting')
     this.removeAreaZoomOverlay()
     this.closeQuantityEditor()
     this.closeInlineTextEditor()
+    this.topCalendars?.destroy()
+    this.topCalendars = undefined
     this.resizeObserver?.disconnect()
     this.resizeObserver = null
     this.lastWidth = 0
@@ -1685,13 +2060,14 @@ export class LwcAdapter implements ChartAdapter {
       this.container.removeEventListener('pointerleave', this.removeCursorIndicator)
       this.container.removeEventListener('pointerup', this.handlePointerUp)
       this.container.removeEventListener('pointercancel', this.handlePointerUp)
+      this.container.removeEventListener('lostpointercapture', this.finishPan)
       this.container.removeEventListener('click', this.handleReplaySelectionClick)
       this.container.removeEventListener('click', this.handleOrderActionClick)
       this.container.removeEventListener('click', this.handleModifiedClick)
       this.container.removeEventListener('click', this.handleDrawingClick)
       this.container.removeEventListener('dblclick', this.handleDrawingDoubleClick)
       this.container.removeEventListener('keydown', this.handleReplaySelectionKeyDown)
-      this.container.removeEventListener('wheel', this.handleViewportGesture)
+      this.container.removeEventListener('wheel', this.handleWheel, true)
     }
     if (this.viewportSyncFrame) window.cancelAnimationFrame(this.viewportSyncFrame)
     if (this.drawingSyncFrame) window.cancelAnimationFrame(this.drawingSyncFrame)
@@ -1704,9 +2080,13 @@ export class LwcAdapter implements ChartAdapter {
     this.spacer = null
     this.markers = null
     this.indicatorSeries.clear()
+    this.indicatorPanes.clear()
+    this.indicatorPlotStyles.clear()
+    this.indicatorMarginPx = 0
     this.indicatorSeriesTail.clear()
     this.indicatorPlotColors.clear()
     this.renderedIndicators.clear()
+    this.sourceIndicatorResults = null
     this.renderedIndicatorResults = []
     this.renderedIndicatorChart = null
     this.indicatorDrawingsPrimitive.setDraws([])
@@ -1757,27 +2137,169 @@ export class LwcAdapter implements ChartAdapter {
   }
 
   private handleVisibleTimeRangeChange = (range: { from: Time; to: Time } | null): void => {
-    this.positionInlineTextEditor()
-    if (this.suppressViewportEchoUntilGesture) return
+    // Khi kéo thủ công, sự kiện thời gian đến trước giới hạn logical.
+    // Chỉ đồng bộ từ khoảng đã được chấp nhận bên dưới.
+    if (this.suppressViewportEchoUntilGesture || this.nativePanPointer !== undefined) return
     this.publishViewportSync(range)
   }
 
+  // Scale coordinates also include indicator warm-up and future spacers. Only
+  // count the price series when deciding whether the screen has real data.
+  private scheduleCoverage(): void {
+    if (this.viewportDemandFrame || !this.chart || !this.history.length) return
+    this.viewportDemandFrame = window.requestAnimationFrame(() => {
+      this.viewportDemandFrame = 0
+      const scale = this.chart?.timeScale()
+      const range = scale?.getVisibleLogicalRange()
+      if (!scale || !range || !this.history.length) return
+      const bounded = this.boundedViewport(range, scale.width(), 'coverage')
+      if (bounded !== range) this.withExternalSync(() => scale.setVisibleLogicalRange(bounded))
+      this.requestHistory(bounded.from, bounded.to)
+    })
+  }
+
+  private rightReserve(span: number, width: number): number {
+    return cameraReserve(span, width, this.indicatorMarginPx, cameraSettings().smart, this.orderPrimitive.lines.length > 0)
+  }
+
+  private priceAutoscale: AutoscaleInfoProvider = original => {
+    const base = original()
+    const { smart, dynamic } = cameraSettings()
+    if (!dynamic && !smart) return base
+    const live = !this.replayTail && useUiStore.getState().followLatest
+    return cameraPriceRange(base, this.tickSize,
+      dynamic && !this.draggingOrder ? this.orderPrimitive.lines : [],
+      smart && live ? this.orderPrimitive.currentPrice : undefined)
+  }
+
+  private overlayAutoscale: AutoscaleInfoProvider = original => cameraSettings().dynamic ? null : original()
+
+  private refreshCamera = (): void => {
+    this.cancelMotion()
+    this.orderPrimitive.smartLabels = cameraSettings().labels
+    this.orderPrimitive.setLines(this.orderPrimitive.lines)
+    this.alignReplayMargin()
+  }
+
+  private alignReplayMargin(): void {
+    const scale = this.chart?.timeScale()
+    if (!scale || !this.history.length || this.motion.active || this.nativePanPointer !== undefined ||
+        this.replayTail || !useUiStore.getState().followLatest) return
+    const range = scale.getVisibleLogicalRange()
+    const index = this.priceIndex(this.history.length - 1)
+    if (!range || index < range.from || index > range.to) return
+    const delta = index + this.rightReserve(range.to - range.from, scale.width()) - range.to
+    if (Math.abs(delta) > 0.1) this.withExternalSync(() => scale.setVisibleLogicalRange({ from: range.from + delta, to: range.to + delta }))
+  }
+
+  private boundedViewport(range: { from: number; to: number }, width: number, mode: 'pan' | 'zoom' | 'coverage') {
+    const first = this.priceIndex(0), last = this.priceIndex(this.history.length - 1)
+    const span = Math.min(range.to - range.from, MAX_VISIBLE_SPAN)
+    const available = Math.min(span, last - first + 1)
+    // Kéo tại Latest được chừa nửa khung. Kiểm tra dữ liệu không được
+    // thu hẹp lề người dùng vừa chọn về lề mặc định của thao tác zoom.
+    if (mode !== 'coverage') {
+      this.gestureReserve = Math.min(Math.max(0, range.to - last), available * (mode === 'pan' ? 0.5 : 0.25))
+    }
+    const reserve = Math.max(this.rightReserve(available, width), Math.min(this.gestureReserve, available * 0.5))
+    const to = Math.min(last + reserve, Math.max(first + span, range.to))
+    const from = Math.max(first, to - span)
+    const tolerance = mode === 'coverage' ? 0.1 : 1e-7
+    if (to <= from || (Math.abs(range.from - from) <= tolerance && Math.abs(range.to - to) <= tolerance)) return range
+    return { from, to }
+  }
+
+  private renderMotion(range: { from: number; to: number }) {
+    const scale = this.chart?.timeScale()
+    if (!scale || !this.history.length) return range
+    const bounded = this.boundedViewport(range, scale.width(), this.panScaleHeld ? 'pan' : 'zoom')
+    this.suppressViewportEchoUntilGesture = false
+    const previous = this.motion.submitted
+    if (this.panScaleHeld && previous && previous.from === bounded.from && previous.to === bounded.to) return previous
+    if (bounded.to > bounded.from) scale.setVisibleLogicalRange(bounded)
+    this.requestHistory(bounded.from, bounded.to)
+    return bounded
+  }
+
   private handleVisibleLogicalRangeChange = (range: LogicalRange | null): void => {
-    if (this.applyingExternalSync || !range || this.history.length === 0) return
-    const threshold = Math.min(120, Math.max(24, Math.floor(this.history.length * 0.08)))
+    const local = !this.applyingExternalSync && !this.replacingHistory
+    const nativePan = local && this.nativePanPointer !== undefined
+    if (nativePan && range && this.history.length && this.chart) {
+      const scale = this.chart.timeScale()
+      const bounded = this.boundedViewport(range, scale.width(), 'pan')
+      if (bounded !== range) {
+        // LWC báo cả vị trí tạm ngoài khung trước khi vẽ. Đợi callback
+        // của khoảng đã chỉnh để thanh replay và các pane cùng nhận đúng X.
+        scale.setVisibleLogicalRange(bounded)
+        return
+      }
+      if (!this.suppressViewportEchoUntilGesture) this.publishViewportSync()
+    }
+    this.positionInlineTextEditor()
+    this.publishCandleX()
+    this.topCalendars?.invalidate()
+    if (!range || !this.history.length) return
+    if (!nativePan) this.scheduleCoverage()
+    if (local) this.requestHistory(range.from, range.to)
+  }
+
+  private requestHistory(from: number, to: number): void {
+    const threshold = Math.max(32, Math.min(480, Math.ceil((to - from) * 0.45)))
     let demand: ViewportDemand | null = null
-    if (range.from <= threshold) demand = { direction: 'before', anchorTs: this.history[0].time }
-    else if (range.to >= this.history.length - 1 - threshold) demand = { direction: 'after', anchorTs: this.history.at(-1)?.time ?? 0 }
+    if (from <= this.priceIndex(0) + threshold) demand = { direction: 'before', anchorTs: this.history[0].time }
+    else if (to >= this.priceIndex(this.history.length - 1) - threshold) demand = { direction: 'after', anchorTs: this.history.at(-1)?.time ?? 0 }
+    const host = this.container
+    if (host) {
+      const atStart = host.dataset.historyStart === String(this.history[0].time)
+      if (atStart && from <= this.priceIndex(0) + 1) {
+        if (!host.dataset.boundary) host.dataset.boundary = 'Start of available history'
+      } else if (host.dataset.boundary) delete host.dataset.boundary
+    }
     if (!demand) return
     const now = performance.now()
-    if (now - this.lastViewportDemandAt < 750) return
-    this.lastViewportDemandAt = now
+    const last = this.lastViewportDemand
+    if (last?.direction === demand.direction && last.anchorTs === demand.anchorTs && now - last.at < 750) return
+    this.lastViewportDemand = { ...demand, at: now }
     this.viewportDemandHandler(demand)
+  }
+
+  // The drawing plugin owns a separate, non-serialized set of canvas labels.
+  // Keep a user's explicit showDates:false when restoring the normal view.
+  private syncMeasurement(drawing: IDrawing): void {
+    const options = drawing.options as DrawingWorkbenchOptions
+    if (isPosition(drawing.type)) {
+      const currentPrice = (this.replayTail ?? this.history.at(-1))?.close
+      if (options.currentPrice !== currentPrice) drawing.updateOptions({ currentPrice } as DrawingWorkbenchOptions)
+    } else if (drawing.type === 'date-range') {
+      const volume = this.volumeBetweenAnchors(drawing.anchors)
+      if (volume !== options.volume) drawing.updateOptions({ volume } as DrawingWorkbenchOptions)
+    }
+  }
+
+  private syncDrawingDates(drawing: IDrawing, blind: boolean): void {
+    if (drawing.type !== 'vertical-line' && drawing.type !== 'cross-line' && drawing.type !== 'date-range') return
+    const clock: DrawingWorkbenchOptions = {
+      displayTimezone: chartTimezoneQueryValue(this.displayTimezone),
+      barIntervalSeconds: timeframeSeconds(this.currentTimeframe),
+      hideDate: blind,
+    }
+    drawing.updateOptions(clock)
   }
 
   private bindDrawingEvents(): void {
     const changed = (event: DrawingEvent): void => {
-      if (event.drawingId === PREVIEW_ID) return
+      if (event.type === 'drawing:cleared') this.measuredDrawings.clear()
+      if (event.type === 'drawing:removed' && event.drawingId) this.measuredDrawings.delete(event.drawingId)
+      if (event.type === 'drawing:added' && event.drawing) {
+        const drawing = event.drawing
+        const options: DrawingWorkbenchOptions = { pricePrecision: this.pricePrecision, tickSize: this.tickSize }
+        if (drawing.type === 'info-line') options.barIntervalSeconds = timeframeSeconds(this.currentTimeframe)
+        drawing.updateOptions(options)
+        this.syncDrawingDates(drawing, useUiStore.getState().blindReplay)
+        if (isPosition(drawing.type) || drawing.type === 'date-range') this.measuredDrawings.set(drawing.id, drawing)
+      }
+      if (event.drawing && (event.type === 'drawing:added' || event.type === 'drawing:updated')) this.syncMeasurement(event.drawing)
+      if (this.applyingDrawingHistory || event.drawingId === PREVIEW_ID) return
       this.recordDrawingHistory(event.type, event.drawingId)
       this.drawingLabelsPrimitive.requestUpdate()
       const selected = this.drawingManager.getSelectedDrawing()
@@ -1814,18 +2336,34 @@ export class LwcAdapter implements ChartAdapter {
     this.container.addEventListener('pointerleave', this.removeCursorIndicator)
     this.container.addEventListener('pointerup', this.handlePointerUp)
     this.container.addEventListener('pointercancel', this.handlePointerUp)
+    this.container.addEventListener('lostpointercapture', this.finishPan)
     this.container.addEventListener('click', this.handleReplaySelectionClick)
     this.container.addEventListener('click', this.handleOrderActionClick)
     this.container.addEventListener('click', this.handleModifiedClick)
     this.container.addEventListener('click', this.handleDrawingClick)
     this.container.addEventListener('dblclick', this.handleDrawingDoubleClick)
     this.container.addEventListener('keydown', this.handleReplaySelectionKeyDown)
-    this.container.addEventListener('wheel', this.handleViewportGesture, { passive: true })
+    this.container.addEventListener('wheel', this.handleWheel, { passive: false, capture: true })
+  }
+
+  private handleWheel = (event: WheelEvent): void => {
+    this.handleViewportGesture()
+    const scale = this.chart?.timeScale()
+    if (!scale || !this.container || !this.history.length || this.interactionLocked() || !cameraSettings().smooth) return
+    const rect = this.container.getBoundingClientRect()
+    const x = event.clientX - rect.left
+    const width = scale.width()
+    if (x < 0 || x >= width || event.clientY - rect.top >= rect.height - (scale.height?.() ?? 0)) return
+    const range = scale.getVisibleLogicalRange()
+    if (!range) return
+    this.motion.wheel(event, range, width, x, MAX_VISIBLE_SPAN)
+    event.preventDefault()
+    event.stopPropagation()
   }
 
   private handleViewportGesture = (): void => {
     this.suppressViewportEchoUntilGesture = false
-    this.scheduleViewportSync()
+    if (this.nativePanPointer === undefined) this.scheduleViewportSync()
   }
 
   private scheduleViewportSync(): void {
@@ -1959,6 +2497,18 @@ export class LwcAdapter implements ChartAdapter {
     this.replaySelectionHandler(bar.time)
   }
 
+  private readonly magnetCoordinate = (price: number) => this.priceSeries?.priceToCoordinate(price) ?? null
+
+  private snapPositionPrice(price: number): number {
+    return Number((Math.round(price / this.tickSize) * this.tickSize).toFixed(this.pricePrecision))
+  }
+
+  private drawingPrice(time: Time | null, y: number): number | null {
+    const price = this.priceSeries?.coordinateToPrice(y)
+    if (price == null || typeof time !== 'number' || !magnetSettings.getSnapshot().enabled) return price ?? null
+    return magnetPrice(this.historyBarAt(time) ?? undefined, price, this.magnetCoordinate, this.history, this.currentSymbol)
+  }
+
   private handleDrawingClick = (event: MouseEvent): void => {
     if (this.suppressNextDrawingClick) {
       this.suppressNextDrawingClick = false
@@ -1972,23 +2522,34 @@ export class LwcAdapter implements ChartAdapter {
     const x = event.clientX - rect.left
     const y = event.clientY - rect.top
     const time = this.chart.timeScale().coordinateToTime(x)
-    const price = this.priceSeries.coordinateToPrice(y)
+    const price = this.drawingPrice(time, y)
     if (time === null || price === null) return
     if (typeof time !== 'number') return
     const anchor: PlacementAnchor = { time, price }
     if (this.activeTool === 'long-position' || this.activeTool === 'short-position') {
-      const direction = this.activeTool === 'long-position' ? 1 : -1
-      const rightX = Math.min(rect.width - 8, x + 120)
-      const stopY = Math.max(8, Math.min(rect.height - 8, y + direction * 80))
-      const targetY = Math.max(8, Math.min(rect.height - 8, y - direction * 80))
+      const pane = this.chart.paneSize?.() ?? rect
+      if (x < 0 || x >= pane.width || y < 0 || y >= pane.height) return
+      const side = this.activeTool === 'long-position' ? 1 : -1
+      const direction = this.priceSeries.priceScale().options().invertScale ? -side : side
+      const rightX = Math.min(pane.width - 8, x + 120)
+      const stopY = Math.max(8, Math.min(pane.height - 8, y + direction * 80))
+      const targetY = Math.max(8, Math.min(pane.height - 8, y - direction * 80))
       const rightTime = this.chart.timeScale().coordinateToTime(rightX)
       const stopPrice = this.priceSeries.coordinateToPrice(stopY)
       const targetPrice = this.priceSeries.coordinateToPrice(targetY)
       if (typeof rightTime !== 'number' || stopPrice === null || targetPrice === null) return
+      const entry = this.snapPositionPrice(price)
+      const entryY = this.priceSeries.priceToCoordinate(entry)
+      if (entryY === null) return
+      // Mép pane và Magnet có thể đẩy mức mặc định qua Entry sau khi làm tròn giá.
+      const stop = this.snapPositionPrice(stopPrice)
+      const target = this.snapPositionPrice(targetPrice)
+      const stopFits = (stopY - entryY) * direction > 0 && stop !== entry
+      const targetFits = (entryY - targetY) * direction > 0 && target !== entry
       this.completeDrawing(this.activeTool, [
-        anchor,
-        { time, price: stopPrice },
-        { time: rightTime, price: targetPrice },
+        { time, price: entry },
+        { time, price: stopFits ? stop : this.snapPositionPrice(entry - side * this.tickSize) },
+        { time: rightTime, price: targetFits ? target : this.snapPositionPrice(entry + side * this.tickSize) },
       ])
       return
     }
@@ -2002,6 +2563,8 @@ export class LwcAdapter implements ChartAdapter {
         event.stopImmediatePropagation()
         return
       }
+      if (this.container.tabIndex < 0) this.container.tabIndex = 0
+      this.container.focus({ preventScroll: true })
       this.pathAnchors.push(anchor)
       this.renderFreeformPreview('path', this.pathAnchors.length === 1 ? [anchor, anchor] : this.pathAnchors)
       return
@@ -2009,9 +2572,11 @@ export class LwcAdapter implements ChartAdapter {
     const nextPlacement = commitDrawingAnchor(this.placement, anchor)
     this.placement = nextPlacement
     if (nextPlacement.status !== 'complete') {
+      if (this.activeTool === 'trend-line' && nextPlacement.status === 'anchored') this.hud?.onTrendAnchor(true)
       this.renderPlacementPreview(anchor)
       return
     }
+    if (this.activeTool === 'trend-line') this.hud?.onTrendAnchor(false)
     this.completeDrawing(this.activeTool, nextPlacement.anchors)
   }
 
@@ -2035,7 +2600,7 @@ export class LwcAdapter implements ChartAdapter {
       ...(isPositionTool ? { strokeColor: '#9e9e9e', textColor: '#ffffff', fontSize: 12 } : {}),
       ...(isTextTool ? { textColor: '#2962ff', fontSize: 14, horizontalAlign: 'left' as const, textBackgroundVisible: false, textBorderVisible: false, textWrap: false, textAnchored: false, textAnchorX: 0.5, textAnchorY: 0.5 } : {}),
       ...(isNoteTool ? { strokeColor: '#202020', textColor: '#555555', backgroundColor: '#ffffff', backgroundOpacity: 1, fontSize: 14 } : {}),
-      ...(isCalloutTool ? { strokeColor: '#0097a7', fillColor: '#32b7bf', fillOpacity: 1, textColor: '#d7f5f6', fontSize: 14 } : {}),
+      ...(isCalloutTool ? { strokeColor: '#0097a7', fillColor: '#32b7bf', fillOpacity: 1, textColor: '#102c33', fontSize: 14 } : {}),
       ...(isCommentTool ? { strokeColor: '#2962ff', fillColor: '#2962ff', fillOpacity: 1, textColor: '#ffffff', fontSize: 14 } : {}),
       ...(isPriceNoteTool ? { strokeColor: '#2962ff', fillColor: '#2962ff', fillOpacity: 1, textColor: '#ffffff', fontSize: 11 } : {}),
       ...(isCurveTool ? { drawingBackgroundVisible: false } : {}),
@@ -2052,7 +2617,7 @@ export class LwcAdapter implements ChartAdapter {
       workbench: initialMetadata,
       text: isInlineTextTool ? '' : undefined,
       fontSize: isInlineTextTool || isPriceNoteTool ? initialMetadata.fontSize : undefined,
-      fontFamily: isTextTool ? '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif' : undefined,
+      fontFamily: isTextTool ? '"Inter Variable", system-ui, sans-serif' : undefined,
       fontWeight: isTextTool ? '400' : undefined,
       textAlign: isTextTool ? initialMetadata.horizontalAlign : undefined,
       backgroundColor: isTextTool ? '' : isNoteTool ? '#ffffff' : isCalloutTool ? '#32b7bf' : isCommentTool || isPriceNoteTool ? '#2962ff' : undefined,
@@ -2064,19 +2629,20 @@ export class LwcAdapter implements ChartAdapter {
       priceColor: isPriceNoteTool ? '#2962ff' : undefined,
       noteColor: isPriceNoteTool ? '#ffffff' : undefined,
       pricePrecision: this.pricePrecision,
-      displayTimezone: 'UTC',
+      displayTimezone: chartTimezoneQueryValue(this.displayTimezone),
+      hideDate: useUiStore.getState().blindReplay,
       filled: isRangeTool ? true : isCurveTool ? false : undefined,
       showRange: isPriceRangeTool ? true : undefined,
       showPercentage: isPriceRangeTool ? true : undefined,
       showPips: isPriceRangeTool ? true : undefined,
-      showBars: isDateRangeTool ? true : undefined,
+      ...(isDateRangeTool ? { showBars: true } : {}),
       showDateTime: isDateRangeTool ? true : undefined,
       showVolume: isDateRangeTool ? true : undefined,
       labelBackgroundVisible: isRangeTool ? true : undefined,
       labelBackgroundColor: isRangeTool ? '#ffffff' : undefined,
-      barIntervalSeconds: isDateRangeTool ? timeframeSeconds(this.currentTimeframe) : undefined,
+      barIntervalSeconds: isDateRangeTool || tool === 'info-line' ? timeframeSeconds(this.currentTimeframe) : undefined,
       volume: isDateRangeTool ? this.volumeBetweenAnchors(anchors) : undefined,
-      tickSize: isPriceRangeTool ? this.tickSize : undefined,
+      tickSize: isPriceRangeTool || isPositionTool ? this.tickSize : undefined,
       locked: this.drawingsLocked,
     }
     const drawing = registry.createDrawing(tool, `drawing-${crypto.randomUUID()}`, anchors.map((point) => ({ time: toTime(point.time), price: point.price })), {
@@ -2100,11 +2666,15 @@ export class LwcAdapter implements ChartAdapter {
     if (drawing && inlineEditorConfig) queueMicrotask(() => this.openInlineTextEditor(drawing))
   }
 
-  private volumeBetweenAnchors(anchors: PlacementAnchor[]): number {
-    if (anchors.length < 2 || this.history.length === 0) return 0
-    const start = Math.min(anchors[0].time, anchors[1].time)
-    const end = Math.max(anchors[0].time, anchors[1].time)
-    return this.history.reduce((total, bar) => bar.time >= start && bar.time <= end ? total + bar.volume : total, 0)
+  private volumeBetweenAnchors(anchors: readonly { time: Time | number }[]): number {
+    if (anchors.length < 2 || !this.history.length) return 0
+    const a = Number(anchors[0].time), b = Number(anchors[1].time)
+    const end = Math.max(a, b)
+    let volume = 0
+    for (let i = this.lowerBoundBar(Math.min(a, b)); i < this.history.length && this.history[i].time <= end; i++) {
+      volume += this.history[i].volume
+    }
+    return volume
   }
 
   private handleModifiedClick = (event: MouseEvent): void => {
@@ -2214,18 +2784,19 @@ export class LwcAdapter implements ChartAdapter {
     if (!this.container || !config || !this.drawingManager.getDrawing(drawing.id)) return
     this.finishInlineTextEditor('commit')
     const appearance = this.getDrawingAppearance(drawing)
-    const input = this.container.ownerDocument.createElement('input')
+    const input = this.container.ownerDocument.createElement('textarea')
     this.textEditor = input
     this.textEditorDrawingId = drawing.id
     this.textEditorOriginalText = appearance.text
     this.textEditorDirty = false
-    input.type = 'text'
+    input.rows = 1
+    input.wrap = appearance.textWrap ? 'soft' : 'off'
     input.className = `drawing-inline-text-editor drawing-inline-text-editor--${config.variant}`
     input.setAttribute('aria-label', `Inline ${config.label} editor`)
     input.autocomplete = 'off'
     input.spellcheck = false
     input.value = appearance.text || 'Add text'
-    input.style.color = config.variant === 'text' ? appearance.textColor : config.variant === 'note' ? '#555555' : config.variant === 'callout' ? '#d7f5f6' : '#ffffff'
+    input.style.color = config.variant === 'text' ? appearance.textColor : config.variant === 'note' ? '#555555' : appearance.textColor
     input.style.fontSize = `${appearance.fontSize}px`
     input.style.fontStyle = appearance.italic ? 'italic' : 'normal'
     input.style.fontWeight = appearance.bold ? '700' : '400'
@@ -2239,7 +2810,8 @@ export class LwcAdapter implements ChartAdapter {
     })
     input.addEventListener('keydown', (event) => {
       event.stopPropagation()
-      if (event.key === 'Enter') {
+      if (event.isComposing) return
+      if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault()
         this.finishInlineTextEditor('commit')
       } else if (event.key === 'Escape') {
@@ -2253,17 +2825,20 @@ export class LwcAdapter implements ChartAdapter {
     drawing.setInlineEditing(true)
     this.container.append(input)
     this.resizeInlineTextEditor(input)
-    this.positionInlineTextEditor()
     input.focus({ preventScroll: true })
     input.select()
   }
 
-  private resizeInlineTextEditor(input: HTMLInputElement): void {
+  private resizeInlineTextEditor(input: HTMLTextAreaElement): void {
     const fontSize = Number.parseFloat(input.style.fontSize) || 14
     const bubble = input.classList.contains('drawing-inline-text-editor--comment') || input.classList.contains('drawing-inline-text-editor--callout')
-    const minimumWidth = bubble ? 76 : 62
-    const width = Math.max(minimumWidth, Math.ceil(input.value.length * fontSize * 0.58 + (bubble ? 24 : 14)))
-    input.style.width = `${Math.min(width, Math.max(minimumWidth, (this.container?.clientWidth ?? width) - 8))}px`
+    const minWidth = bubble ? 76 : 62
+    const limit = Math.min(input.wrap === 'soft' ? 240 : Infinity, (this.container?.clientWidth ?? 240) - 8)
+    const longest = input.value.split('\n').reduce((max, line) => Math.max(max, line.length), 0)
+    input.style.width = Math.max(minWidth, Math.min(limit, Math.ceil(longest * fontSize * 0.66) + (bubble ? 28 : 18))) + 'px'
+    input.style.height = 'auto'
+    input.style.height = Math.min(Math.max(input.scrollHeight + 2, 24), 240) + 'px'
+    this.positionInlineTextEditor()
   }
 
   private positionInlineTextEditor(): void {
@@ -2275,22 +2850,29 @@ export class LwcAdapter implements ChartAdapter {
     if (!config) return
     const width = Math.max(1, this.chart?.timeScale().width() ?? this.container.clientWidth)
     const height = Math.max(1, this.container.clientHeight)
-    const anchor = drawing.anchors[config.anchorIndex]
+    const anchor = drawing.anchors[config.anchorIndex] ?? drawing.anchors[0]
     const rawX = drawing.type === 'text-annotation' && appearance.textAnchored
       ? appearance.textAnchorX * width
       : anchor ? this.chart?.timeScale().timeToCoordinate(anchor.time) : null
     const rawY = drawing.type === 'text-annotation' && appearance.textAnchored
       ? appearance.textAnchorY * height
       : anchor ? this.priceSeries?.priceToCoordinate(anchor.price) : null
-    if (rawX === null || rawX === undefined || rawY === null || rawY === undefined) return
+    if (rawX == null || rawY == null) {
+      input.style.clipPath = 'inset(50%)'
+      return
+    }
     const inputWidth = input.offsetWidth || Number.parseFloat(input.style.width) || 62
     const translate = config.variant === 'text'
       ? appearance.horizontalAlign === 'center' ? -inputWidth / 2 : appearance.horizontalAlign === 'right' ? -inputWidth : 0
-      : config.variant === 'comment' ? 0 : config.variant === 'callout' ? -2 : -2
+      : config.variant === 'comment' ? 0 : -2
     const editorHeight = input.offsetHeight || 28
+    const left = rawX + translate
     const top = config.variant === 'comment' ? rawY - editorHeight - 8 : rawY - editorHeight / 2
-    input.style.left = `${Math.max(2, Math.min(width - inputWidth - 2, rawX + translate))}px`
-    input.style.top = `${Math.max(2, Math.min(height - editorHeight - 2, top))}px`
+    const paneHeight = this.priceSeries?.getPane().getHeight() ?? height
+    // Cắt theo khung giá, không đẩy ô nhập về mép hoặc làm mất focus.
+    input.style.left = `${left}px`
+    input.style.top = `${top}px`
+    input.style.clipPath = `inset(${-top}px ${left + inputWidth - width}px ${top + editorHeight - paneHeight}px ${-left}px)`
   }
 
   private closeInlineTextEditor(): void {
@@ -2351,6 +2933,12 @@ export class LwcAdapter implements ChartAdapter {
   private handlePointerDown = (event: PointerEvent): void => {
     if (this.replaySelectionState.mode === 'selecting' || event.button !== 0 || !this.container || !this.chart || !this.priceSeries) return
     if (this.textEditor?.contains(event.target as Node)) return
+    this.cancelMotion()
+    const axis = this.hitTestAxis(event)
+    if (axis) {
+      this.startAxisDrag(axis, event.pointerId)
+      return
+    }
     if (this.cursorMode === 'eraser') {
       const rect = this.container.getBoundingClientRect()
       const drawing = this.drawingManager.hitTest({ x: event.clientX - rect.left, y: event.clientY - rect.top })
@@ -2391,7 +2979,7 @@ export class LwcAdapter implements ChartAdapter {
       : 0
     if ((this.activeTool === 'price-range' || this.activeTool === 'date-range') && placementAnchorCount === 0) {
       const time = this.chart.timeScale().coordinateToTime(initialPoint.x)
-      const price = this.priceSeries.coordinateToPrice(initialPoint.y)
+      const price = this.drawingPrice(time, initialPoint.y)
       if (typeof time !== 'number' || price === null) return
       const anchor = { time, price }
       this.placement = commitDrawingAnchor(this.placement, anchor)
@@ -2411,7 +2999,7 @@ export class LwcAdapter implements ChartAdapter {
     }
     if (this.activeTool && LEADER_ANNOTATION_TOOLS.has(this.activeTool) && placementAnchorCount === 0) {
       const time = this.chart.timeScale().coordinateToTime(initialPoint.x)
-      const price = this.priceSeries.coordinateToPrice(initialPoint.y)
+      const price = this.drawingPrice(time, initialPoint.y)
       if (typeof time !== 'number' || price === null) return
       const anchor = { time, price }
       this.placement = commitDrawingAnchor(this.placement, anchor)
@@ -2434,7 +3022,7 @@ export class LwcAdapter implements ChartAdapter {
       if (transientMeasurement) this.setDrawingTool('date-price-range')
       const rect = this.container.getBoundingClientRect()
       const time = this.chart.timeScale().coordinateToTime(event.clientX - rect.left)
-      const price = this.priceSeries.coordinateToPrice(event.clientY - rect.top)
+      const price = this.drawingPrice(time, event.clientY - rect.top)
       if (typeof time !== 'number' || price === null) return
       const anchor = { time, price }
       if (!this.measurementClickAnchored) this.placement = commitDrawingAnchor(this.placement, anchor)
@@ -2451,7 +3039,7 @@ export class LwcAdapter implements ChartAdapter {
     const point = { x: event.clientX - rect.left, y: event.clientY - rect.top }
     const orderAction = this.orderPrimitive.actionAt(point.x, point.y)
     if (!orderAction || orderAction.type !== 'quantity') this.closeQuantityEditor()
-    const hitDrawing = this.drawingManager.hitTest(point)
+    const hitDrawing = orderAction ? null : this.drawingManager.hitTest(point)
     if (hitDrawing?.options.locked) {
       if (this.drawingManager.getSelectedDrawing()?.id !== hitDrawing.id) this.drawingManager.selectDrawing(hitDrawing.id)
       event.preventDefault()
@@ -2460,12 +3048,14 @@ export class LwcAdapter implements ChartAdapter {
     }
     if (hitDrawing && !hitDrawing.options.locked) {
       if (this.drawingManager.getSelectedDrawing()?.id !== hitDrawing.id) this.drawingManager.selectDrawing(hitDrawing.id)
-      if (this.drawingManager.hitTestAnchor(point) !== null) return
+      const handle = this.drawingManager.hitTestAnchor(point)
+      if (handle !== null && !isPosition(hitDrawing.type) && !magnetSettings.getSnapshot().enabled) return
       const time = this.chart.timeScale().coordinateToTime(point.x)
       const price = this.priceSeries.coordinateToPrice(point.y)
       if (typeof time !== 'number' || price === null || hitDrawing.anchors.some((anchor) => typeof anchor.time !== 'number')) return
       this.draggingDrawing = {
         drawingId: hitDrawing.id,
+        handle: handle ?? undefined,
         pointerId: event.pointerId,
         startTime: time,
         startPrice: price,
@@ -2484,7 +3074,7 @@ export class LwcAdapter implements ChartAdapter {
       event.stopPropagation()
       return
     }
-    if (this.drawingManager.getSelectedDrawing()) {
+    if (!orderAction && this.drawingManager.getSelectedDrawing()) {
       // Unlock synchronously and let this same pointerdown continue to the
       // chart, so panning outside a selected drawing never needs two drags.
       this.drawingManager.deselectAll()
@@ -2502,6 +3092,7 @@ export class LwcAdapter implements ChartAdapter {
       const leg = this.orderPrimitive.lines.find((line) => line.stage === 'draft' && line.role === role)
       if (!leg) return
       this.draggingOrder = leg
+      this.orderDragOffset = 0
       this.protectionDrag = { role, pointerId: event.pointerId, startY: point.y, moved: false, wasActive }
       this.syncOrderKeyboardState(this.orderPrimitive.lines, true)
       this.container.setPointerCapture(event.pointerId)
@@ -2520,6 +3111,8 @@ export class LwcAdapter implements ChartAdapter {
       : this.orderPrimitive.nearestEditable(point.y)
     if (this.draggingOrder) {
       this.closeQuantityEditor()
+      this.orderDragOffset = action?.type === 'edit'
+        ? (this.orderPrimitive.coordinate(this.draggingOrder.price) ?? point.y) - point.y : 0
       this.orderDragStartHandler(this.draggingOrder.id)
       const draftLine = this.orderPrimitive.lines.find((line) => line.stage === 'draft' && line.role === this.draggingOrder?.role)
       if (draftLine) this.draggingOrder = draftLine
@@ -2528,11 +3121,41 @@ export class LwcAdapter implements ChartAdapter {
       this.applyChartInteractionLock()
       event.preventDefault()
       event.stopPropagation()
+      return
     }
+    if (event.pointerType !== 'mouse' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey ||
+        !this.history.length || initialPoint.y >= this.priceSeries.getPane().getHeight()) return
+    if (!this.priceSeries.priceScale().options().autoScale) {
+      this.nativePanPointer = event.pointerId
+      const owner = this.container.ownerDocument.defaultView ?? window
+      owner.addEventListener('pointerup', this.endNativePan, true)
+      owner.addEventListener('pointercancel', this.endNativePan, true)
+      owner.addEventListener('blur', this.endNativePan)
+      return
+    }
+    const scale = this.chart.timeScale()
+    const range = scale.getVisibleLogicalRange()
+    if (!range || !scale.width()) return
+    // Mouse drag tracks the pointer directly. Only the wheel interpolates;
+    // native drag would race the Latest gutter even with smoothing off.
+    this.motion.start(event.pointerId, event.clientX, range, scale.width())
+    this.container.setPointerCapture(event.pointerId)
+    event.preventDefault()
   }
 
   private handlePointerMove = (event: PointerEvent): void => {
     this.updateCursorIndicator(event)
+    if (this.motion.move(event.pointerId, event.clientX)) {
+      // As extrema leave the left edge, autoscaling on every move makes a
+      // horizontal drag jump vertically. Keep the current native price range
+      // until release. No price conversion, including in logarithmic mode.
+      if (!this.panScaleHeld) {
+        this.panScaleHeld = true
+        this.priceSeries?.priceScale().setAutoScale(false)
+      }
+      event.preventDefault()
+      return
+    }
     if (this.areaZoomGesture?.pointerId === event.pointerId && this.container) {
       const rect = this.container.getBoundingClientRect()
       this.areaZoomGesture.currentX = Math.max(0, Math.min(rect.width, event.clientX - rect.left))
@@ -2561,7 +3184,7 @@ export class LwcAdapter implements ChartAdapter {
     if (this.leaderAnnotationGesture?.pointerId === event.pointerId && this.container && this.chart && this.priceSeries) {
       const rect = this.container.getBoundingClientRect()
       const time = this.chart.timeScale().coordinateToTime(event.clientX - rect.left)
-      const price = this.priceSeries.coordinateToPrice(event.clientY - rect.top)
+      const price = this.drawingPrice(time, event.clientY - rect.top)
       if (typeof time !== 'number' || price === null) return
       if (Math.hypot(event.clientX - this.leaderAnnotationGesture.startX, event.clientY - this.leaderAnnotationGesture.startY) >= 3) {
         this.leaderAnnotationGesture.dragged = true
@@ -2574,7 +3197,7 @@ export class LwcAdapter implements ChartAdapter {
     if (this.persistentRangeGesture?.pointerId === event.pointerId && this.container && this.chart && this.priceSeries) {
       const rect = this.container.getBoundingClientRect()
       const time = this.chart.timeScale().coordinateToTime(event.clientX - rect.left)
-      const price = this.priceSeries.coordinateToPrice(event.clientY - rect.top)
+      const price = this.drawingPrice(time, event.clientY - rect.top)
       if (typeof time !== 'number' || price === null) return
       if (Math.hypot(event.clientX - this.persistentRangeGesture.startX, event.clientY - this.persistentRangeGesture.startY) >= 3) {
         this.persistentRangeGesture.dragged = true
@@ -2600,7 +3223,7 @@ export class LwcAdapter implements ChartAdapter {
       }
       const rect = this.container.getBoundingClientRect()
       const time = this.chart.timeScale().coordinateToTime(event.clientX - rect.left)
-      const price = this.priceSeries.coordinateToPrice(event.clientY - rect.top)
+      const price = this.drawingPrice(time, event.clientY - rect.top)
       if (typeof time === 'number' && price !== null) {
         if (this.activeTool === 'path' && this.pathAnchors.length > 0) this.renderFreeformPreview('path', [...this.pathAnchors, { time, price }])
         else this.renderPlacementPreview({ time, price })
@@ -2612,6 +3235,25 @@ export class LwcAdapter implements ChartAdapter {
       const rect = this.container.getBoundingClientRect()
       let drawing = this.drawingManager.getDrawing(this.draggingDrawing.drawingId)
       if (!drawing) return
+      const handle = this.draggingDrawing.handle
+      if (handle !== undefined) {
+        const time = this.chart.timeScale().coordinateToTime(event.clientX - rect.left)
+        const price = this.drawingPrice(time, event.clientY - rect.top)
+        if (typeof time !== 'number' || price === null) return
+        if (isPosition(drawing.type)) {
+          const next = drawing.anchors.slice()
+          next[handle] = { time, price: this.snapPositionPrice(price) }
+          if (!validPosition(drawing.type, next, this.tickSize)) return
+          drawing.setAnchors(next)
+        } else drawing.updateAnchor(handle, { time, price })
+        this.syncMeasurement(drawing)
+        this.draggingDrawing.moved = true
+        this.recordDrawingHistory('drawing:updated', drawing.id)
+        this.drawingLabelsPrimitive.requestUpdate()
+        this.drawingSelectionHandler(this.getDrawingAppearance(drawing))
+        this.scheduleDrawingChange(drawing.id)
+        return
+      }
       if (this.draggingDrawing.screenAnchor) {
         const deltaX = (event.clientX - this.draggingDrawing.startX) / Math.max(1, rect.width)
         const deltaY = (event.clientY - this.draggingDrawing.startY) / Math.max(1, rect.height)
@@ -2656,8 +3298,9 @@ export class LwcAdapter implements ChartAdapter {
       }
       drawing.setAnchors(this.draggingDrawing.anchors.map((anchor) => ({
         time: (Number(anchor.time) + timeDelta) as UTCTimestamp,
-        price: anchor.price + priceDelta,
+        price: isPosition(drawing.type) ? this.snapPositionPrice(anchor.price + priceDelta) : anchor.price + priceDelta,
       })))
+      this.syncMeasurement(drawing)
       this.draggingDrawing.moved = true
       this.recordDrawingHistory('drawing:updated', drawing.id)
       this.drawingLabelsPrimitive.requestUpdate()
@@ -2671,7 +3314,7 @@ export class LwcAdapter implements ChartAdapter {
       if (Math.abs(y - this.protectionDrag.startY) < 3) return
       this.protectionDrag.moved = true
     }
-    const price = this.orderPrimitive.priceAt(y)
+    const price = this.orderPrimitive.priceAt(y + this.orderDragOffset)
     if (price === null) return
     const snapped = Math.round(price / this.tickSize) * this.tickSize
     if (snapped === this.draggingOrder.price) return
@@ -2679,7 +3322,39 @@ export class LwcAdapter implements ChartAdapter {
     this.orderPrimitive.setLines(this.orderPrimitive.lines.map((line) => line.id === this.draggingOrder?.id ? this.draggingOrder : line))
   }
 
+  private releasePanScale(): void {
+    if (!this.panScaleHeld) return
+    this.panScaleHeld = false
+    this.priceSeries?.priceScale().setAutoScale(true)
+  }
+
+  private endNativePan = (event?: PointerEvent | FocusEvent): void => {
+    if (this.nativePanPointer === undefined || (event && 'pointerId' in event && event.pointerId !== this.nativePanPointer)) return
+    this.nativePanPointer = undefined
+    const owner = this.container?.ownerDocument.defaultView ?? window
+    owner.removeEventListener('pointerup', this.endNativePan, true)
+    owner.removeEventListener('pointercancel', this.endNativePan, true)
+    owner.removeEventListener('blur', this.endNativePan)
+  }
+
+  private cancelMotion(): void {
+    this.endNativePan()
+    this.motion.cancel()
+    this.releasePanScale()
+  }
+
+  private finishPan = (event: PointerEvent): boolean => {
+    if (!this.motion.end(event.pointerId)) return false
+    this.releasePanScale()
+    this.handleViewportGesture()
+    return true
+  }
+
   private handlePointerUp = (event: PointerEvent): void => {
+    if (this.finishPan(event)) return
+    if (this.draggingAxis?.pointerId === event.pointerId) {
+      this.endAxisDrag(event.pointerId)
+    }
     if (this.areaZoomGesture?.pointerId === event.pointerId && this.container) {
       if (this.container.hasPointerCapture(event.pointerId)) this.container.releasePointerCapture(event.pointerId)
       const cancelled = event.type === 'pointercancel'
@@ -2710,7 +3385,7 @@ export class LwcAdapter implements ChartAdapter {
       } else if (gesture.dragged) {
         const rect = this.container.getBoundingClientRect()
         const time = this.chart.timeScale().coordinateToTime(event.clientX - rect.left)
-        const price = this.priceSeries.coordinateToPrice(event.clientY - rect.top)
+        const price = this.drawingPrice(time, event.clientY - rect.top)
         if (typeof time === 'number' && price !== null) this.completeDrawing(gesture.tool, [gesture.anchor, { time, price }])
       }
       this.suppressNextDrawingClick = true
@@ -2728,7 +3403,7 @@ export class LwcAdapter implements ChartAdapter {
       } else if (gesture.dragged) {
         const rect = this.container.getBoundingClientRect()
         const time = this.chart.timeScale().coordinateToTime(event.clientX - rect.left)
-        const price = this.priceSeries.coordinateToPrice(event.clientY - rect.top)
+        const price = this.drawingPrice(time, event.clientY - rect.top)
         if (typeof time === 'number' && price !== null) this.completeDrawing(gesture.tool, [gesture.anchor, { time, price }])
       }
       this.suppressNextDrawingClick = true
@@ -2793,7 +3468,7 @@ export class LwcAdapter implements ChartAdapter {
     this.applyChartInteractionLock()
   }
 
-  private historyBarAt(timestamp: number): DisplayBar | null {
+  private lowerBoundBar(timestamp: number): number {
     let low = 0
     let high = this.history.length
     while (low < high) {
@@ -2801,40 +3476,87 @@ export class LwcAdapter implements ChartAdapter {
       if (this.history[middle].time < timestamp) low = middle + 1
       else high = middle
     }
-    const bar = this.history[low]
-    return bar?.time === timestamp ? bar : null
+    return low
+  }
+
+  private historyIndexAt(timestamp: number): number {
+    const low = this.lowerBoundBar(timestamp)
+    return this.history[low]?.time === timestamp ? low : -1
+  }
+
+  private historyBarAt(timestamp: number): DisplayBar | null {
+    return this.history[this.historyIndexAt(timestamp)] ?? null
   }
 
   private handleCrosshairMove = (params: MouseEventParams<Time>): void => {
+    const paneIndex = params.paneIndex ?? 0
+    // Overlay painters share a pointer, including studies without their own
+    // hover flag. Keep the OHLC crosshair but suppress free-text tooltips.
+    if (!useUiStore.getState().blindReplay) {
+      this.indicatorDrawingsPrimitive.setPointer(paneIndex === 0 ? params.point : undefined)
+      this.indicatorPanes.setPointer(paneIndex, params.point)
+    }
     const candle = this.priceSeries ? params.seriesData.get(this.priceSeries) : undefined
     const time = timestampFromTime(params.time)
+    this.cursorX = params.point?.x
+    const price = paneIndex === 0 && params.point && this.priceSeries ? this.priceSeries.coordinateToPrice(params.point.y) : null
     if (!this.applyingExternalSync) {
-      const cursorPrice = params.point && this.priceSeries ? this.priceSeries.coordinateToPrice(params.point.y) : null
+      const cursorPrice = paneIndex !== 0 && time !== null ? this.historyBarAt(time)?.close ?? null : price
       this.crosshairSyncHandler(time !== null && cursorPrice !== null ? { time, price: cursorPrice } : null)
     }
     if (candle && 'open' in candle && 'high' in candle && 'low' in candle && 'close' in candle && time !== null
       && typeof candle.open === 'number' && typeof candle.high === 'number' && typeof candle.low === 'number' && typeof candle.close === 'number') {
-      this.hoverStore.emit({ time, open: candle.open, high: candle.high, low: candle.low, close: candle.close, hovered: true })
+      this.publishHoverTime(time, { time: toTime(time), open: candle.open, high: candle.high, low: candle.low, close: candle.close })
       return
     }
-    if (candle && 'value' in candle && typeof candle.value === 'number' && time !== null) {
-      const bar = this.historyBarAt(time)
-      if (bar) {
-        this.hoverStore.emit({ time, open: bar.open, high: bar.high, low: bar.low, close: bar.close, hovered: true })
-        return
-      }
+    this.publishHoverTime(time)
+  }
+
+  private publishHoverTime(time: number | null, candle?: CandlestickData): void {
+    const hovered = time === null ? undefined : this.historyBarAt(time)
+    const bar = hovered && candle ? { ...hovered, open: candle.open, high: candle.high, low: candle.low, close: candle.close }
+      : hovered ?? this.replayTail ?? this.history.at(-1)
+    const old = this.hoverStore.current()
+    if (!bar) {
+      if (old) this.hoverStore.emit(null)
+      return
     }
-    const fallback = this.history.at(-1)
-    this.hoverStore.emit(fallback ? { ...fallback, hovered: false } : null)
+    if (old?.time === bar.time && old.hovered === Boolean(hovered) && old.open === bar.open && old.high === bar.high &&
+        old.low === bar.low && old.close === bar.close && old.volume === bar.volume) return
+    this.hoverStore.emit({ ...bar, hovered: Boolean(hovered) })
+  }
+
+  private latestStudyX(): number | undefined {
+    // Khi trang lịch sử đã đẩy nến replay ra khỏi cache, nó ở ngoài khung bên phải.
+    const last = this.replayTail ?? this.history.at(-1)
+    if (!last) return undefined
+    return this.chart?.timeScale().timeToCoordinate?.(toTime(last.time)) ?? Infinity
+  }
+
+  private publishCandleX(): void {
+    if (!this.container || !this.chart || !this.container.dataset) return
+    const last = this.history.at(-1)
+    const x = last && !this.replayTail ? this.chart.timeScale().timeToCoordinate?.(toTime(last.time)) : null
+    if (x == null || !Number.isFinite(x)) {
+      delete this.container.dataset.currentCandleX
+      return
+    }
+    const value = String(Math.round(x))
+    if (this.container.dataset.currentCandleX !== value) this.container.dataset.currentCandleX = value
   }
 
   private publishLatestBar(): void {
-    if (this.hoverStore.getSnapshot()?.hovered) return
-    const fallback = this.history.at(-1)
-    this.hoverStore.emit(fallback ? { ...fallback, hovered: false } : null)
+    for (const drawing of this.measuredDrawings.values()) {
+      if (isPosition(drawing.type) || drawing.anchors.some(({ time }) => time === this.history.at(-1)?.time)) this.syncMeasurement(drawing)
+    }
+    this.publishCandleX()
+    const bar = this.hoverStore.current()
+    this.publishHoverTime(bar?.hovered ? bar.time : null)
+    this.hoverStore.flush()
   }
 
   private cancelPreview(): void {
+    this.hud?.onTrendAnchor(false)
     this.removePreview()
     this.placement = cancelDrawingPlacement(this.placement)
     this.placement = IDLE_DRAWING_PLACEMENT
@@ -2863,6 +3585,7 @@ export class LwcAdapter implements ChartAdapter {
     const drawingAnchors: Anchor[] = anchors.map((anchor) => ({ time: toTime(anchor.time), price: anchor.price }))
     if (this.preview) {
       this.preview.setAnchors(drawingAnchors)
+      this.syncMeasurement(this.preview)
       return
     }
     const previewOptions: DrawingWorkbenchOptions & { pricePrecision: number; displayTimezone: string } = {
@@ -2870,7 +3593,8 @@ export class LwcAdapter implements ChartAdapter {
       locked: true,
       zIndex: 10_000,
       pricePrecision: this.pricePrecision,
-      displayTimezone: 'UTC',
+      displayTimezone: chartTimezoneQueryValue(this.displayTimezone),
+      hideDate: useUiStore.getState().blindReplay,
     }
     const drawing = getToolRegistry().createDrawing(this.activeTool, PREVIEW_ID, drawingAnchors, {
       lineColor: 'rgba(41, 98, 255, 0.72)',
@@ -2894,7 +3618,7 @@ export class LwcAdapter implements ChartAdapter {
     }
     this.removePreview()
     const previewOptions: DrawingWorkbenchOptions & { pricePrecision: number; displayTimezone: string } = {
-      visible: true, locked: true, zIndex: 10_000, pricePrecision: this.pricePrecision, displayTimezone: 'UTC',
+      visible: true, locked: true, zIndex: 10_000, pricePrecision: this.pricePrecision, displayTimezone: chartTimezoneQueryValue(this.displayTimezone),
     }
     const drawing = getToolRegistry().createDrawing(tool, PREVIEW_ID, drawingAnchors, {
       lineColor: 'rgba(41, 98, 255, 0.82)', lineWidth: 2, lineDash: [],
@@ -2984,8 +3708,13 @@ export class LwcAdapter implements ChartAdapter {
     this.container?.classList.remove('chart-area-zoom-active')
   }
 
+  private interactionLocked(): boolean {
+    return this.replaySelectionState.mode === 'selecting' || this.areaZoomSelecting || this.activeTool !== null || this.drawingManager.getSelectedDrawing() !== null || this.draggingOrder !== null
+  }
+
   private applyChartInteractionLock(): void {
-    const locked = this.replaySelectionState.mode === 'selecting' || this.areaZoomSelecting || this.activeTool !== null || this.drawingManager.getSelectedDrawing() !== null || this.draggingOrder !== null
+    const locked = this.interactionLocked()
+    if (locked) this.cancelMotion()
     this.chart?.applyOptions({ handleScroll: !locked, handleScale: !locked })
   }
 
@@ -3016,8 +3745,8 @@ export class LwcAdapter implements ChartAdapter {
       this.chart?.applyOptions({
         crosshair: {
           mode: CrosshairMode.Normal,
-          vertLine: { visible: true, labelVisible: true, color: '#2962ff', labelBackgroundColor: '#2962ff', style: LineStyle.Dashed },
-          horzLine: { visible: true, labelVisible: true, color: '#787b8688', labelBackgroundColor: '#2a2e39', style: LineStyle.Dashed },
+          vertLine: { visible: true, labelVisible: true, color: '#2962ff', labelBackgroundColor: '#2962ff', ...this.cursorStroke },
+          horzLine: { visible: true, labelVisible: true, color: '#787b8688', labelBackgroundColor: '#2a2e39', ...this.cursorStroke },
         },
       })
       this.removeCursorIndicator()
@@ -3025,6 +3754,7 @@ export class LwcAdapter implements ChartAdapter {
     if (this.container) {
       this.container.classList.toggle('chart-replay-selecting', selecting)
       if (selecting) {
+        this.endAxisDrag()
         this.container.style.cursor = 'crosshair'
         this.container.tabIndex = 0
         this.container.setAttribute('role', 'group')

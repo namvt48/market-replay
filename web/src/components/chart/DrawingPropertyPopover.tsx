@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import type { DrawingBorderStyle } from '../../replay/drawing-appearance'
+import { HexColorField } from '../ui/HexColorField'
 
 interface DrawingPropertyPopoverProps {
   anchorRef: RefObject<HTMLElement | null>
@@ -64,6 +66,14 @@ export function DrawingPropertyPopover({ anchorRef, ariaLabel, children, classNa
     }
 
     updatePosition()
+    const popover = popoverRef.current
+    const anchor = anchorRef.current
+    const dismissOutside = (event: Event) => {
+      if (!anchor || !(event.target instanceof Node) || anchor.contains(event.target) || popover?.contains(event.target)) return
+      if (anchor.getAttribute('aria-expanded') === 'true') anchor.click()
+    }
+    document.addEventListener('pointerdown', dismissOutside, true)
+    document.addEventListener('focusin', dismissOutside, true)
     window.addEventListener('resize', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePosition)
@@ -71,19 +81,36 @@ export function DrawingPropertyPopover({ anchorRef, ariaLabel, children, classNa
     return () => {
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
+      document.removeEventListener('pointerdown', dismissOutside, true)
+      document.removeEventListener('focusin', dismissOutside, true)
       observer?.disconnect()
     }
   }, [anchorRef, positionKey])
+
+  const positioned = popoverPosition !== null
+  useLayoutEffect(() => {
+    const popover = popoverRef.current
+    const anchor = anchorRef.current
+    if (!positioned || !popover || !anchor) return
+    if (document.activeElement === anchor) popover.querySelector<HTMLElement>('button[tabindex="0"], input')?.focus()
+    return () => {
+      if (popover.contains(document.activeElement)) anchor.focus({ preventScroll: true })
+    }
+  }, [anchorRef, positioned])
 
   if (typeof document === 'undefined') return null
   return createPortal(
     <div
       ref={popoverRef}
+      data-drawing-popover=""
+      onKeyDown={event => {
+        if (event.key === 'Escape') anchorRef.current?.focus({ preventScroll: true })
+      }}
       role="dialog"
       aria-label={ariaLabel}
       aria-modal="false"
       style={{ left: popoverPosition?.left ?? 0, top: popoverPosition?.top ?? 0, maxHeight: popoverPosition?.maxHeight, visibility: popoverPosition ? 'visible' : 'hidden' }}
-      className={`fixed z-[110] overflow-y-auto rounded-panel border border-[#363636] bg-[#1f1f1f] text-[#d6d6d6] shadow-overlay [scrollbar-color:#454545_transparent] [scrollbar-width:thin] ${className}`}
+      className={`fixed z-[110] overflow-y-auto rounded-panel border border-line-strong bg-surface-1 text-ink shadow-overlay [scrollbar-width:thin] ${className}`}
     >
       {children}
     </div>,
@@ -91,19 +118,71 @@ export function DrawingPropertyPopover({ anchorRef, ariaLabel, children, classNa
   )
 }
 
+const drawingColors = DRAWING_COLOR_ROWS.flat()
+
+interface ColorControlsProps extends Pick<DrawingColorPaletteProps, 'color' | 'opacity' | 'opacityLabel' | 'onColor' | 'onOpacity'> {
+  menuTarget?: string
+  colors?: readonly string[]
+}
+
+export function DrawingColorControls({ color, opacity, opacityLabel, onColor, onOpacity, menuTarget, colors = drawingColors }: ColorControlsProps): ReactElement {
+  const selected = colors.indexOf(color.toLowerCase())
+  const [focused, setFocused] = useState(Math.max(0, selected))
+  return <>
+    <div className="grid grid-cols-10 gap-1" onKeyDown={event => {
+      const offsets: Record<string, number> = { ArrowUp: -10, ArrowDown: 10, ArrowLeft: -1, ArrowRight: 1 }
+      if (!Object.hasOwn(offsets, event.key) && event.key !== 'Home' && event.key !== 'End') return
+      event.preventDefault()
+      event.stopPropagation()
+      const buttons = event.currentTarget.querySelectorAll('button')
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+        : Math.min(buttons.length - 1, Math.max(0, focused + offsets[event.key]))
+      buttons[next]?.focus()
+    }}>
+      {colors.map((value, index) => <button key={index} type="button" tabIndex={focused === index ? 0 : -1} onFocus={() => setFocused(index)}
+        role={menuTarget ? 'menuitemradio' : undefined} aria-checked={menuTarget ? selected === index : undefined}
+        aria-pressed={menuTarget ? undefined : selected === index} aria-label={'Set ' + (menuTarget ?? 'color') + ' ' + value}
+        title={value} onClick={() => onColor(value)} className="drawing-swatch" style={{ backgroundColor: value }} />)}
+    </div>
+    {!menuTarget && <div className="mt-3"><HexColorField label="Custom color" value={color} onChange={onColor} /></div>}
+    <div className="mt-3 flex items-center gap-2 border-t border-line pt-3 text-ui-table text-muted">
+      <span>Opacity</span>
+      <input aria-label={opacityLabel} type="range" min="0" max="100" value={Math.round(opacity * 100)}
+        onChange={(event) => onOpacity(Number(event.target.value) / 100)} className="h-5 min-w-0 flex-1 accent-active" />
+      <output className="w-12 text-right font-mono text-ui-table text-ink">{Math.round(opacity * 100)}%</output>
+    </div>
+  </>
+}
+
+interface LineControlsProps {
+  width: number
+  style: DrawingBorderStyle
+  onWidth: (width: number) => void
+  onStyle: (style: DrawingBorderStyle) => void
+  label?: string
+}
+
+export function LineControls({ width, style, onWidth, onStyle, label = 'line' }: LineControlsProps): ReactElement {
+  return <div className="mt-3 space-y-2 border-t border-line pt-3 text-ui-table text-muted">
+    <div>Thickness</div>
+    <div className="drawing-line-options">
+      {[1, 2, 3, 4].map(value => <button key={value} type="button" aria-label={value + 'px'} aria-pressed={width === value}
+        onClick={() => onWidth(value)}><span className="w-5 bg-current" style={{ height: value }} />{value}px</button>)}
+    </div>
+    <div>Line style</div>
+    <div className="drawing-line-options">
+      {(['solid', 'dashed', 'dotted'] as const).map(value => <button key={value} type="button" aria-label={value + ' ' + label}
+        aria-pressed={style === value} onClick={() => onStyle(value)} className="capitalize">
+        <span className="w-4 border-t-2 border-current" style={{ borderTopStyle: value }} />{value}
+      </button>)}
+    </div>
+  </div>
+}
+
 export function DrawingColorPalette({ anchorRef, ariaLabel, color, opacity, opacityLabel, positionKey, onColor, onOpacity, children }: DrawingColorPaletteProps): ReactElement {
   return (
-    <DrawingPropertyPopover anchorRef={anchorRef} ariaLabel={ariaLabel} positionKey={positionKey} className="w-[15.5rem] p-3">
-      <div className="grid grid-cols-10 gap-1.5">
-        {DRAWING_COLOR_ROWS.flat().map((value, index) => (
-          <button key={`${value}-${index}`} type="button" aria-label={`Set color ${value}`} onClick={() => onColor(value)} className="grid size-4 place-items-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-active" style={{ backgroundColor: value }}>
-            {color.toLowerCase() === value ? <span aria-hidden="true" className="size-[13px] rounded-[2px] border-2 border-[#1f1f1f] ring-1 ring-white" /> : null}
-          </button>
-        ))}
-      </div>
-      <div className="my-3 h-px bg-[#424242]" />
-      <div className="mb-1.5 flex items-center justify-between text-ui-meta text-[#858585]"><span>Opacity</span><output className="rounded-control border border-[#4b4d52] px-2 py-0.5 font-mono text-ui-control text-[#d6d6d6]">{Math.round(opacity * 100)}%</output></div>
-      <input aria-label={opacityLabel} type="range" min="0" max="100" value={Math.round(opacity * 100)} onChange={(event) => onOpacity(Number(event.target.value) / 100)} className="h-5 w-full accent-active" />
+    <DrawingPropertyPopover anchorRef={anchorRef} ariaLabel={ariaLabel} positionKey={positionKey} className="w-[19rem] max-w-[calc(100vw-1rem)] p-3">
+      <DrawingColorControls color={color} opacity={opacity} opacityLabel={opacityLabel} onColor={onColor} onOpacity={onOpacity} />
       {children}
     </DrawingPropertyPopover>
   )

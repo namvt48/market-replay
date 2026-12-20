@@ -1,5 +1,7 @@
-import { ArrowUpRight, Brush, ChevronDown, Clock3, Eye, EyeOff, GripVertical, LineChart, ListFilter, Lock, LockOpen, Minus, PencilLine, Repeat2, Spline, Square, Star, Trash2, TrendingDown, TrendingUp, Type, Waves, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react'
+import './drawing-palette.css'
+import { ArrowUpRight, Brush, ChevronDown, Diamond, Eye, EyeOff, GripVertical, Lock, LockOpen, Magnet, PencilLine, Repeat2, Square, Star, Trash2, TrendingDown, TrendingUp, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react'
+import { magnetSettings } from '../../replay/drawing-magnet'
 import { useDismissableLayer, type DismissReason } from '../../hooks/use-dismissable-layer'
 import {
   loadDrawingFavorites,
@@ -24,7 +26,7 @@ import {
   syncDrawingTemplateUpsert,
   type DrawingTemplate,
 } from '../../replay/drawing-templates'
-import { LINE_TOOL_TYPES } from '../../replay/drawing-appearance'
+import { LINE_TOOL_TYPES, type DrawingAppearance } from '../../replay/drawing-appearance'
 import { useReplaySelector } from '../../replay/use-replay'
 // The inspectors and the selection toolbar are loaded on demand: none of
 // them renders until a drawing is selected, and together they are the largest
@@ -88,6 +90,56 @@ const FLOATING_TOOLBAR_DEFAULT_TOP = 44
 const DRAWING_INSPECTOR_BOUNDARY = 8
 const DRAWING_INSPECTOR_DEFAULT_LEFT = 60
 
+// Đo theo pane thật: trên màn hẹp OHLC xuống dòng, còn legend có thể thu gọn.
+function placeToolbar(
+  toolbar: HTMLElement, requested: DrawingToolbarPosition | null, band?: DrawingAppearance['positionBand'],
+): DrawingToolbarPosition | null {
+  const container = toolbar.parentElement
+  if (!container) return null
+  const gap = FLOATING_TOOLBAR_BOUNDARY
+  const left = (container.querySelector<HTMLElement>('.drawing-toolbar')?.offsetWidth ?? 0) + gap
+  const maxWidth = `calc(100% - ${left + gap}px)`
+  if (toolbar.style.maxWidth !== maxWidth) toolbar.style.maxWidth = maxWidth
+  const width = toolbar.offsetWidth
+  const height = toolbar.offsetHeight
+  const maxX = Math.max(left, container.clientWidth - width - gap)
+  const maxY = Math.max(gap, container.clientHeight - height - gap)
+  const x = Math.min(maxX, Math.max(left, requested?.x ?? (left + maxX) / 2))
+  const bounds = container.getBoundingClientRect()
+  let y = Math.min(maxY, Math.max(gap, requested?.y ?? FLOATING_TOOLBAR_DEFAULT_TOP))
+  let minY = gap
+  const avoid = (box: DOMRect, header: boolean): void => {
+    if (box.right <= bounds.left + x || box.left >= bounds.left + x + width) return
+    const above = box.top - bounds.top - height - gap
+    const below = box.bottom - bounds.top + gap
+    if (header && above < minY) minY = Math.min(maxY, Math.max(minY, below))
+    if (y <= above || y >= below) return
+    if (below <= maxY) y = below
+    else if (above >= minY) y = above
+    else if (header) y = maxY
+  }
+  const hud = container.querySelectorAll<HTMLElement>('.chart-hud')
+  if (hud.length) hud.forEach(element => avoid(element.getBoundingClientRect(), true))
+  else {
+    const ohlc = container.querySelector<HTMLElement>('.chart-ohlc')
+    if (ohlc) avoid(ohlc.getBoundingClientRect(), true)
+  }
+  const other = container.querySelector<HTMLElement>(toolbar.classList.contains('drawing-favorites') ? '.drawing-selected' : '.drawing-favorites')
+  if (other?.style.transform) avoid(other.getBoundingClientRect(), false)
+  // Chỉ né thống kê khi tự bố trí. Vị trí kéo tay luôn được ưu tiên.
+  if (!requested && band) {
+    const pane = container.querySelector('[data-active-chart=true] [data-chart-host]')?.getBoundingClientRect()
+    if (pane) {
+      const padding = height + gap
+      const top = pane.top + band.top - padding
+      const bottom = pane.top + band.bottom + padding
+      avoid(new DOMRect(pane.left, top, pane.width, bottom - top), false)
+    }
+  }
+  toolbar.style.transform = `translate3d(${x}px, ${y}px, 0)`
+  return { x, y }
+}
+
 const DRAWING_TOOLS: readonly DrawingToolItem[] = [
   { type: 'trend-line', name: 'Trend Line' },
   { type: 'ray', name: 'Ray' },
@@ -138,26 +190,25 @@ interface ToolFeedback {
   top: number
 }
 
-function LineToolIcon({ type, size = 18 }: ToolIconProps): ReactElement {
-  const common = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, strokeWidth: 1.35 }
+function LineToolIcon({ type, size = 20 }: ToolIconProps): ReactElement {
   return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" {...common}>
-      {type === 'trend-line' ? <><path d="M4 18 20 6" /><circle cx="4" cy="18" r="1.35" /><circle cx="20" cy="6" r="1.35" /></> : null}
-      {type === 'ray' ? <><path d="m4 18 16-12" /><circle cx="4" cy="18" r="1.35" /><circle cx="11" cy="12.75" r="1.15" /></> : null}
-      {type === 'info-line' ? <><path d="M3.5 18.5 19 6" /><circle cx="3.5" cy="18.5" r="1.25" /><circle cx="19" cy="6" r="1.25" /><path d="M14.5 17.5h5v3h-5z" /></> : null}
-      {type === 'extended-line' ? <><path d="M2.5 20.5 21.5 3.5" /><circle cx="8.25" cy="15.35" r="1.25" /><circle cx="15.75" cy="8.65" r="1.25" /></> : null}
-      {type === 'trend-angle' ? <><path d="M3 18.5h18M4 18.5 16.5 7" /><path d="M8 18.5a4 4 0 0 1 1.2-2.85" /><circle cx="4" cy="18.5" r="1.2" /><circle cx="16.5" cy="7" r="1.2" /></> : null}
-      {type === 'curve' ? <><path d="M3.5 19C8 4 15 4 20.5 10" /><circle cx="3.5" cy="19" r="1.25" /><circle cx="11.8" cy="6.2" r="1.25" /><circle cx="20.5" cy="10" r="1.25" /></> : null}
-      {type === 'horizontal-line' ? <><path d="M3 12h18" /><circle cx="12" cy="12" r="1.25" /></> : null}
-      {type === 'horizontal-ray' ? <><path d="M4 12h17" /><circle cx="4" cy="12" r="1.3" /></> : null}
-      {type === 'vertical-line' ? <><path d="M12 3v18" /><circle cx="12" cy="12" r="1.3" /></> : null}
-      {type === 'cross-line' ? <><path d="M3 12h18M12 3v18" /><circle cx="12" cy="12" r="1.3" /></> : null}
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+      {type === 'trend-line' && <><path d="m6 17 12-10" /><rect x="2.5" y="16.5" width="4" height="4" rx=".6" /><rect x="17.5" y="3.5" width="4" height="4" rx=".6" /></>}
+      {type === 'ray' && <><circle cx="4.5" cy="18" r="2" /><path d="M6.3 16.8 21 5M15 5h6v6" /></>}
+      {type === 'info-line' && <><path d="M3 18 17 4" /><circle cx="17" cy="16" r="5" /><path d="M17 16v2" /><circle cx="17" cy="13.7" r=".65" fill="currentColor" stroke="none" /></>}
+      {type === 'extended-line' && <path d="M3 20 21 4M3 15v5h5M16 4h5v5" />}
+      {type === 'trend-angle' && <path d="M21 19H3L17 5M12.5 19a9.5 9.5 0 0 0-2.8-6.7" />}
+      {type === 'curve' && <><path d="M4 17Q10 0 20 9" /><circle cx="4" cy="19" r="2" /><circle cx="20" cy="10" r="2" /></>}
+      {type === 'horizontal-line' && <><path d="M2 12h7m6 0h7" /><rect x="9.5" y="9.5" width="5" height="5" rx=".6" /></>}
+      {type === 'horizontal-ray' && <><circle cx="4" cy="12" r="2" /><path d="M6 12h15m-4-4 4 4-4 4" /></>}
+      {type === 'vertical-line' && <><path d="M12 2v7m0 6v7" /><rect x="9.5" y="9.5" width="5" height="5" rx=".6" /></>}
+      {type === 'cross-line' && <><path d="M12 2v7m0 6v7M2 12h7m6 0h7" /><circle cx="12" cy="12" r="2.5" /></>}
     </svg>
   )
 }
 
-function CursorModeIcon({ type, size = 18 }: ToolIconProps): ReactElement {
-  const common = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, strokeWidth: 1.35 }
+function CursorModeIcon({ type, size = 20 }: ToolIconProps): ReactElement {
+  const common = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, strokeWidth: 1.65 }
   return (
     <svg data-cursor-icon={type} aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" {...common}>
       {type === 'cross' ? <><path d="M12 2v20M2 12h20" /><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none" /></> : null}
@@ -169,8 +220,8 @@ function CursorModeIcon({ type, size = 18 }: ToolIconProps): ReactElement {
   )
 }
 
-function AnnotationToolIcon({ type, size = 18 }: ToolIconProps): ReactElement {
-  const common = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, strokeWidth: 1.35 }
+function AnnotationToolIcon({ type, size = 20 }: ToolIconProps): ReactElement {
+  const common = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, strokeWidth: 1.65 }
   return (
     <svg data-annotation-icon={type} aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" {...common}>
       {type === 'text-annotation' ? <><path d="M5 4h14M12 4v16M8.5 20h7" /></> : null}
@@ -188,34 +239,70 @@ function AnnotationToolIcon({ type, size = 18 }: ToolIconProps): ReactElement {
   )
 }
 
-function ToolIcon({ type, size = 16 }: ToolIconProps): ReactElement {
+function ToolIcon({ type, size = 20 }: ToolIconProps): ReactElement {
   if ((LINE_TOOL_TYPES as readonly string[]).includes(type) || type === 'curve') return <LineToolIcon type={type} size={size} />
   if ((TEXT_TOOL_TYPES as readonly string[]).includes(type)) return <AnnotationToolIcon type={type} size={size} />
   if ((RANGE_TOOL_TYPES as readonly string[]).includes(type)) return <RangeToolIcon type={type} size={size} />
+  if (type === 'fib-time-zone' || type === 'fib-retracement') {
+    return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round">
+      {type === 'fib-time-zone' ? <path d="M3 4v16M6 4v16M11 4v16M20 4v16" /> : <><path d="M3 4h18M3 10h18M3 14h18M3 20h18" /><path d="M3 20 21 4" strokeDasharray="2 3" /></>}
+    </svg>
+  }
+  if (type === 'path') {
+    return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m3 17 6-11 6 11 6-9" />
+      <circle cx="9" cy="6" r="1.5" fill="currentColor" />
+      <circle cx="15" cy="17" r="1.5" fill="currentColor" />
+    </svg>
+  }
   let Icon: LucideIcon = PencilLine
   if (type === 'brush') Icon = Brush
   else if (type === 'arrow-marker') Icon = ArrowUpRight
   else if (type === 'long-position') Icon = TrendingUp
   else if (type === 'short-position') Icon = TrendingDown
-  else if (type === 'fib-time-zone') Icon = Clock3
-  else if (type === 'path') Icon = Spline
-  else if (type.includes('horizontal')) Icon = Minus
-  else if (type.includes('rectangle')) Icon = Square
-  else if (type.includes('fib')) Icon = Waves
-  else if (type.includes('text')) Icon = Type
-  else if (type.includes('line') || type.includes('ray') || type.includes('trend')) Icon = LineChart
-  return <Icon size={size} strokeWidth={1.75} />
+  else if (type === 'rectangle') Icon = Square
+  else if (type === 'rotated-rectangle') Icon = Diamond
+  return <Icon aria-hidden="true" size={size} strokeWidth={1.65} />
 }
 
-function RangeToolIcon({ type, size = 18 }: ToolIconProps): ReactElement {
-  return <svg data-range-icon={type} aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
+function RangeToolIcon({ type, size = 20 }: ToolIconProps): ReactElement {
+  return <svg data-range-icon={type} aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
     {type === 'price-range' ? <><path d="M4 3h16M4 21h16M12 4v16m-3-3 3 3 3-3m-6-10 3-3 3 3" /></> : null}
     {type === 'date-range' ? <><path d="M3 4v16M21 4v16M4 12h16m-3-3 3 3-3 3M7 9l-3 3 3 3" /></> : null}
     {type === 'date-price-range' ? <><rect x="4" y="4" width="16" height="16" /><path d="M8 8h8v8H8zM12 5v14M5 12h14" /></> : null}
   </svg>
 }
 
+const drawingShortcuts: Partial<Record<DrawingFavoriteToolType, string>> = {
+  'trend-line': 'Alt+T',
+  'horizontal-line': 'Alt+H',
+  'vertical-line': 'Alt+V',
+  'fib-retracement': 'Alt+F',
+  rectangle: 'Alt+Shift+R',
+}
+
+function toolHint(tool: DrawingToolItem): string {
+  const shortcut = drawingShortcuts[tool.type]
+  return shortcut ? tool.name + ' · ' + shortcut : tool.name
+}
+
+function updateRailEdges(rail: HTMLElement): void {
+  rail.toggleAttribute('data-more-above', rail.scrollTop > 1)
+  rail.toggleAttribute('data-more-below', rail.scrollHeight - rail.clientHeight - rail.scrollTop > 1)
+}
+
+function showToolHint(target: EventTarget) {
+  if (!(target instanceof Element)) return
+  const button = target.closest('.drawing-tool-button')
+  const rail = button?.closest<HTMLElement>('.drawing-toolbar')
+  if (!rail || !button) return
+  const box = button.getBoundingClientRect()
+  rail.style.setProperty('--hint-top', box.top + box.height / 2 + 'px')
+  rail.style.setProperty('--hint-left', rail.getBoundingClientRect().right + 4 + 'px')
+}
+
 export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): ReactElement {
+  const magnet = useSyncExternalStore(magnetSettings.subscribe, magnetSettings.getSnapshot)
   const replay = useReplaySelector((snapshot) => ({
     cursorMode: snapshot.cursorMode,
     activeDrawingTool: snapshot.activeDrawingTool,
@@ -247,12 +334,28 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
   const floatingToolbarRef = useRef<HTMLElement>(null)
   const floatingPositionRef = useRef<DrawingToolbarPosition | null>(null)
   const floatingDragRef = useRef<ToolbarDragState | null>(null)
-  const floatingPositionCustomizedRef = useRef<boolean>(false)
+  const preferredFloatingPosition = useRef<DrawingToolbarPosition | null>(null)
   const inspectorRef = useRef<HTMLDivElement>(null)
   const inspectorPositionRef = useRef<DrawingToolbarPosition | null>(null)
   const inspectorDragRef = useRef<InspectorDragState | null>(null)
   const lastMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuGroupRef = useRef<HTMLElement | null>(null)
+  const inspectedDrawing = useRef<string | null>(null)
+  const selectedId = replay.selectedDrawing?.id
+  useLayoutEffect(() => {
+    if (replay.drawingInspectorOpen) inspectedDrawing.current = selectedId ?? null
+    else if (inspectedDrawing.current !== selectedId) inspectedDrawing.current = null
+  }, [replay.drawingInspectorOpen, selectedId])
+
+  // Nút được dựng lại sau khi đóng inspector, đôi khi sau cả Suspense.
+  const restorePropertiesFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button || inspectedDrawing.current !== selectedId) return
+    inspectedDrawing.current = null
+    const doc = button.ownerDocument
+    if (doc.activeElement === doc.body) button.focus()
+  }, [selectedId])
   const favoriteTools = favorites.flatMap((type) => DRAWING_TOOLS.find((tool) => tool.type === type) ?? [])
+  const cursorLabel = CURSOR_TOOLS.find(tool => tool.mode === replay.cursorMode)?.label ?? replay.cursorMode
   const selectedLine = lineTools.find((tool) => tool.type === selectedLineTool) ?? lineTools[0]
   const selectedBrush = brushTools.find((tool) => tool.type === selectedBrushTool) ?? brushTools[0]
   const selectedProjection = projectionTools.find((tool) => tool.type === selectedProjectionTool) ?? projectionTools[0]
@@ -275,60 +378,68 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
     return () => window.clearTimeout(timer)
   }, [toolFeedback])
 
+  useLayoutEffect(() => {
+    const rail = toolbarRef.current
+    if (!rail) return
+    updateRailEdges(rail)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => updateRailEdges(rail))
+    observer.observe(rail)
+    if (rail.firstElementChild) observer.observe(rail.firstElementChild)
+    return () => observer.disconnect()
+  }, [replay.areaZoomed])
+
+  useLayoutEffect(() => {
+    const rail = toolbarRef.current
+    const anchor = lastMenuTriggerRef.current
+    const menu = rail?.querySelector<HTMLElement>('[role=menu]')
+    if (!rail || !anchor || !menu) return
+    const place = () => {
+      const bounds = rail.getBoundingClientRect()
+      const trigger = anchor.getBoundingClientRect()
+      const top = Math.max(8, bounds.top)
+      const bottom = Math.min(window.innerHeight - 8, bounds.bottom)
+      menu.style.left = bounds.right + 4 + 'px'
+      menu.style.maxWidth = Math.max(0, window.innerWidth - bounds.right - 12) + 'px'
+      menu.style.maxHeight = Math.max(0, bottom - top) + 'px'
+      menu.style.top = Math.max(top, Math.min(trigger.top, bottom - menu.offsetHeight)) + 'px'
+    }
+    place()
+    rail.addEventListener('scroll', place)
+    window.addEventListener('resize', place)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+    observer?.observe(rail)
+    return () => {
+      rail.removeEventListener('scroll', place)
+      window.removeEventListener('resize', place)
+      observer?.disconnect()
+    }
+  }, [openMenu])
+
   const showToolFeedback = (label: string, anchor?: HTMLElement | null): void => {
-    setToolFeedback({ label, top: (anchor?.offsetTop ?? 8) + 1 })
+    const top = anchor && toolbarRef.current ? anchor.getBoundingClientRect().top - toolbarRef.current.getBoundingClientRect().top : 8
+    setToolFeedback({ label, top: Math.max(0, top) })
   }
 
-  const applyFloatingPosition = useCallback((position: DrawingToolbarPosition): DrawingToolbarPosition | null => {
+  const applyFloatingPosition = useCallback((position: DrawingToolbarPosition | null) => {
     const toolbar = floatingToolbarRef.current
-    const container = toolbar?.parentElement
-    if (!toolbar || !container) return null
-    const maxX = Math.max(FLOATING_TOOLBAR_BOUNDARY, container.clientWidth - toolbar.offsetWidth - FLOATING_TOOLBAR_BOUNDARY)
-    const maxY = Math.max(FLOATING_TOOLBAR_BOUNDARY, container.clientHeight - toolbar.offsetHeight - FLOATING_TOOLBAR_BOUNDARY)
-    const next = {
-      x: Math.min(Math.max(position.x, FLOATING_TOOLBAR_BOUNDARY), maxX),
-      y: Math.min(Math.max(position.y, FLOATING_TOOLBAR_BOUNDARY), maxY),
-    }
-    floatingPositionRef.current = next
-    toolbar.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`
-    return next
-  }, [])
-
-  const defaultFloatingPosition = useCallback((): DrawingToolbarPosition => {
-    const toolbar = floatingToolbarRef.current
-    const container = toolbar?.parentElement
-    if (!toolbar || !container) return { x: FLOATING_TOOLBAR_BOUNDARY, y: FLOATING_TOOLBAR_DEFAULT_TOP }
-    return {
-      x: Math.max(FLOATING_TOOLBAR_BOUNDARY, (container.clientWidth - toolbar.offsetWidth) / 2),
-      y: FLOATING_TOOLBAR_DEFAULT_TOP,
-    }
+    if (toolbar) floatingPositionRef.current = placeToolbar(toolbar, position)
   }, [])
 
   useLayoutEffect(() => {
     const toolbar = floatingToolbarRef.current
     const container = toolbar?.parentElement
     if (!toolbar || !container) return
-
-    if (!floatingPositionRef.current) {
-      const stored = loadDrawingToolbarPosition()
-      floatingPositionCustomizedRef.current = stored !== null
-      floatingPositionRef.current = stored
-    }
-
-    const syncPosition = (): void => {
-      const position = floatingPositionCustomizedRef.current && floatingPositionRef.current
-        ? floatingPositionRef.current
-        : defaultFloatingPosition()
-      applyFloatingPosition(position)
-    }
-
+    if (!floatingPositionRef.current) preferredFloatingPosition.current = loadDrawingToolbarPosition()
+    const syncPosition = (): void => applyFloatingPosition(preferredFloatingPosition.current)
     syncPosition()
     if (typeof ResizeObserver === 'undefined') return
-    const resizeObserver = new ResizeObserver(syncPosition)
-    resizeObserver.observe(container)
-    resizeObserver.observe(toolbar)
-    return () => resizeObserver.disconnect()
-  }, [applyFloatingPosition, defaultFloatingPosition, favoriteTools.length])
+    const observer = new ResizeObserver(syncPosition)
+    observer.observe(container)
+    observer.observe(toolbar)
+    container.querySelectorAll('.drawing-toolbar, .chart-hud, .chart-ohlc').forEach(element => observer.observe(element))
+    return () => observer.disconnect()
+  }, [applyFloatingPosition, favoriteTools.length])
 
   const applyInspectorPosition = useCallback((position: DrawingToolbarPosition): DrawingToolbarPosition | null => {
     const inspector = inspectorRef.current
@@ -426,17 +537,25 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
     if (reason === 'escape') queueMicrotask(() => lastMenuTriggerRef.current?.focus())
   }, [])
 
-  useDismissableLayer({ open: openMenu !== null, layerRef: toolbarRef, onDismiss: dismissMenus })
+  useDismissableLayer({ open: openMenu !== null, layerRef: menuGroupRef, onDismiss: dismissMenus })
 
   const toggleMenu = (menu: Exclude<OpenMenu, null>, event: ReactMouseEvent<HTMLButtonElement>): void => {
     lastMenuTriggerRef.current = event.currentTarget
+    menuGroupRef.current = event.currentTarget.parentElement
     if (menu === 'delete') setDrawingCount(replayEngine.drawingCount())
+    setToolFeedback(null)
     setOpenMenu((current) => current === menu ? null : menu)
   }
 
-  const choose = (tool: string | null, keepNextAppearance: boolean = false, label?: string, anchor?: HTMLElement | null): void => {
+  const choose = (tool: DrawingFavoriteToolType, label?: string, anchor?: HTMLElement | null): void => {
     if (disabled) return
-    if (!keepNextAppearance) replayEngine.setNextDrawingAppearance(null)
+    if (lineTools.some((item) => item.type === tool)) setSelectedLineTool(tool)
+    else if (brushTools.some((item) => item.type === tool)) setSelectedBrushTool(tool)
+    else if (projectionTools.some((item) => item.type === tool)) setSelectedProjectionTool(tool)
+    else if (fibonacciTools.some((item) => item.type === tool)) setSelectedFibonacciTool(tool)
+    else if (textTools.some((item) => item.type === tool)) setSelectedTextTool(tool)
+    else if (rangeTools.some((item) => item.type === tool)) setSelectedRangeTool(tool)
+    replayEngine.setNextDrawingAppearance(null)
     replayEngine.setDrawingTool(tool)
     setOpenMenu(null)
     if (label) showToolFeedback(label, anchor ?? lastMenuTriggerRef.current)
@@ -464,6 +583,7 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
     const position = floatingPositionRef.current
     if (!position) return
     try {
+      preferredFloatingPosition.current = position
       persistDrawingToolbarPosition(position)
     } catch (error) {
       showToolFeedback(error instanceof Error ? error.message : 'Could not save the favorite toolbar position', floatingToolbarRef.current)
@@ -472,7 +592,7 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
 
   const startFloatingDrag = (event: ReactPointerEvent<HTMLButtonElement>): void => {
     if (event.button !== 0 || event.isPrimary === false) return
-    const position = floatingPositionRef.current ?? applyFloatingPosition(defaultFloatingPosition())
+    const position = floatingPositionRef.current
     if (!position) return
     floatingDragRef.current = {
       pointerId: event.pointerId,
@@ -491,7 +611,6 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
     const drag = floatingDragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     drag.moved = true
-    floatingPositionCustomizedRef.current = true
     applyFloatingPosition({
       x: drag.toolbarX + event.clientX - drag.pointerX,
       y: drag.toolbarY + event.clientY - drag.pointerY,
@@ -521,8 +640,7 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
     const offset = offsets[event.key]
     if (!offset) return
     event.preventDefault()
-    floatingPositionCustomizedRef.current = true
-    const current = floatingPositionRef.current ?? applyFloatingPosition(defaultFloatingPosition())
+    const current = floatingPositionRef.current
     if (!current) return
     applyFloatingPosition({ x: current.x + offset.x, y: current.y + offset.y })
     commitFloatingPosition()
@@ -573,37 +691,60 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
         aria-checked={favorite}
         aria-label={`${favorite ? 'Unstar' : 'Star'} ${tool.name}`}
         onClick={() => toggleFavorite(tool.type)}
-        className="grid size-8 shrink-0 place-items-center rounded-control text-muted hover:bg-surface-3 hover:text-ink"
+        className="drawing-star"
         title={`${favorite ? 'Remove' : 'Add'} ${tool.name} ${favorite ? 'from' : 'to'} favorites`}
       >
-        <Star size={13} strokeWidth={1.75} fill={favorite ? 'currentColor' : 'none'} />
+        <Star size={20} strokeWidth={1.75} fill={favorite ? 'currentColor' : 'none'} />
       </button>
     )
   }
 
   return (
     <>
-      <nav ref={toolbarRef} className="drawing-toolbar relative z-50 flex h-full shrink-0 flex-col items-center border-r border-line bg-[#0d0e10] px-1.5 py-2" aria-label="Drawing tools">
+      <nav ref={toolbarRef}
+        onFocus={event => showToolHint(event.target)}
+        onMouseOver={event => showToolHint(event.target)}
+        onScroll={event => {
+          event.currentTarget.style.removeProperty('--hint-top')
+          updateRailEdges(event.currentTarget)
+        }}
+        onClick={event => {
+          if (event.detail === 0 && event.target instanceof Element && event.target.closest('[role=menuitem]')) lastMenuTriggerRef.current?.focus()
+        }}
+        onKeyDown={event => {
+          const group = menuGroupRef.current
+          if (!openMenu || !group?.contains(event.target as Node) || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+          const items = Array.from(group.querySelectorAll<HTMLButtonElement>('[role=menu] button:enabled'))
+          if (!items.length) return
+          event.preventDefault()
+          event.stopPropagation()
+          const current = items.indexOf(event.target as HTMLButtonElement)
+          const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+            : current < 0 ? (event.key === 'ArrowDown' ? 0 : items.length - 1)
+            : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+          items[index].focus()
+        }} className="drawing-toolbar relative z-50 flex h-full shrink-0 flex-col items-center border-r border-line bg-[#0d0e10] px-1.5 py-2" aria-label="Drawing tools">
         <div className="relative">
-          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('cursor', event)} aria-label="Cursor tools" aria-expanded={openMenu === 'cursor'} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" title="Cursor tools">
+          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('cursor', event)} aria-label="Cursor tools" aria-haspopup="menu" aria-expanded={openMenu === 'cursor'} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" data-hint={`Cursor & Eraser · ${cursorLabel}`}>
             <CursorModeIcon type={replay.cursorMode} size={20} />
-            <ChevronDown aria-hidden="true" className="absolute bottom-1 right-1" size={7} strokeWidth={1.75} />
+            <ChevronDown aria-hidden="true" className="absolute bottom-0.5 right-0.5" size={8} strokeWidth={1.75} />
           </button>
           {openMenu === 'cursor' ? (
-            <div role="menu" aria-label="Cursor tools menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-64 overflow-hidden border border-[#303033] bg-[#1b1b1d] py-1 shadow-overlay">
+            <div role="menu" aria-label="Cursor tools menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-64 overflow-hidden border border-line bg-surface-1 py-1 shadow-overlay">
+              <div aria-hidden="true" className="drawing-group-label">Cursor &amp; eraser</div>
               {CURSOR_TOOLS.map((tool) => (
-                <div key={tool.mode} role="none" className={tool.mode === 'eraser' ? 'mt-1 border-t border-[#444] pt-1' : undefined}>
+                <div key={tool.mode} role="none" className={tool.mode === 'eraser' ? 'mt-1 border-t border-line-strong pt-1' : undefined}>
                   <button
                     role="menuitem"
                     type="button"
                     disabled={disabled}
                     aria-current={replay.cursorMode === tool.mode ? 'true' : undefined}
                     onClick={() => chooseCursor(tool.mode, tool.label)}
-                    className="flex h-10 w-full items-center gap-3 px-3 text-left text-ui-control text-[#d1d4dc] outline-none hover:bg-[#2d2d30] hover:text-white focus-visible:bg-[#2d2d30] aria-current:bg-[#f4f4f4] aria-current:text-[#111] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="flex h-10 w-full items-center gap-3 px-3 text-left text-ui-control text-ink outline-none hover:bg-surface-3 hover:text-ink focus-visible:bg-surface-3 aria-current:bg-active/15 aria-current:text-active-bright disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <span aria-hidden="true" className="flex w-5 justify-center"><CursorModeIcon type={tool.mode} size={20} /></span>
                     <span className="flex-1">{tool.label}</span>
-                    {tool.mode === 'dot' ? <Star aria-hidden="true" size={15} strokeWidth={1.35} /> : null}
+                    {replay.cursorMode === tool.mode && <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75"><path d="m2.5 8 3.5 3.5 7.5-7.5" /></svg>}
                   </button>
                 </div>
               ))}
@@ -611,20 +752,28 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
           ) : null}
         </div>
 
-        <div className="relative">
-          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('lines', event)} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Line tools" aria-expanded={openMenu === 'lines'} aria-pressed={LINE_TOOL_TYPES.some((type) => replay.activeDrawingTool === type)} title="Lines">
+        <div>
+          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('lines', event)} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Line tools" aria-haspopup="menu" aria-expanded={openMenu === 'lines'} aria-pressed={lineTools.some((tool) => replay.activeDrawingTool === tool.type)} data-hint={'Lines · ' + toolHint(selectedLine)}>
             <LineToolIcon type={selectedLine.type} size={20} />
-            <ChevronDown aria-hidden="true" className="absolute bottom-1 right-1" size={7} strokeWidth={1.75} />
+            <ChevronDown aria-hidden="true" className="absolute bottom-0.5 right-0.5" size={8} strokeWidth={1.75} />
           </button>
           {openMenu === 'lines' ? (
-            <div role="menu" aria-label="Line tools menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-64 rounded-panel border border-line bg-[#191a1d] p-1 shadow-overlay">
-              <div aria-hidden="true" className="px-1.5 pb-1 pt-0.5 text-ui-meta font-medium text-dim">LINES</div>
-              {lineTools.map((tool) => (
-                <div key={tool.type} role="none" className="flex items-center">
-                  <button role="menuitem" type="button" disabled={disabled} aria-current={replay.activeDrawingTool === tool.type ? 'true' : undefined} onClick={() => { setSelectedLineTool(tool.type); choose(tool.type, false, tool.name) }} className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-control px-1.5 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink aria-current:bg-surface-3 aria-current:text-ink disabled:cursor-not-allowed disabled:opacity-40">
-                    <span aria-hidden="true" className="flex w-5 justify-center text-ink"><LineToolIcon type={tool.type} size={18} /></span><span>{tool.name}</span>
-                  </button>
-                  {favoriteToggle(tool)}
+            <div role="menu" aria-label="Line tools menu" className="drawing-line-menu">
+              {[
+                { label: 'Trend & curve', tools: lineTools.slice(0, 6) },
+                { label: 'Price & time', tools: lineTools.slice(6) },
+              ].map((group) => (
+                <div key={group.label} role="group" aria-label={group.label} className="drawing-line-group">
+                  <div aria-hidden="true" className="drawing-group-label">{group.label}</div>
+                  {group.tools.map((tool) => (
+                    <div key={tool.type} role="none" className="drawing-line-row">
+                      <button role="menuitem" type="button" title={toolHint(tool)} disabled={disabled} aria-current={replay.activeDrawingTool === tool.type ? 'true' : undefined} onClick={() => choose(tool.type, tool.name)} className="drawing-line-choice">
+                        <LineToolIcon type={tool.type} size={20} />
+                        {tool.name}
+                      </button>
+                      {favoriteToggle(tool)}
+                    </div>
+                  ))}
                 </div>
               ))}
             </div>
@@ -632,17 +781,17 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
         </div>
 
         <div className="relative">
-          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('fibonacci', event)} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Fibonacci" aria-expanded={openMenu === 'fibonacci'} aria-pressed={FIBONACCI_TOOL_TYPES.some((type) => replay.activeDrawingTool === type)} title="Fibonacci tools">
-            {selectedFibonacci.type === 'fib-time-zone' ? <Clock3 size={20} strokeWidth={1.4} /> : <ListFilter size={20} strokeWidth={1.4} />}
-            <ChevronDown aria-hidden="true" className="absolute bottom-1 right-1" size={7} strokeWidth={1.75} />
+          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('fibonacci', event)} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Fibonacci" aria-haspopup="menu" aria-expanded={openMenu === 'fibonacci'} aria-pressed={FIBONACCI_TOOL_TYPES.some((type) => replay.activeDrawingTool === type)} data-hint={'Fibonacci · ' + toolHint(selectedFibonacci)}>
+            <ToolIcon type={selectedFibonacci.type} size={20} />
+            <ChevronDown aria-hidden="true" className="absolute bottom-0.5 right-0.5" size={8} strokeWidth={1.75} />
           </button>
           {openMenu === 'fibonacci' ? (
-            <div role="menu" aria-label="Fibonacci tools menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-64 rounded-panel border border-line bg-[#191a1d] p-1 shadow-overlay">
+            <div role="menu" aria-label="Fibonacci tools menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-64 rounded-panel border border-line bg-surface-1 p-1 shadow-overlay">
               <div aria-hidden="true" className="px-2 pb-1.5 pt-1 text-ui-meta font-medium text-dim">FIBONACCI</div>
               {fibonacciTools.map((tool) => (
                 <div key={tool.type} role="none" className="flex items-center">
-                  <button role="menuitem" type="button" disabled={disabled} aria-current={replay.activeDrawingTool === tool.type ? 'true' : undefined} onClick={() => { setSelectedFibonacciTool(tool.type); choose(tool.type, false, tool.name) }} className="flex h-9 min-w-0 flex-1 items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink aria-current:bg-surface-3 aria-current:text-ink disabled:cursor-not-allowed disabled:opacity-40">
-                    <span aria-hidden="true" className="flex w-5 justify-center text-ink"><ToolIcon type={tool.type} size={18} /></span><span>{tool.name}</span>
+                  <button role="menuitem" type="button" title={toolHint(tool)} disabled={disabled} aria-current={replay.activeDrawingTool === tool.type ? 'true' : undefined} onClick={() => choose(tool.type, tool.name)} className="flex h-(--ui-input) min-w-0 flex-1 items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink aria-current:bg-surface-3 aria-current:text-ink disabled:cursor-not-allowed disabled:opacity-40">
+                    <span aria-hidden="true" className="flex w-5 justify-center text-ink"><ToolIcon type={tool.type} size={20} /></span><span>{tool.name}</span>
                   </button>
                   {favoriteToggle(tool)}
                 </div>
@@ -652,17 +801,17 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
         </div>
 
         <div className="relative">
-          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('projection', event)} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Projection tools" aria-expanded={openMenu === 'projection'} aria-pressed={PROJECTION_TOOL_TYPES.some((type) => replay.activeDrawingTool === type)} title="Projection">
+          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('projection', event)} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Projection tools" aria-haspopup="menu" aria-expanded={openMenu === 'projection'} aria-pressed={PROJECTION_TOOL_TYPES.some((type) => replay.activeDrawingTool === type)} data-hint={'Projection · ' + toolHint(selectedProjection)}>
             <ToolIcon type={selectedProjection.type} size={20} />
-            <ChevronDown aria-hidden="true" className="absolute bottom-1 right-1" size={7} strokeWidth={1.75} />
+            <ChevronDown aria-hidden="true" className="absolute bottom-0.5 right-0.5" size={8} strokeWidth={1.75} />
           </button>
           {openMenu === 'projection' ? (
-            <div role="menu" aria-label="Projection tools menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-52 rounded-panel border border-line bg-[#191a1d] p-1 shadow-overlay">
+            <div role="menu" aria-label="Projection tools menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-52 rounded-panel border border-line bg-surface-1 p-1 shadow-overlay">
               <div aria-hidden="true" className="px-1.5 pb-1 pt-0.5 text-ui-meta font-medium text-dim">PROJECTION</div>
               {projectionTools.map((tool) => (
                 <div key={tool.type} role="none" className="flex items-center">
-                  <button role="menuitem" type="button" disabled={disabled} aria-current={replay.activeDrawingTool === tool.type ? 'true' : undefined} onClick={() => { setSelectedProjectionTool(tool.type); choose(tool.type, false, tool.name) }} className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-control px-1.5 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink aria-current:bg-surface-3 aria-current:text-ink disabled:cursor-not-allowed disabled:opacity-40">
-                    <span aria-hidden="true" className="flex w-5 justify-center text-ink"><ToolIcon type={tool.type} size={17} /></span><span>{tool.name}</span>
+                  <button role="menuitem" type="button" title={toolHint(tool)} disabled={disabled} aria-current={replay.activeDrawingTool === tool.type ? 'true' : undefined} onClick={() => choose(tool.type, tool.name)} className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-control px-1.5 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink aria-current:bg-surface-3 aria-current:text-ink disabled:cursor-not-allowed disabled:opacity-40">
+                    <span aria-hidden="true" className="flex w-5 justify-center text-ink"><ToolIcon type={tool.type} size={20} /></span><span>{tool.name}</span>
                   </button>
                   {favoriteToggle(tool)}
                 </div>
@@ -672,17 +821,17 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
         </div>
 
         <div className="relative">
-          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('brushes', event)} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Brush tools" aria-expanded={openMenu === 'brushes'} aria-pressed={BRUSH_TOOL_TYPES.some((type) => replay.activeDrawingTool === type)} title="Brushes">
+          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('brushes', event)} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Brush tools" aria-haspopup="menu" aria-expanded={openMenu === 'brushes'} aria-pressed={BRUSH_TOOL_TYPES.some((type) => replay.activeDrawingTool === type)} data-hint={'Brushes & Shapes · ' + toolHint(selectedBrush)}>
             <ToolIcon type={selectedBrush.type} size={20} />
-            <ChevronDown aria-hidden="true" className="absolute bottom-1 right-1" size={7} strokeWidth={1.75} />
+            <ChevronDown aria-hidden="true" className="absolute bottom-0.5 right-0.5" size={8} strokeWidth={1.75} />
           </button>
           {openMenu === 'brushes' ? (
-            <div role="menu" aria-label="Brush tools menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-52 rounded-panel border border-line bg-[#191a1d] p-1 shadow-overlay">
-              <div aria-hidden="true" className="px-1.5 pb-1 pt-0.5 text-ui-meta font-medium text-dim">BRUSHES</div>
+            <div role="menu" aria-label="Brush tools menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-52 rounded-panel border border-line bg-surface-1 p-1 shadow-overlay">
+              <div aria-hidden="true" className="drawing-group-label">Brushes &amp; Shapes</div>
               {brushTools.map((tool) => (
                 <div key={tool.type} role="none" className="flex items-center">
-                  <button role="menuitem" type="button" disabled={disabled} aria-current={replay.activeDrawingTool === tool.type ? 'true' : undefined} onClick={() => { setSelectedBrushTool(tool.type); choose(tool.type, false, tool.name) }} className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-control px-1.5 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink aria-current:bg-surface-3 aria-current:text-ink disabled:cursor-not-allowed disabled:opacity-40">
-                    <span aria-hidden="true" className="flex w-5 justify-center text-ink"><ToolIcon type={tool.type} size={17} /></span><span>{tool.name}</span>
+                  <button role="menuitem" type="button" title={toolHint(tool)} disabled={disabled} aria-current={replay.activeDrawingTool === tool.type ? 'true' : undefined} onClick={() => choose(tool.type, tool.name)} className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-control px-1.5 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink aria-current:bg-surface-3 aria-current:text-ink disabled:cursor-not-allowed disabled:opacity-40">
+                    <span aria-hidden="true" className="flex w-5 justify-center text-ink"><ToolIcon type={tool.type} size={20} /></span><span>{tool.name}</span>
                   </button>
                   {favoriteToggle(tool)}
                 </div>
@@ -692,19 +841,27 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
         </div>
 
         <div className="relative">
-          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('text', event)} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Text and notes" aria-expanded={openMenu === 'text'} aria-pressed={TEXT_TOOL_TYPES.some((type) => replay.activeDrawingTool === type)} title="Text and notes">
+          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('text', event)} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Text and notes" aria-haspopup="menu" aria-expanded={openMenu === 'text'} aria-pressed={TEXT_TOOL_TYPES.some((type) => replay.activeDrawingTool === type)} data-hint={'Text and notes · ' + toolHint(selectedText)}>
             <ToolIcon type={selectedText.type} size={20} />
-            <ChevronDown aria-hidden="true" className="absolute bottom-1 right-1" size={7} strokeWidth={1.75} />
+            <ChevronDown aria-hidden="true" className="absolute bottom-0.5 right-0.5" size={8} strokeWidth={1.75} />
           </button>
           {openMenu === 'text' ? (
-            <div role="menu" aria-label="Text and notes menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-52 rounded-panel border border-line bg-[#191a1d] p-1 shadow-overlay">
-              <div aria-hidden="true" className="px-2 pb-1.5 pt-1 text-ui-meta font-medium text-dim">TEXT &amp; NOTES</div>
-              {textTools.map((tool) => (
-                <div key={tool.type} role="none" className="flex items-center">
-                  <button role="menuitem" type="button" disabled={disabled} aria-current={replay.activeDrawingTool === tool.type ? 'true' : undefined} onClick={() => { setSelectedTextTool(tool.type); choose(tool.type, false, tool.name) }} className="flex h-10 min-w-0 flex-1 items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink aria-current:bg-surface-3 aria-current:text-ink disabled:cursor-not-allowed disabled:opacity-40">
-                    <span aria-hidden="true" className="flex w-5 justify-center text-ink"><ToolIcon type={tool.type} size={18} /></span><span>{tool.name}</span>
-                  </button>
-                  {favoriteToggle(tool)}
+            <div role="menu" aria-label="Text and notes menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-52 rounded-panel border border-line bg-surface-1 p-1 shadow-overlay">
+              {[
+                { label: 'Text & Notes', tools: textTools.slice(0, 4) },
+                { label: 'Pins, tables & comments', tools: textTools.slice(4, 8) },
+                { label: 'Labels & markers', tools: textTools.slice(8) },
+              ].map(group => (
+                <div key={group.label} role="group" aria-label={group.label} className="drawing-line-group">
+                  <div aria-hidden="true" className="drawing-group-label">{group.label}</div>
+                  {group.tools.map(tool => (
+                    <div key={tool.type} role="none" className="drawing-line-row">
+                      <button role="menuitem" type="button" title={toolHint(tool)} disabled={disabled} aria-current={replay.activeDrawingTool === tool.type ? 'true' : undefined} onClick={() => choose(tool.type, tool.name)} className="drawing-line-choice">
+                        <ToolIcon type={tool.type} />{tool.name}
+                      </button>
+                      {favoriteToggle(tool)}
+                    </div>
+                  ))}
                 </div>
               ))}
             </div>
@@ -714,58 +871,66 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
         <span aria-hidden="true" className="my-2 h-px w-8 shrink-0 bg-line-strong/70" />
 
         <div className="relative">
-          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('ranges', event)} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Range tools" aria-expanded={openMenu === 'ranges'} aria-pressed={RANGE_TOOL_TYPES.some((type) => replay.activeDrawingTool === type)} title="Range tools">
+          <button type="button" disabled={disabled} onClick={(event) => toggleMenu('ranges', event)} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Range tools" aria-haspopup="menu" aria-expanded={openMenu === 'ranges'} aria-pressed={RANGE_TOOL_TYPES.some((type) => replay.activeDrawingTool === type)} data-hint={'Range · ' + toolHint(selectedRange)}>
             <RangeToolIcon type={selectedRange.type} size={20} />
-            <ChevronDown aria-hidden="true" className="absolute bottom-1 right-1" size={7} strokeWidth={1.75} />
+            <ChevronDown aria-hidden="true" className="absolute bottom-0.5 right-0.5" size={8} strokeWidth={1.75} />
           </button>
-          {openMenu === 'ranges' ? <div role="menu" aria-label="Range tools menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-56 rounded-panel border border-line bg-[#191a1d] p-1 shadow-overlay">
+          {openMenu === 'ranges' ? <div role="menu" aria-label="Range tools menu" className="absolute left-[calc(100%+0.25rem)] top-0 w-56 rounded-panel border border-line bg-surface-1 p-1 shadow-overlay">
             <div aria-hidden="true" className="px-2 pb-1.5 pt-1 text-ui-meta font-medium text-dim">RANGES</div>
             {rangeTools.map((tool) => <div key={tool.type} role="none" className="flex items-center">
-              <button role="menuitem" type="button" disabled={disabled} aria-current={replay.activeDrawingTool === tool.type ? 'true' : undefined} onClick={() => { setSelectedRangeTool(tool.type); choose(tool.type, false, tool.name) }} className="flex h-9 min-w-0 flex-1 items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink aria-current:bg-surface-3 aria-current:text-ink disabled:cursor-not-allowed disabled:opacity-40"><span aria-hidden="true" className="flex w-5 justify-center text-ink"><RangeToolIcon type={tool.type} size={18} /></span><span>{tool.name}</span></button>
+              <button role="menuitem" type="button" title={toolHint(tool)} disabled={disabled} aria-current={replay.activeDrawingTool === tool.type ? 'true' : undefined} onClick={() => choose(tool.type, tool.name)} className="flex h-(--ui-input) min-w-0 flex-1 items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink aria-current:bg-surface-3 aria-current:text-ink disabled:cursor-not-allowed disabled:opacity-40"><span aria-hidden="true" className="flex w-5 justify-center text-ink"><RangeToolIcon type={tool.type} size={20} /></span><span>{tool.name}</span></button>
               {favoriteToggle(tool)}
             </div>)}
           </div> : null}
         </div>
 
-        <button type="button" disabled={disabled} onClick={(event) => { replayEngine.beginAreaZoom(); showToolFeedback('Drag a region or press Enter to zoom', event.currentTarget) }} className="drawing-tool-button disabled:cursor-not-allowed disabled:opacity-40" aria-label="Zoom in chart by region" aria-pressed={replay.areaZoomSelecting} title="Zoom in · drag a region or press Enter"><ZoomIn size={20} strokeWidth={1.4} /></button>
-        {replay.areaZoomed ? <button type="button" disabled={disabled} onClick={(event) => { replayEngine.resetAreaZoom(); showToolFeedback('Zoom reset', event.currentTarget) }} className="drawing-tool-button disabled:cursor-not-allowed disabled:opacity-40" aria-label="Zoom out to previous view" title="Zoom out to original view"><ZoomOut size={20} strokeWidth={1.4} /></button> : null}
+        <button type="button" disabled={disabled} onClick={(event) => { replayEngine.beginAreaZoom(); showToolFeedback('Drag a region or press Enter to zoom', event.currentTarget) }} className="drawing-tool-button disabled:cursor-not-allowed disabled:opacity-40" aria-label="Zoom in chart by region" aria-pressed={replay.areaZoomSelecting} data-hint="Zoom in · drag a region or press Enter"><ZoomIn size={20} strokeWidth={1.4} /></button>
+        {replay.areaZoomed ? <button type="button" disabled={disabled} onClick={(event) => { replayEngine.resetAreaZoom(); showToolFeedback('Zoom reset', event.currentTarget) }} className="drawing-tool-button disabled:cursor-not-allowed disabled:opacity-40" aria-label="Zoom out to previous view" data-hint="Zoom out to original view"><ZoomOut size={20} strokeWidth={1.4} /></button> : null}
 
         <span aria-hidden="true" className="my-2 h-px w-8 shrink-0 bg-line-strong/70" />
 
-        <button type="button" disabled={disabled} onClick={(event) => { replayEngine.setKeepDrawing(!replay.keepDrawing); showToolFeedback(replay.keepDrawing ? 'Keep drawing off' : 'Keep drawing on', event.currentTarget) }} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Keep drawing" aria-pressed={replay.keepDrawing} title="Keep drawing">
-          <Repeat2 size={19} strokeWidth={1.4} />
-          {replay.keepDrawing ? <Lock aria-hidden="true" className="absolute bottom-0.5 right-0.5 rounded-sm bg-[#0d0e10]" size={9} strokeWidth={2} /> : <LockOpen aria-hidden="true" className="absolute bottom-0.5 right-0.5 rounded-sm bg-[#0d0e10]" size={9} strokeWidth={2} />}
+        <button type="button" disabled={disabled} className="drawing-tool-button disabled:cursor-not-allowed disabled:opacity-40"
+          aria-label="Drawing magnet" aria-pressed={magnet.enabled} data-hint="Drawing magnet"
+          onClick={event => {
+            try {
+              magnetSettings.update({ enabled: !magnet.enabled })
+              showToolFeedback(magnet.enabled ? 'Magnet off' : 'Magnet on', event.currentTarget)
+            } catch { showToolFeedback('Could not save magnet settings', event.currentTarget) }
+          }}><Magnet size={20} strokeWidth={1.4} /></button>
+        <button type="button" disabled={disabled} onClick={(event) => { replayEngine.setKeepDrawing(!replay.keepDrawing); showToolFeedback(replay.keepDrawing ? 'Keep drawing off' : 'Keep drawing on', event.currentTarget) }} className="drawing-tool-button relative disabled:cursor-not-allowed disabled:opacity-40" aria-label="Keep drawing" aria-pressed={replay.keepDrawing} data-hint="Keep drawing">
+          <Repeat2 size={20} strokeWidth={1.4} />
+          {replay.keepDrawing ? <Lock aria-hidden="true" className="absolute bottom-0.5 right-0.5 rounded-sm bg-desk" size={9} strokeWidth={2} /> : <LockOpen aria-hidden="true" className="absolute bottom-0.5 right-0.5 rounded-sm bg-desk" size={9} strokeWidth={2} />}
         </button>
 
-        <button type="button" disabled={disabled} onClick={(event) => { replayEngine.setAllDrawingsLocked(!replay.drawingsLocked); showToolFeedback(replay.drawingsLocked ? 'Drawings unlocked' : 'All drawings locked', event.currentTarget) }} className="drawing-tool-button disabled:cursor-not-allowed disabled:opacity-40" aria-label={replay.drawingsLocked ? 'Unlock all drawings' : 'Lock all drawings'} aria-pressed={replay.drawingsLocked} title={replay.drawingsLocked ? 'Unlock all drawings' : 'Lock all drawings'}>{replay.drawingsLocked ? <Lock size={20} strokeWidth={1.4} /> : <LockOpen size={20} strokeWidth={1.4} />}</button>
+        <button type="button" disabled={disabled} onClick={(event) => { replayEngine.setAllDrawingsLocked(!replay.drawingsLocked); showToolFeedback(replay.drawingsLocked ? 'Drawings unlocked' : 'All drawings locked', event.currentTarget) }} className="drawing-tool-button disabled:cursor-not-allowed disabled:opacity-40" aria-label={replay.drawingsLocked ? 'Unlock all drawings' : 'Lock all drawings'} aria-pressed={replay.drawingsLocked} data-hint={replay.drawingsLocked ? 'Unlock all drawings' : 'Lock all drawings'}>{replay.drawingsLocked ? <Lock size={20} strokeWidth={1.4} /> : <LockOpen size={20} strokeWidth={1.4} />}</button>
 
         <div className="relative">
-          <button type="button" onClick={(event) => toggleMenu('visibility', event)} className="drawing-tool-button relative" aria-label="Drawing and indicator visibility" aria-expanded={openMenu === 'visibility'} aria-pressed={replay.drawingsHidden || replay.indicatorsHidden} title="Visibility">{replay.drawingsHidden || replay.indicatorsHidden ? <EyeOff size={20} strokeWidth={1.4} /> : <Eye size={20} strokeWidth={1.4} />}<ChevronDown aria-hidden="true" className="absolute bottom-1 right-1" size={7} strokeWidth={1.75} /></button>
+          <button type="button" onClick={(event) => toggleMenu('visibility', event)} className="drawing-tool-button relative" aria-label="Drawing and indicator visibility" aria-haspopup="menu" aria-expanded={openMenu === 'visibility'} aria-pressed={replay.drawingsHidden || replay.indicatorsHidden} data-hint="Drawing and indicator visibility">{replay.drawingsHidden || replay.indicatorsHidden ? <EyeOff size={20} strokeWidth={1.4} /> : <Eye size={20} strokeWidth={1.4} />}<ChevronDown aria-hidden="true" className="absolute bottom-0.5 right-0.5" size={8} strokeWidth={1.75} /></button>
           {openMenu === 'visibility' ? (
-            <div role="menu" aria-label="Visibility menu" className="absolute bottom-0 left-[calc(100%+0.25rem)] w-44 rounded-panel border border-line bg-[#191a1d] p-1 shadow-overlay">
-              <button role="menuitem" type="button" onClick={() => { replayEngine.setDrawingsHidden(!replay.drawingsHidden); setOpenMenu(null) }} className="flex h-9 w-full items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink">{replay.drawingsHidden ? <Eye size={15} /> : <EyeOff size={15} />}{replay.drawingsHidden ? 'Show drawings' : 'Hide drawings'}</button>
-              <button role="menuitem" type="button" onClick={() => { replayEngine.setIndicatorsHidden(!replay.indicatorsHidden); setOpenMenu(null) }} className="flex h-9 w-full items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink">{replay.indicatorsHidden ? <Eye size={15} /> : <EyeOff size={15} />}{replay.indicatorsHidden ? 'Show indicators' : 'Hide indicators'}</button>
-              <button role="menuitem" type="button" onClick={() => { const hidden = !(replay.drawingsHidden && replay.indicatorsHidden); replayEngine.setDrawingsHidden(hidden); replayEngine.setIndicatorsHidden(hidden); setOpenMenu(null) }} className="flex h-9 w-full items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink">{replay.drawingsHidden && replay.indicatorsHidden ? <Eye size={15} /> : <EyeOff size={15} />}{replay.drawingsHidden && replay.indicatorsHidden ? 'Show all' : 'Hide all'}</button>
+            <div role="menu" aria-label="Visibility menu" className="absolute bottom-0 left-[calc(100%+0.25rem)] w-44 rounded-panel border border-line bg-surface-1 p-1 shadow-overlay">
+              <button role="menuitem" type="button" onClick={() => { replayEngine.setDrawingsHidden(!replay.drawingsHidden); setOpenMenu(null) }} className="flex h-(--ui-input) w-full items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink">{replay.drawingsHidden ? <Eye size={20} /> : <EyeOff size={20} />}{replay.drawingsHidden ? 'Show drawings' : 'Hide drawings'}</button>
+              <button role="menuitem" type="button" onClick={() => { replayEngine.setIndicatorsHidden(!replay.indicatorsHidden); setOpenMenu(null) }} className="flex h-(--ui-input) w-full items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink">{replay.indicatorsHidden ? <Eye size={20} /> : <EyeOff size={20} />}{replay.indicatorsHidden ? 'Show indicators' : 'Hide indicators'}</button>
+              <button role="menuitem" type="button" onClick={() => { const hidden = !(replay.drawingsHidden && replay.indicatorsHidden); replayEngine.setDrawingsHidden(hidden); replayEngine.setIndicatorsHidden(hidden); setOpenMenu(null) }} className="flex h-(--ui-input) w-full items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-surface-3 hover:text-ink">{replay.drawingsHidden && replay.indicatorsHidden ? <Eye size={20} /> : <EyeOff size={20} />}{replay.drawingsHidden && replay.indicatorsHidden ? 'Show all' : 'Hide all'}</button>
             </div>
           ) : null}
         </div>
 
         <div className="relative mt-auto pt-4 before:absolute before:left-1/2 before:top-2 before:h-px before:w-8 before:-translate-x-1/2 before:bg-line-strong/70">
-          <button type="button" onClick={(event) => toggleMenu('delete', event)} className="drawing-tool-button hover:!text-loss-bright" aria-label="Remove drawings and indicators" aria-expanded={openMenu === 'delete'} title="Remove drawings and indicators"><Trash2 size={19} strokeWidth={1.4} /></button>
+          <button type="button" onClick={(event) => toggleMenu('delete', event)} className="drawing-tool-button hover:!text-loss-bright" aria-label="Remove drawings and indicators" aria-haspopup="menu" aria-expanded={openMenu === 'delete'} data-hint="Remove drawings and indicators"><Trash2 size={20} strokeWidth={1.4} /></button>
           {openMenu === 'delete' ? (
-            <div role="menu" aria-label="Remove drawings and indicators menu" className="absolute bottom-0 left-[calc(100%+0.25rem)] w-64 rounded-panel border border-line bg-[#191a1d] p-1 shadow-overlay">
-              <button role="menuitem" type="button" disabled={disabled || drawingCount === 0} onClick={() => { replayEngine.deleteAllDrawings(); setOpenMenu(null) }} className="flex h-9 w-full items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-loss/10 hover:text-loss-bright disabled:cursor-not-allowed disabled:opacity-35"><Trash2 size={14} />Remove {drawingCount} drawings</button>
-              <button role="menuitem" type="button" disabled={disabled || replay.indicators.length === 0} onClick={() => { replayEngine.removeAllIndicators(); setOpenMenu(null) }} className="flex h-9 w-full items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-loss/10 hover:text-loss-bright disabled:cursor-not-allowed disabled:opacity-35"><Trash2 size={14} />Remove {replay.indicators.length} indicators</button>
-              <button role="menuitem" type="button" disabled={disabled || (drawingCount === 0 && replay.indicators.length === 0)} onClick={() => { replayEngine.deleteAllDrawings(); replayEngine.removeAllIndicators(); setOpenMenu(null) }} className="flex h-9 w-full items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-loss/10 hover:text-loss-bright disabled:cursor-not-allowed disabled:opacity-35"><Trash2 size={14} />Remove {drawingCount} drawings &amp; {replay.indicators.length} indicators</button>
+            <div role="menu" aria-label="Remove drawings and indicators menu" className="absolute bottom-0 left-[calc(100%+0.25rem)] w-64 rounded-panel border border-line bg-surface-1 p-1 shadow-overlay">
+              <button role="menuitem" type="button" disabled={disabled || drawingCount === 0} onClick={() => { replayEngine.deleteAllDrawings(); setOpenMenu(null) }} className="flex h-(--ui-input) w-full items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-loss/10 hover:text-loss-bright disabled:cursor-not-allowed disabled:opacity-35"><Trash2 size={20} />Remove {drawingCount} drawings</button>
+              <button role="menuitem" type="button" disabled={disabled || replay.indicators.length === 0} onClick={() => { replayEngine.removeAllIndicators(); setOpenMenu(null) }} className="flex h-(--ui-input) w-full items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-loss/10 hover:text-loss-bright disabled:cursor-not-allowed disabled:opacity-35"><Trash2 size={20} />Remove {replay.indicators.length} indicators</button>
+              <button role="menuitem" type="button" disabled={disabled || (drawingCount === 0 && replay.indicators.length === 0)} onClick={() => { replayEngine.deleteAllDrawings(); replayEngine.removeAllIndicators(); setOpenMenu(null) }} className="flex h-(--ui-input) w-full items-center gap-3 rounded-control px-2 text-left text-ui-control text-muted hover:bg-loss/10 hover:text-loss-bright disabled:cursor-not-allowed disabled:opacity-35"><Trash2 size={20} />Remove {drawingCount} drawings &amp; {replay.indicators.length} indicators</button>
             </div>
           ) : null}
         </div>
       </nav>
 
-      {toolFeedback ? <div role="status" aria-live="polite" style={{ top: toolFeedback.top }} className="pointer-events-none absolute left-[3.25rem] z-[70] whitespace-nowrap rounded-control border border-line-strong bg-[#191a1d] px-2.5 py-1.5 text-ui-body font-medium text-ink shadow-overlay">{toolFeedback.label}</div> : null}
+      {toolFeedback ? <div role="status" aria-live="polite" style={{ top: toolFeedback.top }} className="pointer-events-none absolute left-[3.25rem] z-[70] whitespace-nowrap rounded-control border border-line-strong bg-surface-1 px-2.5 py-1.5 text-ui-body font-medium text-ink shadow-overlay">{toolFeedback.label}</div> : null}
 
       {favoriteTools.length > 0 ? (
-        <nav ref={floatingToolbarRef} aria-label="Favorite drawing tools" className="absolute left-0 top-0 z-[60] flex max-w-[calc(100%-1rem)] items-center gap-0.5 overflow-x-auto rounded-panel border border-line bg-surface-1/95 p-0.5 shadow-overlay will-change-transform">
+        <nav ref={floatingToolbarRef} aria-label="Favorite drawing tools" className="drawing-favorites">
           <button
             type="button"
             aria-label="Move favorite toolbar"
@@ -777,26 +942,26 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
             onPointerCancel={stopFloatingDrag}
             onLostPointerCapture={stopFloatingDrag}
             onKeyDown={moveFloatingToolbarWithKeyboard}
-            className={`group sticky left-0 z-10 grid size-7 shrink-0 touch-none place-items-center bg-surface-1 ${floatingDragging ? 'cursor-grabbing text-ink' : 'cursor-grab text-muted hover:text-ink'}`}
+            className={`drawing-favorites-grip group ${floatingDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
             title="Drag to move · arrow keys move by 1px · Shift + arrow moves by 10px"
           >
-            <GripVertical className="transition-transform duration-150 ease-out group-hover:scale-110 group-active:scale-90 motion-reduce:transition-none" size={15} strokeWidth={1.75} />
+            <GripVertical className="transition-transform duration-150 ease-out group-hover:scale-110 group-active:scale-90 motion-reduce:transition-none" size={20} strokeWidth={1.75} />
           </button>
           <span id="favorite-toolbar-drag-help" className="sr-only">Drag to move this toolbar within the chart. Use arrow keys for precise movement; hold Shift to move faster.</span>
           {favoriteTools.map((tool) => (
-            <button key={tool.type} type="button" disabled={disabled} onClick={(event) => choose(tool.type, false, tool.name, event.currentTarget)} aria-label={`Favorite ${tool.name}`} aria-pressed={replay.activeDrawingTool === tool.type} className="tool-button shrink-0 disabled:cursor-not-allowed disabled:opacity-40" title={tool.name}>
-              <ToolIcon type={tool.type} />
+            <button key={tool.type} type="button" disabled={disabled} onClick={(event) => choose(tool.type, tool.name, event.currentTarget)} aria-label={`Favorite ${tool.name}`} aria-pressed={replay.activeDrawingTool === tool.type} className="drawing-favorite" title={toolHint(tool)}>
+              <ToolIcon type={tool.type} size={20} />
             </button>
           ))}
         </nav>
       ) : null}
 
-      {/* One boundary for the whole selection cluster: each panel below is
-          already gated on a selected drawing, and a null fallback keeps the
-          chart from shifting during the one-time chunk fetch. */}
-      <Suspense fallback={null}>
+      <Suspense fallback={<div role="status" className="absolute left-16 top-2 z-[75] rounded-control border border-line bg-surface-1 px-3 py-2 text-ui-body text-muted">Loading drawing tools…</div>}>
       {replay.selectedDrawing && !replay.drawingInspectorOpen ? (
         <SelectedDrawingToolbar
+          propertiesRef={restorePropertiesFocus}
+          placeToolbar={placeToolbar}
+          favoriteCount={favoriteTools.length}
           drawing={replay.selectedDrawing}
           drawingName={selectedDrawingName}
           templates={templates}
@@ -913,6 +1078,7 @@ export function DrawingToolbar({ disabled = false }: DrawingToolbarProps): React
       {replay.selectedDrawing && replay.drawingInspectorOpen && !selectedDrawingIsLine && !selectedDrawingIsFibonacci && !selectedDrawingIsRectangle && !selectedDrawingIsPosition && !selectedDrawingIsText && !selectedDrawingIsCurveOrRange ? (
         <div ref={inspectorRef} className="fixed inset-2 z-[80] will-change-transform sm:absolute sm:bottom-auto sm:left-0 sm:right-auto sm:top-0 sm:w-auto">
           <StandardDrawingInspector
+            key={replay.selectedDrawing.id}
             drawing={replay.selectedDrawing}
             drawingName={selectedDrawingName}
             templates={templates}

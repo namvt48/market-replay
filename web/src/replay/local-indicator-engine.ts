@@ -1,4 +1,11 @@
-import type { IndicatorDescriptor, IndicatorRunResult, Timeframe } from '../api/types'
+import type { IndicatorDescriptor, IndicatorRunResult } from '../api/types'
+import type { TVContext } from './truevision/contract'
+import { recordWorkerRun, type WorkerTiming } from './performance-monitor'
+
+export interface LocalIndicatorRun {
+  script: string
+  context: TVContext
+}
 
 interface WorkerRequest {
   id: number
@@ -42,9 +49,10 @@ function cancelActive(request: WorkerRequest): void {
 function getWorker(): Worker {
   if (worker) return worker
   const instance = new Worker(new URL('./indicator-worker.ts', import.meta.url), { type: 'module', name: 'local-indicators' })
-  instance.addEventListener('message', (event: MessageEvent<{ id: number; value?: unknown; error?: string }>) => {
+  instance.addEventListener('message', (event: MessageEvent<{ id: number; value?: unknown; timing?: WorkerTiming; error?: string }>) => {
     const request = active
     if (!request || request.id !== event.data.id) return
+    if (event.data.timing) recordWorkerRun(event.data.timing)
     active = undefined
     settle(request, () => {
       if (event.data.error) request.reject(new Error(event.data.error))
@@ -112,6 +120,6 @@ export function localIndicatorCatalog(signal?: AbortSignal): Promise<IndicatorDe
   return request<IndicatorDescriptor[]>('list', undefined, signal)
 }
 
-export function runLocalIndicator(symbol: string, timeframe: Timeframe, script: string, bars: unknown[], inputs: Record<string, unknown>, tickSize: number, sessionTz: string, dailyBars: unknown[], isFuture: boolean, signal?: AbortSignal): Promise<IndicatorRunResult> {
-  return request<IndicatorRunResult>('run', [symbol, timeframe, script, bars, inputs, tickSize, sessionTz, dailyBars, isFuture], signal)
+export function runLocalIndicator(payload: LocalIndicatorRun, signal?: AbortSignal): Promise<IndicatorRunResult> {
+  return request<IndicatorRunResult>('run', payload, signal)
 }

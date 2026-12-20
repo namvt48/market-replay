@@ -1,0 +1,177 @@
+.replay-stage {
+  container: replay-stage / inline-size;
+  position: relative;
+  flex: none;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  background: var(--color-desk);
+  border-top: 1px solid var(--color-line);
+  z-index: 40;
+}
+.replay-stage[data-floating=true] { height: 0; border: 0; }
+/* The workstation's legacy full-width transport container is replaced by the
+   stage above. The console must size to its controls, including in popouts. */
+#replay-controls.replay-console {
+  container-type: normal;
+  container-name: none;
+  position: relative;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+  font-size: var(--text-ui-table);
+  color: var(--color-ink);
+  background: var(--color-desk);
+  border: 1px solid transparent;
+  border-radius: var(--radius-panel);
+  user-select: none;
+}
+#replay-controls.replay-console[data-floating=true] {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  background: var(--color-surface-1);
+  border-color: var(--color-line-strong);
+  box-shadow: var(--shadow-overlay);
+}
+.replay-console[data-floating=true][data-attentive=false]:not(:hover,:focus-visible,:has(:focus-visible,[aria-expanded=true])) {
+  animation: rc-dim 180ms ease-out 2.5s forwards;
+}
+@keyframes rc-dim { to { opacity: .78; } }
+@media (prefers-reduced-motion: reduce) {
+  .replay-console[data-floating=true][data-attentive=false]:not(:hover,:focus-visible,:has(:focus-visible,[aria-expanded=true])) { animation-duration: 1ms; }
+}
+.rc-row, .rc-transport, .rc-clock, .rc-speed, .rc-extras, .rc-placement, .rc-modes {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+}
+.rc-row {
+  padding: .25rem;
+  min-height: var(--ui-toolbar);
+  justify-content: center;
+  flex-wrap: wrap;
+  white-space: nowrap;
+}
+.rc-row .rc-grip { width: 1.5rem; touch-action: none; cursor: grab; color: var(--color-dim); }
+.rc-row .rc-grip:active { cursor: grabbing; color: var(--color-active-bright); }
+/* Keep the grip's width during automatic docking; removing it would cause a
+   resize loop at the exact width where the floating controls stop fitting. */
+.rc-row .rc-grip:disabled { cursor: not-allowed; }
+.rc-clock { padding-inline: .25rem .5rem; font-size: var(--text-ui-control); }
+.rc-guidance { padding: 0 .25rem; font-size: var(--text-ui-table); font-weight: 550; white-space: normal; }
+.rc-transport { gap: .125rem; padding-inline: .25rem; position: relative; }
+.rc-transport::before, .rc-transport::after {
+  content: '';
+  height: 60%;
+  width: 1px;
+  position: absolute;
+  background: var(--color-line-strong);
+  inset-inline-start: 0;
+}
+.rc-transport::after { inset-inline: auto 0; }
+.rc-play { width: var(--ui-button); height: var(--ui-button); }
+.rc-speed { padding-inline: .25rem; gap: .5rem; }
+.rc-speed input { width: 4.75rem; height: var(--ui-button); accent-color: var(--color-focus); }
+.rc-speed output { min-width: 3ch; text-align: right; }
+.rc-extras { flex-wrap: wrap; justify-content: center; }
+.rc-extras:empty { display: none; }
+.rc-notice { width: 0; min-width: 100%; padding: .5rem; overflow-wrap: anywhere; max-height: 5rem; overflow-y: auto; }
+.rc-row :is(.rc-interval,.rc-date,.rc-jump,.rc-follow,.rc-start,.rc-news), .rc-popup button {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-height: var(--ui-icon);
+  padding-inline: .5rem;
+  border-radius: var(--radius-control);
+  font-weight: 500;
+}
+.rc-row :is(.rc-date,.rc-follow,.rc-start,.rc-jump) { color: var(--color-muted); }
+.rc-row :is(.rc-date,.rc-follow,.rc-start) { min-width: var(--ui-icon); justify-content: center; }
+.rc-row > .rc-extras :is(.rc-start,.rc-follow,.rc-date) { padding-inline: .25rem; }
+.rc-row > .rc-extras :is(.rc-start,.rc-follow) span,
+.replay-console[data-mode=standard] .rc-row > .rc-extras .rc-date span { display: none; }
+.rc-row :is(.rc-interval,.rc-start,.rc-jump,.rc-follow,.rc-date,.rc-news):hover:not(:disabled),
+.rc-popup button:hover:not(:disabled) { background: var(--color-surface-3); color: var(--color-ink); }
+.rc-row .rc-follow[aria-pressed=true], .rc-row .rc-start[aria-pressed=true],
+.rc-row button[aria-expanded=true], .rc-modes button[aria-pressed=true] { background: var(--ui-selection); color: var(--color-active-bright); }
+.rc-row :disabled { opacity: .4; cursor: not-allowed; }
+.rc-row :focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.rc-row .rc-interval { font-variant-numeric: tabular-nums; }
+.rc-row .rc-news { font-size: var(--text-ui-meta); }
+.rc-popup {
+  position: absolute;
+  z-index: 2;
+  padding: .375rem;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-2);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-overlay);
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: normal;
+}
+.rc-popup button { min-height: var(--ui-button); }
+.rc-preferences { width: 19rem; display: grid; gap: .5rem; }
+.rc-preferences > :is(.rc-extras,label) { border-top: 1px solid var(--color-line); padding-top: .5rem; }
+.rc-placement, .rc-modes { flex-wrap: wrap; }
+.rc-placement button, .rc-modes button { flex: auto; justify-content: center; }
+.rc-placement button { font-size: var(--text-ui-meta); color: var(--color-muted); }
+.rc-modes { background: var(--color-surface-0); border-radius: var(--radius-control); padding: .125rem; }
+.rc-popup .session-switch button { min-height: var(--ui-icon); }
+@container replay-stage (width >= 85rem) {
+  .replay-console[data-mode=advanced] .rc-speed input { width: 7.5rem; }
+  .replay-console[data-mode=advanced] .rc-row > .rc-extras .rc-follow span { display: inline; }
+}
+@container replay-stage (width < 85rem) {
+  .replay-console[data-mode=advanced] .rc-row > .rc-extras { order: 2; flex-basis: 100%; border-top: 1px solid var(--color-line); padding-top: .25rem; }
+  #replay-controls.replay-console[data-mode=advanced] { width: min(32rem, 100%); }
+}
+@container replay-stage (width < 36rem) {
+  .rc-row { gap: .125rem; }
+  .rc-clock { padding-inline: .125rem; }
+  .rc-speed input { width: 3.5rem; }
+  .rc-row .rc-interval { padding-inline: .25rem; }
+  .rc-row > .rc-extras .rc-date span { display: none; }
+}
+
+.rt-navigator { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; font-variant-numeric:tabular-nums; }
+.rt-navigator header, .rt-tools, .rt-clock { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.rt-navigator header strong { margin-inline-end:auto; }
+.rt-navigator :is(p,figcaption), .rt-tools > span, .rt-clock { color:var(--color-muted); font-size:var(--text-ui-table); line-height:1.5; overflow-wrap:anywhere; }
+.rt-navigator [role=alert] { color:var(--color-loss-bright); }
+.rt-navigator .field-input { width:auto; max-width:100%; min-width:0; }
+.rt-navigator form .field-input { flex:1 1 120px; }
+.rt-navigator :focus-visible { outline:2px solid var(--color-focus); outline-offset:1px; }
+.rt-navigator :disabled { cursor:not-allowed; opacity:.55; }
+.rt-clock { justify-content:space-between; }
+.rt-track { position:relative; margin-block:6px 12px; }
+.rt-track input { display:block; width:100%; height:22px; cursor:ew-resize; accent-color:var(--color-active); }
+.rt-pins { position:relative; margin-inline:8px; height:24px; }
+.rt-navigator [data-kind=Entry] { color:var(--color-profit-bright); }
+.rt-navigator [data-kind=Exit] { color:var(--color-loss-bright); }
+.rt-navigator [data-kind=Bookmark], .rt-navigator [data-kind=Decision] { color:var(--color-active-bright); }
+.rt-navigator [data-kind=News], .rt-navigator [data-kind=Session] { color:var(--color-caution-bright); }
+.rt-pins button { position:absolute; width:18px; height:24px; transform:translateX(-50%); display:grid; place-items:center; }
+.rt-pins button::before { content:''; width:10px; height:10px; border-radius:50%; background:currentColor; box-shadow:0 0 0 1px var(--color-desk); }
+.rt-pins :is([data-kind=Bookmark],[data-kind=Orders])::before { border-radius:1px; }
+.rt-pins :is([data-kind=Decision],[data-kind=News])::before { border-radius:1px; transform:rotate(45deg); }
+.rt-pins [data-kind=Session]::before { width:3px; height:19px; border-radius:1px; }
+.rt-pins button:is(:focus-visible,:hover,[aria-pressed=true]) { z-index:1; }
+.rt-pins button:is(:focus-visible,:hover,[aria-pressed=true])::before { outline:2px solid var(--color-ink); outline-offset:2px; }
+.rt-needle { position:absolute; bottom:0; height:32px; border-inline-start:2px solid var(--color-active-bright); pointer-events:none; }
+.rt-detail { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; border-block:1px solid var(--color-line); padding-block:14px; }
+.rt-detail section { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; align-content:start; }
+.rt-detail section .rt-tools { justify-content:space-between; }
+.rt-detail :is(svg,img) { background:var(--color-chart); width:100%; object-fit:contain; max-height:240px; }
+.rt-list { max-height:340px; overflow:auto; overscroll-behavior:contain; }
+.rt-list button { display:grid; grid-template-columns:auto 6em minmax(0,1fr); gap:8px; padding:9px 6px; width:100%; text-align:start; font-size:var(--text-ui-table); border-bottom:1px solid var(--color-line); }
+.rt-list button span:last-child { text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.rt-list button:hover { background:var(--color-surface-3); }
+.rt-list button[aria-pressed=true] { background:var(--ui-selection); }
+.rt-list button:focus-visible { outline-offset:-2px; }
+@media (max-width:760px) {
+  .rt-detail { grid-template-columns:minmax(0,1fr); }
+  .rt-list { max-height:168px; }
+}

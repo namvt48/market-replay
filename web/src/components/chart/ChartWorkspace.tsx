@@ -4,6 +4,7 @@ import { useChartWorkspace } from '../../chart-workspace/use-chart-workspace'
 import type { ChartPaneState } from '../../chart-workspace/types'
 import { paneIds, pruneDetachedPanes } from '../../chart-workspace/layout-presets'
 import { useReplaySelector } from '../../replay/use-replay'
+import { intervalLabel } from '../../replay/timeframe-preferences'
 import { sortTimeframes } from '../../replay/timeframe'
 import { useUiStore } from '../../store/ui-store'
 import { ChartPopoutWindow } from './ChartPopoutWindow'
@@ -36,7 +37,7 @@ function DetachedPanePlaceholder({ pane, symbol, onFocus, onReturn }: DetachedPa
     <section className="grid h-full min-h-0 place-items-center border border-line bg-chart p-5" aria-label={`${pane.timeframe} chart open in another window`}>
       <div className="max-w-sm text-center">
         <span className="mx-auto grid size-10 place-items-center rounded-control border border-line-strong bg-surface-1 text-active-bright"><MonitorUp size={18} strokeWidth={1.6} /></span>
-        <strong className="mt-3 block text-ui-title font-semibold text-ink">{symbol || 'Chart'} · {pane.timeframe} is on another screen</strong>
+        <strong className="mt-3 block text-ui-title font-semibold text-ink">{symbol || 'Chart'} · {intervalLabel(pane.timeframe)} is on another screen</strong>
         <span className="mt-1 block text-ui-body text-muted">Crosshair, replay time, indicators and orders stay linked to this workspace.</span>
         <div className="mt-4 flex justify-center gap-2">
           <button type="button" onClick={onFocus} className="secondary-button"><ExternalLink size={14} />Focus window</button>
@@ -83,7 +84,7 @@ export function ChartWorkspace(): ReactElement {
       return
     }
     const symbol = pane.symbol ?? replay.symbol
-    const target = openChartPopout(pane.id, `${symbol || 'Chart'} · ${pane.timeframe}`)
+    const target = openChartPopout(pane.id, `${symbol || 'Chart'} · ${intervalLabel(pane.timeframe)}`)
     if (!target) {
       setPopoutError('The chart window was blocked. Allow pop-ups for this site, then try again.')
       return
@@ -115,6 +116,15 @@ export function ChartWorkspace(): ReactElement {
     }), 0)
   }, [])
 
+  useEffect(() => {
+    const detach = () => {
+      const pane = state.panes[activeMainPaneId]
+      if (pane) popOutPane(pane)
+    }
+    window.addEventListener('mr:detach', detach)
+    return () => window.removeEventListener('mr:detach', detach)
+  }, [state.panes, activeMainPaneId, popOutPane])
+
   const removePane = (paneId: string): void => {
     returnPane(paneId)
     dispatch({ type: 'remove-pane', paneId })
@@ -133,13 +143,13 @@ export function ChartWorkspace(): ReactElement {
   }
 
   return (
-    <section id="chart-workspace" className="relative flex min-h-[300px] min-w-0 flex-1 overflow-hidden bg-chart" aria-label="Chart workspace">
+    <section id="chart-workspace" className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-chart" aria-label="Chart workspace">
       <DrawingToolbar disabled={replay.replayMode === 'selecting' || (replay.status !== 'ready' && replay.status !== 'buffering')} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {visibleMaximizedPaneId ? <div className="min-h-0 flex-1">{renderPane(visibleMaximizedPaneId)}</div> : tabbed ? (
             <div className="flex min-h-0 flex-1 flex-col">
-              <div className="flex h-9 shrink-0 overflow-x-auto border-b border-line bg-surface-1">{visibleIds.map((id) => <button key={id} type="button" onClick={() => activate(id)} aria-pressed={state.activePaneId === id} className="min-w-20 border-b-2 border-transparent px-3 text-ui-control font-medium text-muted aria-pressed:border-active aria-pressed:text-ink">{state.panes[id].timeframe}</button>)}</div>
+              <div className="flex h-9 shrink-0 overflow-x-auto border-b border-line bg-surface-1">{visibleIds.map((id) => <button key={id} type="button" onClick={() => activate(id)} aria-pressed={state.activePaneId === id} className="min-w-20 border-b-2 border-transparent px-3 text-ui-control font-medium text-muted aria-pressed:border-active aria-pressed:text-ink">{intervalLabel(state.panes[id].timeframe)}</button>)}</div>
               <div className="min-h-0 flex-1">{renderPane(activeMainPaneId)}</div>
             </div>
           ) : <div className="min-h-0 flex-1">{visibleRoot ? <ResizableChartLayout node={visibleRoot} renderPane={renderPane} onResize={(splitId, ratio, totalSize) => dispatch({ type: 'resize', splitId, ratio, totalSize })} /> : renderPane(state.activePaneId)}</div>}
@@ -152,8 +162,8 @@ export function ChartWorkspace(): ReactElement {
         return (
           <ChartPopoutWindow key={paneId} target={target} onClose={() => returnPane(paneId)}>
             <div className="flex h-full min-h-0 flex-col overflow-hidden bg-surface-0 text-ink">
-              <header className="flex h-9 shrink-0 items-center justify-between border-b border-line bg-[#101114] px-2.5" aria-label="Linked chart window">
-                <span className="flex min-w-0 items-center gap-2 text-ui-control font-semibold text-ink"><Link2 size={14} className="shrink-0 text-active-bright" /><span className="truncate">{pane.symbol ?? replay.symbol} · {pane.timeframe}</span><span className="hidden font-mono text-ui-meta font-normal text-muted sm:inline">SHARED SESSION</span></span>
+              <header className="flex h-9 shrink-0 items-center justify-between border-b border-line bg-desk px-2.5" aria-label="Linked chart window">
+                <span className="flex min-w-0 items-center gap-2 text-ui-control font-semibold text-ink"><Link2 size={14} className="shrink-0 text-active-bright" /><span className="truncate">{pane.symbol ?? replay.symbol} · {intervalLabel(pane.timeframe)}</span><span className="hidden font-mono text-ui-meta font-normal text-muted sm:inline">SHARED SESSION</span></span>
                 <button type="button" onClick={() => returnPane(paneId)} className="flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2 text-ui-meta font-medium text-muted hover:bg-surface-3 hover:text-ink" aria-label={`Return ${pane.timeframe} chart to workspace`}><PanelTopClose size={14} />Bring back</button>
               </header>
               <div className="flex min-h-0 flex-1 overflow-hidden">

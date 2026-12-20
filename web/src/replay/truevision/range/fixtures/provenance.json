@@ -1,0 +1,25 @@
+{
+  "archive": "TrueVision-NQ-131-orderflow-alerts-verified",
+  "market": "The-Range/market-input.json.gz (unaltered; final ETH close intentionally null)",
+  "base": "The-Range/sample.json -> .rows (181 consecutive minute OHLCV bars)",
+  "sources": {
+    "source/ixr.js": {
+      "url": "/ixr.js",
+      "start": 1,
+      "end": 461,
+      "full": true,
+      "sha256": "82ac7292bf93208979c897f2c6bf71c2c07675b7a8f746251aff07b86168eef9"
+    },
+    "source/range.js": {
+      "url": "/range.js",
+      "start": 1,
+      "end": 174,
+      "full": true,
+      "sha256": "23e68c86a4175a2b322e7ca2de268540f28eeb6d2dab70097cdca1d548f612de"
+    }
+  },
+  "kernels": {
+    "ixr.js": "10–15,28–40,74–75,85,88–99,114–127,136–165,228–236,285–313",
+    "range.js": "6–12,39–61,98,100–126"
+  }
+}

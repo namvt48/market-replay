@@ -1,0 +1,55 @@
+{
+  "archive": "TrueVision-NQ-131-orderflow-alerts-verified",
+  "files": {
+    "source/app.js": {
+      "sha256": "9fd22be3855255b6d35680ae25cf47318a7b3f7e62f2fb543ba2092a61b87544",
+      "usage": "ETF level parsing, merged prices, labels and replay slots (L170–235,314–346)"
+    },
+    "source/extras.js": {
+      "sha256": "42a9651bf908bb79afcf368c63603cc5fe6fc575242edcebe23e8ea0b54482f7",
+      "usage": "TV_LEVELS settings (L171–176)"
+    },
+    "source/chart2.js": {
+      "sha256": "f37700efe1a7ef2abe9b3d6b088735decb7b0c5c681bef1b293e8169e18695b6",
+      "usage": "Default level strip width (L7)"
+    },
+    "source/gex.js": {
+      "sha256": "9b8f17d7faa9ca02adeb1b2cfc7f7b6578bfde7cbb59a19c8ea19ba384d16e19",
+      "usage": "GEX/Greeks/Price × Gamma plots and IV/ATrain/Smile/Smile panel drawing and settings (L27–692; acquisition omitted)"
+    },
+    "source/optflow.js": {
+      "sha256": "4c079a1b05a4790b80a2efcc95ebafcdc1bf304d48f781430b33a9acac693153",
+      "usage": "Exposures and premium timelines, snapshot profiles, gamma wall levels and settings (L4–233; acquisition omitted)"
+    },
+    "source/darkpool.js": {
+      "sha256": "e7728d50665bcaf31bb0de7daa5d7327196eeba4158ed92d93db53d11bdf497d",
+      "usage": "Dark-pool prints, conversion, sizing, ring, labels (L20–106)"
+    },
+    "source/draw2.js": {
+      "sha256": "2bccfcd6d800448c3fce61a5c0f326c2a82af71f43f1c1f82124480c29f0284f",
+      "usage": "Bubble hit testing and tooltip selection (L370–382)"
+    },
+    "source/flowind.js": {
+      "sha256": "512b9f6d98627371ffe8dd9bc13f128142a7a0877fea1f5b91a263e22c89b48f",
+      "usage": "Signed tape conversion, last eligible NY sessions and panels (L18–79; acquisition omitted)"
+    },
+    "verification/option-snapshot.json": {
+      "sha256": "117fcaa031df7af990d9cdbd0238105264dff444ae65e5010d1223c7e91bcb9a",
+      "usage": "Frozen QQQ capture and observed NQ conversion anchor"
+    },
+    "verification/option-results.json": {
+      "sha256": "4b0970a84f5b560fe18acc822036d236a12c6b8475035f5a34093d6b277ec6e3",
+      "usage": "Reference market drawing commands and synthetic tape outcomes"
+    },
+    "verification/truevision-nq-big-ib-levels.json": {
+      "sha256": "1a66ab4956cfe20f486d5ab8b9bee02a1fbaaf5cfed0dc7ef32a65bc591e3e5d",
+      "usage": "QQQ qo1 reference projections"
+    },
+    "verification/option-checks.cjs": {
+      "sha256": "ac081791b783f46c7bd948251800ef3910c42115b097e68783bd00ed1cb86821",
+      "usage": "Original independent calculations and unit conventions"
+    }
+  },
+  "evidence": "Options tests use frozen market observations for gamma levels, option levels, premiums by strike, Hau and qo1; synthetic fixtures exercise sparse timelines, signed flow, Greeks, dark pool, sigma walls, fitted IV and cursor boundaries. Tests compare projected draw commands or plot values, not screenshots or upstream pricing.",
+  "replayPolicy": "Offline only. Day and ticker must match. Untimed packed data is never inferred from OHLC. GEX, prints and signed-minute input are clipped at the actual cursor (not the captured client’s t+60 grace). The NY open smile comparison is unavailable until captured. IV conversion does not borrow a later futures close. Current partial-minute pricing requires replay-causal bars from caller."
+}

@@ -1,19 +1,14 @@
 import { CheckCircle2, Clock3, MinusCircle, XCircle } from 'lucide-react'
-import { useMemo, useState, type FormEvent, type ReactElement } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import type { AnalyticsPerformance } from '../../api/analytics'
 import { evalStatus, type EvalStatus } from '../../eval/rules'
 import type { SavedEvalAccount } from '../../store/eval-store'
 import { LineChart, type LineChartReferenceLine } from './InteractiveAnalyticsCharts'
-import { AnalyticsInfoTip } from './AnalyticsFloatingTooltip'
-import { groupEvalEquityCurve, type EvalChartPeriod } from './eval-analytics-period'
+import { dollars, Measure, resultTone, signedDollars } from './TradeEvidence'
+import type { EvalChartPeriod } from './eval-analytics-period'
+import { useReport } from './report-client'
 
 type ObjectiveState = 'passed' | 'failed' | 'pending' | 'recorded'
-
-interface EvalAnalyticsOverviewProps {
-  performance: AnalyticsPerformance
-  account: SavedEvalAccount | null
-  onThresholdChange: (value: number) => void
-}
 
 interface EvalObjective {
   id: string
@@ -23,17 +18,8 @@ interface EvalObjective {
   state: ObjectiveState
 }
 
-interface KpiProps {
-  label: string
-  value: string
-  detail?: string
-  tone?: 'default' | 'profit' | 'loss'
-  info?: string
-}
-
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const wholeCurrency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
-const integer = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 
 const periods: ReadonlyArray<{ id: EvalChartPeriod; label: string }> = [
   { id: 'all', label: 'All' },
@@ -53,18 +39,6 @@ function signedMoneyAndPercent(value: number, base: number): string {
   return `${currency.format(normalized)} (${signedPercent(percent)})`
 }
 
-function KpiInfo({ label, children }: { label: string; children: string }): ReactElement {
-  return <AnalyticsInfoTip label={label}>{children}</AnalyticsInfoTip>
-}
-
-function curveLabels(points: AnalyticsPerformance['equityCurve'], timeZone: string): string[] {
-  if (points.length === 0) return []
-  const formatter = new Intl.DateTimeFormat('en-US', { timeZone, month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-  const count = Math.min(6, points.length)
-  const indexes = Array.from({ length: count }, (_, index) => Math.round(index / Math.max(1, count - 1) * (points.length - 1)))
-  return indexes.map((index) => points[index]?.closedAt ? formatter.format(new Date(points[index].closedAt!)) : 'Start')
-}
-
 function elapsedTime(startTs: number, endTs: number): string {
   const minutes = Math.max(0, Math.floor((endTs - startTs) / 60))
   const days = Math.floor(minutes / 1440)
@@ -73,22 +47,6 @@ function elapsedTime(startTs: number, endTs: number): string {
   if (days > 0) return `${days}d ${hours}h`
   if (hours > 0) return `${hours}h ${remainder}m`
   return `${remainder}m`
-}
-
-function Kpi({ label, value, detail, tone = 'default', info }: KpiProps): ReactElement {
-  const toneClass = tone === 'profit' ? 'text-profit-bright' : tone === 'loss' ? 'text-loss-bright' : 'text-ink'
-  return (
-    <div className="min-w-0">
-      <p className="flex items-center gap-1 text-ui-body text-muted">
-        {label}
-        {info ? <KpiInfo label={label}>{info}</KpiInfo> : null}
-      </p>
-      <p className={`mt-1 flex flex-wrap items-baseline gap-2 text-[20px] font-semibold leading-7 tracking-[-0.02em] tabular-nums ${toneClass}`}>
-        {value}
-        {detail ? <span className={`font-mono text-ui-meta font-medium tracking-normal ${toneClass}`}>{detail}</span> : null}
-      </p>
-    </div>
-  )
 }
 
 function ObjectiveStatus({ state }: { state: ObjectiveState }): ReactElement {
@@ -145,11 +103,11 @@ function objectiveRows(account: SavedEvalAccount, status: EvalStatus): EvalObjec
   return rows
 }
 
-function EvaluationObjectives({ account }: { account: SavedEvalAccount | null }): ReactElement {
+export function EvaluationObjectives({ account }: { account: SavedEvalAccount | null }): ReactElement {
   if (!account) {
     return (
-      <section className="rounded-[14px] border border-line-strong bg-surface-1 px-4 py-8 sm:px-6" aria-labelledby="evaluation-objectives-title">
-        <h2 id="evaluation-objectives-title" className="text-[19px] font-semibold text-ink">Evaluation objectives</h2>
+      <section className="rounded-panel border border-line-strong bg-surface-1 px-4 py-8 sm:px-6" aria-labelledby="evaluation-objectives-title">
+        <h2 id="evaluation-objectives-title" className="text-ui-section font-semibold text-ink">Evaluation objectives</h2>
         <p className="mt-2 max-w-2xl text-ui-body leading-5 text-muted">The exact rule snapshot is unavailable for this analytics source, so targets and pass/fail states are not estimated.</p>
       </section>
     )
@@ -162,18 +120,18 @@ function EvaluationObjectives({ account }: { account: SavedEvalAccount | null })
   }, account.sessionTimezone)
   const rows = objectiveRows(account, status)
   return (
-    <section className="overflow-hidden rounded-[14px] border border-active/70 bg-surface-0" aria-labelledby="evaluation-objectives-title">
-      <div className="grid gap-1 border-b border-line px-4 py-4 sm:grid-cols-[minmax(13rem,1.15fr)_minmax(10rem,1fr)_minmax(8rem,.7fr)] sm:gap-6 sm:px-6">
-        <h2 id="evaluation-objectives-title" className="text-[19px] font-semibold text-ink">Challenge objectives</h2>
-        <span className="hidden text-ui-body font-semibold text-muted sm:block">Results</span>
-        <span className="hidden text-ui-body font-semibold text-muted sm:block">Summary</span>
+    <section className="overflow-hidden rounded-panel border border-line bg-surface-1" aria-labelledby="evaluation-objectives-title">
+      <div className="grid gap-1 border-b border-line px-4 py-4 md:grid-cols-[minmax(13rem,1.15fr)_minmax(10rem,1fr)_minmax(8rem,.7fr)] sm:gap-6 sm:px-6">
+        <h2 id="evaluation-objectives-title" className="text-ui-section font-semibold text-ink">Challenge objectives</h2>
+        <span className="hidden text-ui-body font-semibold text-muted md:block md:text-right">Results</span>
+        <span className="hidden text-ui-body font-semibold text-muted md:block md:text-right">Summary</span>
       </div>
       <div className="divide-y divide-line/80">
         {rows.map((row) => (
-          <div key={row.id} className="grid gap-2 px-4 py-3.5 sm:grid-cols-[minmax(13rem,1.15fr)_minmax(10rem,1fr)_minmax(8rem,.7fr)] sm:items-center sm:gap-6 sm:px-6">
-            <div className="min-w-0"><h3 className="text-ui-control font-medium text-ink">{row.label}</h3><p className="mt-0.5 font-mono text-ui-meta text-muted">{row.rule}</p></div>
-            <p className={`min-w-0 font-mono text-ui-body font-medium tabular-nums ${row.state === 'failed' ? 'text-loss-bright' : row.state === 'passed' ? 'text-profit-bright' : row.state === 'recorded' ? 'text-active-bright' : 'text-muted'}`}>{row.result}</p>
-            <p className="text-ui-body font-medium"><ObjectiveStatus state={row.state} /></p>
+          <div key={row.id} className="grid gap-2 px-4 py-2 md:grid-cols-[minmax(13rem,1.15fr)_minmax(10rem,1fr)_minmax(8rem,.7fr)] sm:items-center sm:gap-6 sm:px-6">
+            <div className="min-w-0"><h3 className="text-ui-control font-medium text-ink">{row.label}</h3><p className="mt-0.5 text-ui-meta text-muted">{row.rule}</p></div>
+            <p className={`min-w-0 font-mono text-ui-table font-medium tabular-nums md:text-right ${row.state === 'failed' ? 'text-loss-bright' : row.state === 'passed' ? 'text-profit-bright' : row.state === 'recorded' ? 'text-active-bright' : 'text-muted'}`}>{row.result}</p>
+            <p className="text-ui-body font-medium md:text-right"><ObjectiveStatus state={row.state} /></p>
           </div>
         ))}
       </div>
@@ -181,15 +139,17 @@ function EvaluationObjectives({ account }: { account: SavedEvalAccount | null })
   )
 }
 
-function EvaluationPnlPanel({ performance, account, onThresholdChange }: EvalAnalyticsOverviewProps): ReactElement {
+interface EquityOverviewProps {
+  performance: AnalyticsPerformance
+  account: SavedEvalAccount | null
+}
+
+export function EquityOverview({ performance, account }: EquityOverviewProps) {
   const [period, setPeriod] = useState<EvalChartPeriod>('all')
-  const [threshold, setThreshold] = useState('0')
-  const [appliedThreshold, setAppliedThreshold] = useState(0)
   const timeZone = account?.sessionTimezone ?? 'UTC'
-  const points = useMemo(() => groupEvalEquityCurve(performance.equityCurve, period, timeZone), [performance.equityCurve, period, timeZone])
-  const labels = useMemo(() => curveLabels(points, timeZone), [points, timeZone])
-  const thresholdNumber = Number(threshold)
-  const canApply = Number.isFinite(thresholdNumber) && thresholdNumber >= 0 && thresholdNumber !== appliedThreshold
+  const input = useMemo(() => ({ points: performance.equityCurve, initial: performance.source.initialBalance, period, timeZone }), [performance, period, timeZone])
+  const result = useReport('equity', input)
+  const curve = result.status === 'success' ? result.data : null
   const accountStatus = account ? evalStatus(account.config, account.runtime, {
     balance: account.lastEvalBalance,
     equity: account.lastEvalEquity,
@@ -205,54 +165,38 @@ function EvaluationPnlPanel({ performance, account, onThresholdChange }: EvalAna
           : []),
       ]
     : []
-  const pnlTone = performance.overview.totalPnl > 0 ? 'profit' : performance.overview.totalPnl < 0 ? 'loss' : 'default'
-
-  const applyThreshold = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault()
-    if (!canApply) return
-    setAppliedThreshold(thresholdNumber)
-    onThresholdChange(thresholdNumber)
-  }
-
-  return (
-    <section className="overflow-hidden rounded-[14px] border border-line-strong bg-surface-1 p-4 sm:p-6" aria-labelledby="evaluation-pnl-title">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div><h2 id="evaluation-pnl-title" className="text-[22px] font-semibold leading-7 tracking-[-0.025em] text-ink">Profit and loss</h2><p className="mt-0.5 text-ui-body text-muted">Evaluation equity over time</p></div>
-        <div className="flex max-w-full overflow-x-auto rounded-control border border-line-strong bg-surface-0 p-0.5" aria-label="Profit and loss period">
-          {periods.map((item) => <button key={item.id} type="button" aria-pressed={period === item.id} onClick={() => setPeriod(item.id)} className="min-h-11 shrink-0 rounded-control px-3 text-ui-body font-medium text-muted transition-colors hover:text-ink aria-pressed:bg-line-strong aria-pressed:text-ink sm:min-h-9">{item.label}</button>)}
-        </div>
+  const source = performance.source.type === 'evaluation' ? 'Evaluation' : performance.source.type === 'live' ? 'Live account' : 'Replay session'
+  return <section className="rounded-panel border border-line bg-surface-1" aria-labelledby="analytics-equity-heading">
+    <OverviewMetrics performance={performance} />
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <h2 id="analytics-equity-heading" className="text-ui-section font-semibold text-ink">Profit and loss</h2>
+        <span className="text-ui-meta text-active-bright">Cumulative P&amp;L</span>
+        <span className="text-ui-meta text-loss-bright">Drawdown</span>
+        <span className="text-ui-meta text-muted">USD · {timeZone}</span>
       </div>
-
-      <div className="mt-6 grid grid-cols-2 gap-x-5 gap-y-5 sm:grid-cols-3 xl:grid-cols-[1.15fr_1.15fr_.7fr_.8fr_.8fr_1.2fr]">
-        <Kpi label="Total P&L" value={currency.format(performance.overview.totalPnl)} detail={signedPercent(performance.overview.pnlPercent)} tone={pnlTone} info="Realized profit or loss across closed evaluation trades." />
-        <Kpi label="Account balance" value={currency.format(performance.overview.accountBalance)} detail={signedPercent(performance.overview.pnlPercent)} tone={pnlTone} info="Starting account size plus realized P&L." />
-        <Kpi label="Win rate" value={`${performance.overview.winRate.toFixed(2)}%`} />
-        <Kpi label="Total trades" value={integer.format(performance.overview.totalTrades)} detail={`${performance.winners.total}W / ${performance.losers.total}L`} info="Winning and losing closed trades; breakeven trades are shown separately." />
-        <Kpi label="Breakeven trades" value={integer.format(performance.overview.breakevenTrades)} />
-        <form className="col-span-2 flex items-end gap-2 sm:col-span-1" onSubmit={applyThreshold}>
-          <label className="min-w-0 flex-1 text-ui-body text-muted">Breakeven threshold
-            <input aria-label="Breakeven threshold" className="mt-1 h-11 w-full rounded-control border border-line-strong bg-surface-0 px-3 font-mono text-ui-control text-ink outline-none transition-colors focus:border-active sm:h-10" inputMode="decimal" min="0" step="0.01" type="number" value={threshold} onChange={(event) => setThreshold(event.target.value)} />
-          </label>
-          <button type="submit" disabled={!canApply} className="secondary-button h-11 px-4 disabled:cursor-not-allowed disabled:opacity-40 sm:h-10">Apply</button>
-        </form>
+      <div className="analytics-switch" role="group" aria-label="Profit and loss period">
+        {periods.map(item => <button type="button" key={item.id} aria-pressed={period === item.id} onClick={() => setPeriod(item.id)}>{item.label}</button>)}
       </div>
-
-      <div className="mt-6 overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-active" tabIndex={0} role="region" aria-label="Scrollable evaluation profit and loss chart">
-        <LineChart
-          reportSized
-          values={points.map((point) => point.cumulativePnl)}
-          referenceLines={referenceLines}
-          includeZero
-          valueLabel="Cumulative P&L"
-          valueFormatter={(value) => currency.format(value)}
-          ariaLabel={`Evaluation profit and loss curve for ${periods.find((item) => item.id === period)?.label ?? 'All'} period`}
-        />
-        <div className="mt-1 flex min-w-[720px] justify-between px-6 font-mono text-ui-meta text-dim" aria-hidden="true">{labels.map((label, index) => <span key={`${label}-${index}`}>{label}</span>)}</div>
-      </div>
-    </section>
-  )
+    </div>
+    <div className="overflow-x-auto px-3 pb-2" role="region" aria-label={'Scrollable ' + source.toLowerCase() + ' profit and loss chart'}>
+      {result.status === 'error' ? <p role="alert">{result.error.message} <button className="secondary-button" onClick={result.retry}>Retry</button></p>
+        : !curve ? <p role="status">Preparing equity curve…</p>
+        : <div className="min-w-[560px]"><LineChart key={period} reportSized includeZero values={curve.values} times={curve.times} pairedDrawdown={curve.drawdown}
+        referenceLines={referenceLines} valueLabel="Cumulative P&L" valueFormatter={dollars.format} timeZone={timeZone}
+        ariaLabel={source + ' profit and loss curve for ' + periods.find(p => p.id === period)?.label + ' period and drawdown on the same time axis'} /></div>}
+    </div>
+  </section>
 }
 
-export function EvalAnalyticsOverview({ performance, account, onThresholdChange }: EvalAnalyticsOverviewProps): ReactElement {
-  return <div className="space-y-6"><EvaluationPnlPanel performance={performance} account={account} onThresholdChange={onThresholdChange} /><EvaluationObjectives account={account} /></div>
+function OverviewMetrics({ performance }: Pick<EquityOverviewProps, 'performance'>) {
+  const { overview: o, winners, losers, source } = performance
+  const all = { expected: o.totalTrades }
+  return <div className="analytics-stats analytics-headline">
+    <Measure label="Net P&L" help="Sum of net realized profit and loss in USD, after recorded fees. Return = net P&L ÷ starting balance × 100." value={signedDollars.format(o.totalPnl)} tone={resultTone(o.totalPnl)} detail={source.initialBalance ? signedPercent(o.pnlPercent) + ' return' : 'Return undefined'} group={all} />
+    <Measure label="Account balance" help="Starting balance + realized P&L (USD). Open positions are excluded." value={dollars.format(o.accountBalance)} detail={'Start ' + dollars.format(source.initialBalance)} group={all} />
+    <Measure label="Win rate" help="Closes above the breakeven threshold ÷ all closed trades × 100. Select to see winners." value={o.winRate.toFixed(2) + '%'} detail={winners.total + 'W / ' + losers.total + 'L'} group={{ match: (row, limit) => row.cents > limit, expected: winners.total }} />
+    <Measure label="Total trades" help="Count of recorded closes, including breakeven trades." value={String(o.totalTrades)} detail={o.longTrades + ' long · ' + o.shortTrades + ' short'} group={all} />
+    <Measure label="Breakeven trades" help="Count of closes with absolute net P&L at or below the applied USD threshold." value={String(o.breakevenTrades)} detail="Within threshold" group={{ match: (row, limit) => Math.abs(row.cents) <= limit, expected: o.breakevenTrades }} />
+  </div>
 }

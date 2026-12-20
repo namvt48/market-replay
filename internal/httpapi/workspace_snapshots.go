@@ -53,6 +53,8 @@ type workspaceSnapshotAck struct {
 // anything else.
 func wireReasonToCanonical(reason string) (string, bool) {
 	switch reason {
+	case "crash-recovery":
+		return "crash_recovery", true
 	case "trade-close":
 		return model.WorkspaceSnapshotReasonTradeClose, true
 	case "explicit-exit":

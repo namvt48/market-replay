@@ -12,7 +12,7 @@ const workspaceMocks = vi.hoisted(() => ({
     activePaneId: 'pane-1',
     timezone: { kind: 'preset' as const, id: 'ET' as const },
     syncFlags: { crosshair: true, dateRange: true, lockZoom: false },
-    panes: { 'pane-1': { id: 'pane-1' }, 'pane-2': { id: 'pane-2' } },
+    panes: { 'pane-1': { id: 'pane-1' }, 'pane-2': { id: 'pane-2', symbol: 'ES' } },
     root: { kind: 'split', id: 'root', orientation: 'horizontal', ratio: 0.5, first: { kind: 'pane', paneId: 'pane-1' }, second: { kind: 'pane', paneId: 'pane-2' } },
   },
 }))
@@ -20,7 +20,7 @@ const snapshot = {
   status: 'ready',
   symbols: [
     { symbol: 'NQ', name: 'E-mini Nasdaq-100 Futures', kind: 'future', currency: 'USD', tickSize: 0.25, pointValue: 20, priceDecimals: 2, sessionTz: 'America/New_York', rollRule: '', commissionPerSide: 2.09, defaultSlippageTicks: 1, ranges: {} },
-    { symbol: 'ES', name: 'E-mini S&P 500 Futures', kind: 'future', currency: 'USD', tickSize: 0.25, pointValue: 50, priceDecimals: 2, sessionTz: 'America/New_York', rollRule: '', commissionPerSide: 2.09, defaultSlippageTicks: 1, ranges: {} },
+    { symbol: 'ES', name: 'E-mini S&P 500 Futures', kind: 'future', currency: 'USD', tickSize: 0.25, pointValue: 50, priceDecimals: 2, sessionTz: 'America/New_York', rollRule: '', commissionPerSide: 2.09, defaultSlippageTicks: 1, ranges: { '5s': { from: 100, to: 200 } } },
   ],
   symbol: { symbol: 'NQ' },
   eagerState: 'ready',
@@ -39,10 +39,9 @@ vi.mock('../chart-workspace/use-chart-workspace', () => ({
   useChartWorkspace: () => ({ state: workspaceMocks.state, dispatch: workspaceMocks.dispatch }),
 }))
 vi.mock('./timeframe/use-timeframe-preferences', () => ({
-  useTimeframePreferences: () => ({ starredTimeframes: ['1m', '5m', '15m', '1h', '1d'], customTimeframes: [] }),
+  useTimeframePreferences: () => ({ starredTimeframes: ['5s', '1m', '5m', '15m', '1h', '1d', '1w', '1M'], customTimeframes: [] }),
 }))
 vi.mock('./chart/LayoutMenu', () => ({ LayoutMenu: () => <button type="button">Layouts</button> }))
-vi.mock('./chart/ChartWorkspaceControls', () => ({ ChartWorkspaceControls: () => <div aria-label="Shared chart controls" /> }))
 
 describe('TopBar timeframe visibility', () => {
   beforeEach(() => {
@@ -72,7 +71,6 @@ describe('TopBar timeframe visibility', () => {
     expect(brand).toHaveClass('flex', 'text-ui-title')
     expect(brand).not.toHaveClass('hidden')
     expect(brand.querySelector('[data-mark="market-replay-loop"]')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '1w', pressed: true })).toHaveClass('text-ui-control')
     expect(screen.getByRole('button', { name: 'Start bar replay' })).toHaveClass('text-ui-control')
     expect(screen.queryByText(/bars · bounded/i)).not.toBeInTheDocument()
   })
@@ -155,16 +153,28 @@ describe('TopBar timeframe visibility', () => {
     expect(replayMocks.requestChartViewSymbol).toHaveBeenCalledWith('pane-1', 'ES')
   })
 
+  it('only offers seconds pins when the selected pane has seconds data, and excludes legacy pins', () => {
+    useUiStore.setState({ activeTf: '1m' })
+    const { rerender } = render(<TopBar />)
+    expect(screen.queryByRole('button', { name: '5s' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '1w' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '1M' })).not.toBeInTheDocument()
+    workspaceMocks.state.activePaneId = 'pane-2'
+    rerender(<TopBar />)
+    expect(screen.getByRole('button', { name: '5s' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Change symbol, current ES' })).toBeVisible()
+  })
+
   it('routes the top symbol selector to the active chart while preserving its timeframe', async () => {
     const user = userEvent.setup()
     workspaceMocks.state.activePaneId = 'pane-2'
     render(<TopBar />)
 
-    await user.click(screen.getByRole('button', { name: 'Change symbol, current NQ' }))
-    await user.click(await screen.findByRole('button', { name: /Select ES, E-mini S&P 500 Futures/i }))
+    await user.click(screen.getByRole('button', { name: 'Change symbol, current ES' }))
+    await user.click(await screen.findByRole('button', { name: /Select NQ, E-mini Nasdaq-100 Futures/i }))
 
-    expect(workspaceMocks.dispatch).toHaveBeenCalledWith({ type: 'set-pane-symbol', paneId: 'pane-2', symbol: 'ES' })
-    await waitFor(() => expect(replayMocks.requestChartViewSymbol).toHaveBeenCalledWith('pane-2', 'ES'))
+    expect(workspaceMocks.dispatch).toHaveBeenCalledWith({ type: 'set-pane-symbol', paneId: 'pane-2', symbol: 'NQ' })
+    await waitFor(() => expect(replayMocks.requestChartViewSymbol).toHaveBeenCalledWith('pane-2', 'NQ'))
   })
 
   it('removes the heavy blue focus outline from the symbol browser search field', async () => {

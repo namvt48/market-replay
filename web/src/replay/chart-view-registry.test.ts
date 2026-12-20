@@ -104,7 +104,7 @@ describe('ChartViewRegistry', () => {
     expect(target.mock.init).toHaveBeenCalledTimes(1)
     expect(target.mock.destroy).not.toHaveBeenCalled()
     expect(target.mock.setHistory.mock.calls.at(-1)?.[0]).toHaveLength(2)
-    expect(target.mock.setHistory.mock.calls.at(-1)?.[1]).toEqual({ preserveViewport: false, resetView: true })
+    expect(target.mock.setHistory.mock.calls.at(-1)?.[1]).toEqual({ preserveViewport: false, resetView: true, timeframe: '5m' })
   })
 
   it('merges a historical viewport page without replacing the replay-current candles', () => {
@@ -124,7 +124,7 @@ describe('ChartViewRegistry', () => {
     const history = target.mock.setHistory.mock.calls.at(-1)?.[0] as Array<{ time: number; close: number }>
     expect(history.map((bar) => bar.time)).toEqual([0, 60, 120, 180, 240, 300])
     expect(history.at(-1)).toMatchObject({ time: 300, close: 101.75 })
-    expect(target.mock.setHistory.mock.calls.at(-1)?.[1]).toEqual({ preserveViewport: true })
+    expect(target.mock.setHistory.mock.calls.at(-1)?.[1]).toEqual({ preserveViewport: true, timeframe: '1m' })
   })
 
   it('shifts a full display cache backward and forward without exceeding its cap', () => {
@@ -132,7 +132,7 @@ describe('ChartViewRegistry', () => {
     const display = (from: number, to: number) => Array.from({ length: to - from }, (_, offset) => ({
       time: from + offset, open: 100, high: 101, low: 99, close: 100, volume: 1,
     }))
-    target.view.rebuild(bars, symbol, false, display(240, 6_240))
+    target.view.rebuild(bars, symbol, false, { bars: display(240, 6_240), throughTs: 6_239 })
 
     target.view.mergeViewportPage(display(0, 240), 'before')
     let history = target.mock.setHistory.mock.calls.at(-1)?.[0] as Array<{ time: number }>

@@ -19,6 +19,7 @@ export type HotkeyDialogState =
 
 export type HotkeyCommand =
   | 'open-symbol-search'
+  | 'open-indicators'
   | 'open-interval-search'
   | 'open-layouts'
   | 'save-layout'
@@ -79,7 +80,7 @@ export function resolveHotkey(event: KeyboardShortcutEvent): HotkeyCommand | nul
   const primary = event.ctrlKey || event.metaKey
 
   if (!primary && !event.altKey && (key === '?' || (key === '/' && event.shiftKey))) return 'open-shortcut-help'
-  if (!primary && !event.altKey && !event.shiftKey && key === '/') return 'open-symbol-search'
+  if (!primary && !event.altKey && !event.shiftKey && key === '/') return 'open-indicators'
   if (primary && !event.altKey && key === 'k') return 'open-symbol-search'
   if (!primary && !event.altKey && !event.shiftKey && key === ',') return 'open-interval-search'
   if (!primary && !event.altKey && !event.shiftKey && key === '.') return 'open-layouts'
@@ -143,7 +144,7 @@ export const TRADINGVIEW_SHORTCUTS: readonly TradingViewShortcut[] = [
   { id: 'quick-search', category: 'Chart', action: 'Quick symbol search', keys: ['Ctrl/⌘', 'K'], support: 'supported' },
   { id: 'type-symbol', category: 'Chart', action: 'Change symbol', keys: ['Type symbol'], support: 'supported' },
   { id: 'type-interval', category: 'Chart', action: 'Change interval', keys: ['Digit', 'or ,'], support: 'supported' },
-  { id: 'indicators', category: 'Chart', action: 'Open indicators', keys: ['/'], support: 'unavailable', note: 'Indicators are not implemented yet.' },
+  { id: 'indicators', category: 'Chart', action: 'Open indicators', keys: ['/'], support: 'supported' },
   { id: 'load-layout', category: 'Chart', action: 'Open chart layouts', keys: ['.'], support: 'supported' },
   { id: 'save-layout', category: 'Chart', action: 'Save current layout', keys: ['Ctrl/⌘', 'S'], support: 'adapted', note: 'Market Replay layouts auto-save; this forces an immediate save.' },
   { id: 'undo', category: 'Chart', action: 'Undo drawing change', keys: ['Ctrl/⌘', 'Z'], support: 'supported' },

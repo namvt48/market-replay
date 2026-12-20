@@ -36,9 +36,9 @@ function subscribe(listener: () => void): () => void {
 
 function getSnapshot(): IndicatorCatalogSnapshot { return snapshot }
 
-export function useIndicatorCatalog(): IndicatorCatalogSnapshot {
+export function useIndicatorCatalog(enabled = true): IndicatorCatalogSnapshot {
   const catalog = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-  useEffect(() => { if (catalog.status === 'idle') void loadCatalog() }, [catalog.status])
+  useEffect(() => { if (enabled && catalog.status === 'idle') void loadCatalog() }, [enabled, catalog.status])
   return catalog
 }
 

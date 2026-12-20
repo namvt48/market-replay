@@ -17,6 +17,7 @@ import (
 // ErrSessionNotFound is returned by GetSession (and UpdateSession) when no
 // session exists with the given id.
 var ErrSessionNotFound = errors.New("storage: session not found")
+var ErrJournalConflict = errors.New("storage: conflicting journal identity or revision")
 
 // ErrDrawingTemplateNameTaken is returned by UpsertDrawingTemplate when a
 // different template already uses the same name for the same tool type.
@@ -53,6 +54,10 @@ type Store interface {
 	// longer existed.
 	ReplaceTrades(ctx context.Context, sessionID string, trades []model.Trade) error
 	ListTrades(ctx context.Context, sessionID string) ([]model.Trade, error)
+	ListRecords(ctx context.Context, kind string) (map[string]json.RawMessage, error)
+	PutRecord(ctx context.Context, kind, key string, version int64, data json.RawMessage) error
+	ListRevisions(ctx context.Context, sessionID string) ([]json.RawMessage, error)
+	HoldoutSealed(ctx context.Context, sessionID string) (bool, error)
 
 	// JournalImage methods back the live-trade journal screenshot feature.
 	// SaveJournalImage stores a BLOB owned by sessionID (FK-checked).

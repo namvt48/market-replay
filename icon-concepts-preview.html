@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Market Replay — 10 Logo &amp; Icon Concepts</title>
+  <style>
+    :root {
+      --bg: #07090d;
+      --panel: #0f131c;
+      --panel-2: #141925;
+      --border: #1e2534;
+      --ink: #e2e8f0;
+      --muted: #8b95a7;
+      --accent: #d98a5c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px 56px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    header {
+      max-width: 1520px;
+      margin: 0 auto 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.015em; }
+    .sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn {
+      background: var(--panel);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 12px;
+      font-size: 12.5px;
+      cursor: pointer;
+      transition: all .14s;
+    }
+    .btn:hover { border-color: #364156; background: #161c2a; }
+    .btn.active { border-color: var(--accent); background: rgba(217,138,92,.14); color: #f8fafc; font-weight: 600; }
+
+    .grid {
+      max-width: 1520px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(430px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: border-color .15s, transform .15s;
+    }
+    .card:hover { border-color: #334155; }
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: #0c1018;
+    }
+    .title-wrap { display: flex; align-items: center; gap: 10px; }
+    .num {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 5px;
+      background: #171e2d;
+      border: 1px solid #28334a;
+      color: #e2e8f0;
+    }
+    .card-top h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    .style-tag { font-size: 11.5px; color: var(--muted); }
+
+    .stage {
+      display: grid;
+      grid-template-columns: 156px 1fr;
+      gap: 16px;
+      padding: 18px 16px;
+      align-items: center;
+      background: radial-gradient(circle at 22% 50%, rgba(255,255,255,.035), transparent 60%), #090c12;
+    }
+    .hero-box {
+      width: 140px;
+      height: 140px;
+      border-radius: 16px;
+      background: #05070b;
+      border: 1px solid #1b2231;
+      display: grid;
+      place-items: center;
+      margin: 0 auto;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.05);
+    }
+    .hero-box svg { width: 108px; height: 108px; }
+
+    .context-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+    .ctx-label {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: #64748b;
+      margin-bottom: 5px;
+    }
+    /* Simulated real TopBar */
+    .mock-topbar {
+      height: 40px;
+      border-radius: 8px;
+      background: #0e121b;
+      border: 1px solid #1f2738;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      overflow: hidden;
+    }
+    .mock-topbar svg { width: 26px; height: 26px; flex-shrink: 0; }
+    .mock-brand {
+      font-size: 12.5px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+      color: #e2e8f0;
+      white-space: nowrap;
+    }
+    .mock-chip {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 7px;
+      border-radius: 5px;
+      background: #1a2130;
+      color: #cbd5e1;
+      margin-left: 4px;
+    }
+    .mock-tf {
+      font-size: 11px;
+      color: #64748b;
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+    }
+
+    /* Simulated Browser Tab */
+    .mock-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #161b26;
+      border: 1px solid #263044;
+      border-radius: 8px 8px 0 0;
+      padding: 6px 12px;
+      width: fit-content;
+      max-width: 100%;
+    }
+    .mock-tab svg { width: 16px; height: 16px; flex-shrink: 0; }
+    .mock-tab span { font-size: 11.5px; color: #cbd5e1; white-space: nowrap; }
+    .mock-tab .x { color: #64748b; font-size: 11px; margin-left: 8px; }
+
+    .card-foot {
+      padding: 11px 16px;
+      border-top: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.45;
+      background: #0c1018;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Market Replay — 10 Mẫu Logo &amp; Icon Mới</h1>
+      <p class="sub">Xem đồng thời ở 3 kích thước thật: <b>App Icon (108px)</b> · <b>TopBar (26px)</b> · <b>Tab trình duyệt (16px)</b>. Thích mẫu nào (01 → 10) nhắn tôi gắn thẳng vào app!</p>
+    </div>
+    <div class="controls" id="paletteControls">
+      <button class="btn active" data-palette="platinumCopper" type="button">● Platinum &amp; Copper</button>
+      <button class="btn" data-palette="cobaltIce" type="button">○ Cobalt &amp; Ice</button>
+      <button class="btn" data-palette="monoSilver" type="button">○ Pure Silver</button>
+    </div>
+  </header>
+
+  <main class="grid" id="grid"></main>
+
+  <script>
+    const PALETTES = {
+      platinumCopper: {
+        bg: '#0b0e14',
+        stroke: '#2a3140',
+        primary: '#e2e8f0',
+        accent: '#d98a5c',
+        accentDark: '#c97a4b',
+        muted: '#64748b',
+      },
+      cobaltIce: {
+        bg: '#0b0e14',
+        stroke: '#24324a',
+        primary: '#e2e8f0',
+        accent: '#3b82f6',
+        accentDark: '#2563eb',
+        muted: '#64748b',
+      },
+      monoSilver: {
+        bg: '#0d0e11',
+        stroke: '#27272a',
+        primary: '#f4f4f5',
+        accent: '#a1a1aa',
+        accentDark: '#71717a',
+        muted: '#52525b',
+      },
+    };
+
+    let currentPalette = 'platinumCopper';
+
+    const CONCEPTS = [
+      {
+        id: '01',
+        name: 'MR Geometric Monogram',
+        style: 'Swiss Quant / Hedge Fund',
+        desc: 'Chữ M kiến trúc sắc nét kết hợp mũi tên tua ngược màu đồng — nhìn đúng chất phần mềm quỹ định lượng, cực gọn ở 16px.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <path d="M16 45V20l13 15 13-15v25" stroke="${p.primary}" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M49 20l-7 7 7 7" stroke="${p.accent}" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="29" cy="44" r="3" fill="${p.accent}"/>
+          </svg>`,
+      },
+      {
+        id: '02',
+        name: 'Rewind Chevron Bars',
+        style: 'Tape Replay / High Speed',
+        desc: 'Hai mũi tên tua nhanh (◀◀) sắc lẹm kết hợp thanh nến đứng — nhìn thoáng qua 0.5 giây là hiểu ngay "Market Replay".',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <path d="M31 19L16 32l15 13V19z" fill="${p.accent}"/>
+            <path d="M47 19L32 32l15 13V19z" fill="${p.primary}"/>
+            <rect x="48" y="19" width="4.5" height="26" rx="2" fill="${p.accent}"/>
+          </svg>`,
+      },
+      {
+        id: '03',
+        name: 'Sniper Reticle Candle',
+        style: 'Execution / Precision Desk',
+        desc: 'Khung tâm ngắm tối giản bao quanh 1 cây nến bứt phá bạch kim + điểm pivot màu đồng — đậm chất thực chiến futures.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <path d="M15 23v-8h8M41 15h8v8M49 41v8h-8M23 49h-8v-8" stroke="${p.muted}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M32 16v32" stroke="${p.primary}" stroke-width="2.6" stroke-linecap="round"/>
+            <rect x="25.5" y="22" width="13" height="20" rx="3" fill="${p.primary}"/>
+            <circle cx="44" cy="20" r="3.5" fill="${p.accent}"/>
+            <path d="M18 32h5M41 32h5" stroke="${p.accent}" stroke-width="2.5" stroke-linecap="round"/>
+          </svg>`,
+      },
+      {
+        id: '04',
+        name: 'Chronos Split Bezel',
+        style: 'Luxury Watch / Time Machine',
+        desc: 'Vòng thời gian tối giản cắt chéo như mặt đồng hồ cơ cao cấp kèm kim tua màu đồng — cực sang, không bao giờ lỗi mốt.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <path d="M32 14a18 18 0 1 1-14.2 7" stroke="${p.primary}" stroke-width="4.6" stroke-linecap="round"/>
+            <path d="M16 14v9h9" stroke="${p.accent}" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M32 23v9l7 5" stroke="${p.accent}" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="32" cy="32" r="3.2" fill="${p.primary}"/>
+          </svg>`,
+      },
+      {
+        id: '05',
+        name: 'Orderflow Staircase',
+        style: 'Linear / Vercel-grade Minimal',
+        desc: '3 khối bậc thang cấu trúc sóng tăng sắc nét kèm điểm neo đồng — cực hiện đại, đứng cạnh icon macOS/Linear rất hợp.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <rect x="14" y="36" width="10" height="14" rx="2.5" fill="${p.accentDark}"/>
+            <rect x="27" y="26" width="10" height="24" rx="2.5" fill="${p.primary}" opacity="0.72"/>
+            <rect x="40" y="15" width="10" height="35" rx="2.5" fill="${p.primary}"/>
+            <circle cx="19" cy="27" r="3.8" fill="${p.accent}"/>
+            <path d="M19 20l13-7" stroke="${p.accent}" stroke-width="2.8" stroke-linecap="round"/>
+          </svg>`,
+      },
+      {
+        id: '06',
+        name: 'Tape Infinity Loop',
+        style: 'Continuous Edge / Quant Lab',
+        desc: 'Biểu tượng vòng lặp cuộn băng góc cạnh sắc nét kết hợp 2 tông bạch kim & đồng — tượng trưng cho chu kỳ replay luyện edge.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <path d="M22 22h-4a10 10 0 1 0 0 20h4l20-20h4a10 10 0 1 1 0 20h-4" stroke="${p.primary}" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M22 22l20 20" stroke="${p.accent}" stroke-width="4.8" stroke-linecap="round"/>
+          </svg>`,
+      },
+      {
+        id: '07',
+        name: 'Prop-Firm Diamond Crest',
+        style: 'Institutional Crest / Bold',
+        desc: 'Khung kim cương sắc cạnh ôm cặp nến engulfing đồng + bạch kim — phong cách logo sàn giao dịch / quỹ prop lớn.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <path d="M32 10L54 32L32 54L10 32L32 10Z" stroke="${p.stroke}" stroke-width="2.4" fill="#101520"/>
+            <path d="M26 23v18" stroke="${p.accent}" stroke-width="2.4" stroke-linecap="round"/>
+            <rect x="22.5" y="27" width="7" height="10" rx="1.8" fill="${p.accentDark}"/>
+            <path d="M38 19v24" stroke="${p.primary}" stroke-width="2.4" stroke-linecap="round"/>
+            <rect x="34.5" y="23" width="7" height="15" rx="1.8" fill="${p.primary}"/>
+          </svg>`,
+      },
+      {
+        id: '08',
+        name: 'Pulse Play Frame',
+        style: 'Modern Product / Trading Tool',
+        desc: 'Đường sóng giá bứt phá xuyên vào nút Play góc cạnh — trẻ trung, nhận diện thương hiệu cực mạnh trên thanh TopBar.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <path d="M12 40l10-11 7 7 12-16" stroke="${p.accent}" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M37 17h9v9" stroke="${p.accent}" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M37 32l14 9-14 9V32z" fill="${p.primary}"/>
+          </svg>`,
+      },
+      {
+        id: '09',
+        name: 'Equilibrium Horizon (50% EQ)',
+        style: 'Minimalist Editorial / Signature',
+        desc: 'Đường Equilibrium màu đồng chia đôi không gian tối, nến/sóng bạch kim vượt ngưỡng — ẩn ý đúng phong cách trade NY EQ / Range.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <path d="M12 34h40" stroke="${p.accent}" stroke-width="2.6" stroke-dasharray="4 3" stroke-linecap="round"/>
+            <path d="M14 45l11-11 8 6 17-22" stroke="${p.primary}" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="50" cy="18" r="4.2" fill="${p.accent}"/>
+          </svg>`,
+      },
+      {
+        id: '10',
+        name: 'Kinetic Double Slash //',
+        style: 'Brutalist Fintech / Iconic',
+        desc: 'Hai thanh chéo động lực học (đồng + bạch kim) kèm vạch cắt tốc độ — cực kỳ tối giản, độc bản, nhận ra ngay cả ở 16×16px.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <path d="M23 48L33 16h8L31 48h-8z" fill="${p.accent}"/>
+            <path d="M36 48L46 16h8L44 48h-8z" fill="${p.primary}"/>
+            <path d="M11 32l8-7v14l-8-7z" fill="${p.primary}"/>
+          </svg>`,
+      },
+    ];
+
+    const gridEl = document.getElementById('grid');
+
+    function render() {
+      const p = PALETTES[currentPalette];
+      gridEl.innerHTML = '';
+      for (const c of CONCEPTS) {
+        const iconMarkup = c.svg(p);
+        const card = document.createElement('section');
+        card.className = 'card';
+        card.innerHTML = `
+          <div class="card-top">
+            <div class="title-wrap">
+              <span class="num">${c.id}</span>
+              <div>
+                <h2>${c.name}</h2>
+                <span class="style-tag">${c.style}</span>
+              </div>
+            </div>
+          </div>
+          <div class="stage">
+            <div class="hero-box">${iconMarkup}</div>
+            <div class="context-col">
+              <div>
+                <div class="ctx-label">TopBar thực tế (26px)</div>
+                <div class="mock-topbar">
+                  ${iconMarkup}
+                  <span class="mock-brand">MARKET REPLAY</span>
+                  <span class="mock-chip">NQ</span>
+                  <span class="mock-tf">1m</span>
+                </div>
+              </div>
+              <div>
+                <div class="ctx-label">Tab trình duyệt (16px favicon)</div>
+                <div class="mock-tab">
+                  ${iconMarkup}
+                  <span>Market Replay · NQ 1m</span>
+                  <span class="x">×</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card-foot">${c.desc}</div>
+        `;
+        gridEl.appendChild(card);
+      }
+    }
+
+    document.getElementById('paletteControls').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-palette]');
+      if (!btn) return;
+      currentPalette = btn.dataset.palette;
+      document.querySelectorAll('#paletteControls .btn').forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.textContent = (active ? '● ' : '○ ') + b.textContent.slice(2);
+      });
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>

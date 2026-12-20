@@ -105,7 +105,7 @@ func TestAggregateChartWindowRollupMatchesScan(t *testing.T) {
 		{"minus-9d", -9 * 86_400},
 	}
 
-	for _, tf := range []string{"1h", "2h", "4h", "120m", "1d", "1w", "2w", "1M"} {
+	for _, tf := range []string{"1h", "2h", "4h", "120m", "1d", "3d", "1w", "2w", "1M"} {
 		// Without this the whole table would silently compare the scan path
 		// against itself and pass no matter what the rollup does.
 		parsed, err := parseChartTimeframe(tf)
@@ -181,7 +181,7 @@ func TestAggregateRTHChartWindowRollupMatchesScan(t *testing.T) {
 		{"minus-2d", -2 * 86_400},
 	}
 
-	for _, tf := range []string{"1h", "2h", "4h", "120m", "1d", "1w", "2w", "1M"} {
+	for _, tf := range []string{"1h", "2h", "4h", "120m", "1d", "3d", "1w", "2w", "1M"} {
 		parsed, err := parseChartTimeframe(tf)
 		if err != nil {
 			t.Fatal(err)

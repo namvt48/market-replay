@@ -28,7 +28,7 @@ interface ResolverCase {
 const RESOLVER_CASES: readonly ResolverCase[] = [
   { label: 'question mark opens shortcut help', input: { key: '?', shiftKey: true }, command: 'open-shortcut-help' },
   { label: 'Shift+slash opens shortcut help', input: { key: '/', shiftKey: true }, command: 'open-shortcut-help' },
-  { label: 'slash opens symbol search', input: { key: '/' }, command: 'open-symbol-search' },
+  { label: 'slash opens indicators', input: { key: '/' }, command: 'open-indicators' },
   { label: 'Ctrl+K opens symbol search', input: { key: 'k', ctrlKey: true }, command: 'open-symbol-search' },
   { label: 'comma opens interval search', input: { key: ',' }, command: 'open-interval-search' },
   { label: 'period opens layouts', input: { key: '.' }, command: 'open-layouts' },
@@ -81,6 +81,7 @@ const RESOLVER_CASES: readonly ResolverCase[] = [
 
 const ALL_HOTKEY_COMMANDS: Record<HotkeyCommand, true> = {
   'open-symbol-search': true, 'open-interval-search': true, 'open-layouts': true, 'save-layout': true,
+  'open-indicators': true,
   'undo-drawing': true, 'redo-drawing': true, 'pan-left': true, 'pan-right': true,
   'pan-left-far': true, 'pan-right-far': true, 'zoom-in': true, 'zoom-out': true,
   'go-to-date': true, snapshot: true, 'reset-chart': true, 'invert-scale': true,
@@ -142,7 +143,7 @@ describe('TradingView shortcut resolver', () => {
   it('contains an explicit support decision for every documented row', () => {
     expect(TRADINGVIEW_SHORTCUTS.length).toBeGreaterThan(50)
     expect(TRADINGVIEW_SHORTCUTS.every((entry) => ['supported', 'adapted', 'unavailable'].includes(entry.support))).toBe(true)
-    expect(TRADINGVIEW_SHORTCUTS.some((entry) => entry.id === 'indicators' && entry.support === 'unavailable')).toBe(true)
+    expect(TRADINGVIEW_SHORTCUTS.some((entry) => entry.id === 'indicators' && entry.support === 'supported')).toBe(true)
     expect(TRADINGVIEW_SHORTCUTS.some((entry) => entry.id === 'buy-market' && entry.support === 'supported')).toBe(true)
   })
 })

@@ -19,6 +19,10 @@ type WalkForwardConfig struct {
 // WalkForwardSampleStat is one side (in-sample or out-of-sample) of the
 // chronological split.
 type WalkForwardSampleStat struct {
+	Days        int     `json:"days"`
+	Blocks      int     `json:"blocks"`
+	StartTs     *int64  `json:"startTs"`
+	EndTs       *int64  `json:"endTs"`
 	Trades      int     `json:"trades"`
 	ExpectancyR float64 `json:"expectancyR"`
 }
@@ -58,10 +62,10 @@ type SensitivityPoint struct {
 }
 
 // ParameterSensitivity is the sensitivity grid plus its overall range and
-// plateau/knife-edge classification. Method is always "ohlc-rewalk" — a
-// real bar re-walk, never the noise-formula proxy an earlier iteration of
-// this feature used on the frontend.
+// plateau/knife-edge classification. The OHLC re-walk is a proxy for
+// execution: no tick ordering, and each path ends at its recorded exit.
 type ParameterSensitivity struct {
+	Proxy  bool               `json:"proxy"`
 	Method string             `json:"method"`
 	Shape  SensitivityShape   `json:"shape"`
 	RangeR float64            `json:"rangeR"`
@@ -74,6 +78,7 @@ type ParameterSensitivity struct {
 // than filled with a fabricated grid (see the audit counts AnalyzeWalkForward
 // also returns).
 type WalkForwardResult struct {
+	SplitUnit            string                `json:"splitUnit"`
 	Split                float64               `json:"split"`
 	InSample             WalkForwardSampleStat `json:"inSample"`
 	OutOfSample          WalkForwardSampleStat `json:"outOfSample"`
@@ -116,102 +121,25 @@ func AnalyzeWalkForward(ctx context.Context, req WalkForwardRequest) (WalkForwar
 		return WalkForwardResult{}, SimAuditCounts{}, err
 	}
 
-	entries := make([]walkForwardEntry, len(req.R))
+	entries := make([]walkForwardEntry, 0, len(req.R))
 	for i, v := range req.R {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
-			v = 0
+			continue
 		}
 		ts := int64(i)
 		if i < len(req.ExitTs) {
 			ts = req.ExitTs[i]
 		}
-		entries[i] = walkForwardEntry{r: v, ts: ts}
+		entries = append(entries, walkForwardEntry{r: v, ts: ts})
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].ts < entries[j].ts })
-
-	split := 0.8
-	if req.Config.Split != nil {
-		split = *req.Config.Split
+	req.R = make([]float64, len(entries))
+	req.ExitTs = make([]int64, len(entries))
+	for i, e := range entries {
+		req.R[i], req.ExitTs[i] = e.r, e.ts
 	}
-	if split < 0.5 {
-		split = 0.5
-	}
-	if split > 0.95 {
-		split = 0.95
-	}
-	splitIndex := int(float64(len(entries)) * split)
-	if splitIndex < 0 {
-		splitIndex = 0
-	}
-	if splitIndex > len(entries) {
-		splitIndex = len(entries)
-	}
-
-	inSampleEntries := entries[:splitIndex]
-	outOfSampleEntries := entries[splitIndex:]
-	inSampleExpectancy := average(walkForwardRs(inSampleEntries))
-	outOfSampleExpectancy := average(walkForwardRs(outOfSampleEntries))
-
-	windowCount := 5
-	if req.Config.Windows != nil {
-		windowCount = *req.Config.Windows
-	}
-	if windowCount < 2 {
-		windowCount = 2
-	}
-	if windowCount > 12 {
-		windowCount = 12
-	}
-	windowSize := 1
-	if len(entries) > 0 {
-		windowSize = int(math.Ceil(float64(len(entries)) / float64(windowCount)))
-		if windowSize < 1 {
-			windowSize = 1
-		}
-	}
-
-	var windows []WalkForwardWindow
-	numWindows := 0
-	if windowSize > 0 {
-		numWindows = int(math.Ceil(float64(len(entries)) / float64(windowSize)))
-	}
-	for i := 0; i < numWindows; i++ {
-		start := i * windowSize
-		end := start + windowSize
-		if end > len(entries) {
-			end = len(entries)
-		}
-		items := entries[start:end]
-		w := WalkForwardWindow{Label: fmt.Sprintf("W%d", i+1), Trades: len(items), ExpectancyR: average(walkForwardRs(items))}
-		if len(items) > 0 {
-			startTs := items[0].ts
-			endTs := items[len(items)-1].ts
-			w.StartTs = &startTs
-			w.EndTs = &endTs
-		}
-		windows = append(windows, w)
-	}
-
-	var retentionRatio *float64
-	if math.Abs(inSampleExpectancy) >= 1e-9 {
-		ratio := outOfSampleExpectancy / inSampleExpectancy
-		retentionRatio = &ratio
-	}
-
-	sensitivity, audit, err := walkForwardSensitivity(ctx, req.Trades, req.Timeframe, req.MarketData)
-	if err != nil {
-		return WalkForwardResult{}, SimAuditCounts{}, err
-	}
-
-	return WalkForwardResult{
-		Split:                split,
-		InSample:             WalkForwardSampleStat{Trades: len(inSampleEntries), ExpectancyR: inSampleExpectancy},
-		OutOfSample:          WalkForwardSampleStat{Trades: len(outOfSampleEntries), ExpectancyR: outOfSampleExpectancy},
-		ExpectancyDeltaR:     outOfSampleExpectancy - inSampleExpectancy,
-		RetentionRatio:       retentionRatio,
-		Windows:              windows,
-		ParameterSensitivity: sensitivity,
-	}, audit, nil
+	req.Trades = sortClosedTrades(req.Trades)
+	return analyzeSortedWalkForward(ctx, req, edgeBlocks(req.ExitTs, req.Trades))
 }
 
 type walkForwardEntry struct {
@@ -219,12 +147,77 @@ type walkForwardEntry struct {
 	ts int64
 }
 
-func walkForwardRs(entries []walkForwardEntry) []float64 {
-	out := make([]float64, len(entries))
-	for i, e := range entries {
-		out[i] = e.r
+func analyzeSortedWalkForward(
+	ctx context.Context,
+	req WalkForwardRequest,
+	blocks []edgeBoundary,
+) (WalkForwardResult, SimAuditCounts, error) {
+	split := 0.8
+	if req.Config.Split != nil && !math.IsNaN(*req.Config.Split) {
+		split = max(0.5, min(0.95, *req.Config.Split))
 	}
-	return out
+	windowCount := 5
+	if req.Config.Windows != nil {
+		windowCount = max(2, min(12, *req.Config.Windows))
+	}
+	result := splitWalkForward(req.R, req.ExitTs, blocks, split)
+	result.Windows = edgeWindows(req.R, req.ExitTs, blocks, windowCount)
+	sensitivity, audit, err := walkForwardSensitivity(ctx, req.Trades, req.Timeframe, req.MarketData)
+	if err != nil {
+		return WalkForwardResult{}, SimAuditCounts{}, err
+	}
+	result.ParameterSensitivity = sensitivity
+	return result, audit, nil
+}
+
+func splitWalkForward(r []float64, ts []int64, blocks []edgeBoundary, split float64) WalkForwardResult {
+	result := WalkForwardResult{Split: split, SplitUnit: "trade"}
+	cut := int(float64(len(r)) * split)
+	if len(blocks) > 0 {
+		result.SplitUnit = "utc-close-day"
+		index := splitEdgeBlocks(blocks, split)
+		cut = blocks[index-1].end
+		result.InSample.Days = blocks[index-1].days
+		result.OutOfSample.Days = blocks[len(blocks)-1].days - result.InSample.Days
+		result.InSample.Blocks, result.OutOfSample.Blocks = index, len(blocks)-index
+	}
+	is, oos := &result.InSample, &result.OutOfSample
+	is.Trades, is.ExpectancyR = cut, average(r[:cut])
+	oos.Trades, oos.ExpectancyR = len(r)-cut, average(r[cut:])
+	if result.SplitUnit == "utc-close-day" {
+		is.StartTs, is.EndTs = &ts[0], &ts[cut-1]
+		if oos.Trades > 0 {
+			oos.StartTs, oos.EndTs = &ts[cut], &ts[len(ts)-1]
+		}
+	}
+	result.ExpectancyDeltaR = oos.ExpectancyR - is.ExpectancyR
+	if is.ExpectancyR >= 1e-9 && oos.Trades > 0 {
+		ratio := oos.ExpectancyR / is.ExpectancyR
+		result.RetentionRatio = &ratio
+	}
+	return result
+}
+
+func edgeWindows(r []float64, ts []int64, blocks []edgeBoundary, count int) []WalkForwardWindow {
+	units := len(r)
+	if len(blocks) > 0 {
+		units = len(blocks)
+	}
+	count = min(count, units)
+	windows := make([]WalkForwardWindow, count)
+	start := 0
+	for i := range windows {
+		end := (i + 1) * units / count
+		if len(blocks) > 0 {
+			end = blocks[end-1].end
+		}
+		windows[i] = WalkForwardWindow{
+			Label: fmt.Sprintf("W%d", i+1), Trades: end - start, ExpectancyR: average(r[start:end]),
+			StartTs: &ts[start], EndTs: &ts[end-1],
+		}
+		start = end
+	}
+	return windows
 }
 
 // walkForwardSensitivity re-walks every risk-valid, bar-covered trade
@@ -233,8 +226,7 @@ func walkForwardRs(entries []walkForwardEntry) []float64 {
 // error — when zero trades have coverage: there is nothing to re-walk, and
 // that is a legitimate, auditable outcome rather than a failure.
 func walkForwardSensitivity(ctx context.Context, trades []model.Trade, timeframe string, md MarketData) (*ParameterSensitivity, SimAuditCounts, error) {
-	sorted := sortClosedTrades(trades)
-	simTrades, audit := prepareSimTrades(sorted, timeframe, md)
+	simTrades, audit := prepareSimTrades(trades, timeframe, md)
 	if len(simTrades) == 0 {
 		return nil, audit, nil
 	}
@@ -255,7 +247,7 @@ func walkForwardSensitivity(ctx context.Context, trades []model.Trade, timeframe
 		}
 	}
 
-	var maxValue, minValue float64
+	maxValue, minValue := points[0].ExpectancyR, points[0].ExpectancyR
 	var base float64
 	for _, p := range points {
 		if p.ExpectancyR > maxValue {
@@ -275,7 +267,9 @@ func walkForwardSensitivity(ctx context.Context, trades []model.Trade, timeframe
 		shape = SensitivityKnifeEdge
 	}
 
-	return &ParameterSensitivity{Method: "ohlc-rewalk", Shape: shape, RangeR: rangeR, Points: points}, audit, nil
+	return &ParameterSensitivity{
+		Method: "ohlc-rewalk", Proxy: true, Shape: shape, RangeR: rangeR, Points: points,
+	}, audit, nil
 }
 
 // sensitivityRewalkR re-walks one trade with its stop/target distance
@@ -302,11 +296,8 @@ func sensitivityRewalkR(t simTrade, stopDeltaPercent, targetDeltaPercent float64
 	}
 
 	for _, bar := range t.bars {
-		switch {
-		case stopTouched(t.side, bar, stopTicks):
-			return float64(simulatedNetPnlCents(t, stopTicks)) / t.initialRiskAmountCents
-		case t.hasTarget && targetTouched(t.side, bar, targetTicksLevel):
-			return float64(simulatedNetPnlCents(t, targetTicksLevel)) / t.initialRiskAmountCents
+		if net, hit := barrierFill(t, bar, stopTicks, targetTicksLevel, t.hasTarget); hit {
+			return float64(net) / t.initialRiskAmountCents
 		}
 	}
 	return float64(t.actualNetPnlCents) / t.initialRiskAmountCents

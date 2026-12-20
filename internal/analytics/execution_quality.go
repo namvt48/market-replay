@@ -167,22 +167,22 @@ func AnalyzeExecutionQuality(trades []model.Trade, md MarketData, costModel Exec
 			audit.ExcludedNoInitialRisk++
 			continue
 		}
-		var tickValueCents float64
-		var resolved bool
-		if md != nil {
+		tickValueCents := float64(t.FillTickValueCents)
+		resolved := tickValueCents > 0
+		if !resolved && md != nil {
 			tickValueCents, resolved = md.TickValueCents(t.Symbol)
 		}
 		if !resolved || !isFinitePositive(tickValueCents) || t.Qty <= 0 {
 			audit.ExcludedNoCostConfig++
 			continue
 		}
-		riskCents := float64(risk) * tickValueCents * float64(t.Qty)
+		riskCents := riskAmount(t, risk, tickValueCents)
 		if !isFinitePositive(riskCents) || !isFinite(*t.RMultiple) {
 			audit.ExcludedNoInitialRisk++
 			continue
 		}
 		actualFeesR := math.Max(0, float64(t.FeesCents)) / riskCents
-		mfeR := float64(t.MfeTicks) / float64(risk)
+		mfeR := float64(t.MfeTicks) / (riskCents / (tickValueCents * float64(t.Qty)))
 		if mfeR < 0 {
 			mfeR = 0
 		}
@@ -231,7 +231,7 @@ func AnalyzeExecutionQuality(trades []model.Trade, md MarketData, costModel Exec
 	var wins int
 	for i, c := range candidates {
 		marketCostCents := (math.Max(0, costModel.SpreadTicks) + math.Max(0, costModel.SlippageTicks)) * c.tickValueCents * float64(c.trade.Qty)
-		riskCents := float64(c.riskTicks) * c.tickValueCents * float64(c.trade.Qty)
+		riskCents := riskAmount(c.trade, c.riskTicks, c.tickValueCents)
 		actualFeesR := math.Max(0, float64(c.trade.FeesCents)) / riskCents
 		extraCostR := marketCostCents / riskCents
 		grossRs[i] = c.grossR

@@ -99,15 +99,12 @@ func BuildRRSimulation(ctx context.Context, req RRSimulationRequest) (RRSimulati
 // since the window never extends past it).
 func simulateRRTrade(t simTrade, targetR float64) int64 {
 	stopTicks := stopPriceTicks(t.side, t.entryPriceTicks, t.riskTicks)
-	targetDistance := int64(math.Round(float64(t.riskTicks) * targetR))
+	targetDistance := max(int64(1), int64(math.Round(t.initialRiskAmountCents*targetR/(float64(t.qty)*t.tickValueCents))))
 	targetTicks := targetPriceTicks(t.side, t.entryPriceTicks, targetDistance)
 
 	for _, bar := range t.bars {
-		switch {
-		case stopTouched(t.side, bar, stopTicks):
-			return simulatedNetPnlCents(t, stopTicks)
-		case targetTouched(t.side, bar, targetTicks):
-			return simulatedNetPnlCents(t, targetTicks)
+		if net, hit := barrierFill(t, bar, stopTicks, targetTicks, true); hit {
+			return net
 		}
 	}
 	return t.actualNetPnlCents

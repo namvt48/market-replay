@@ -35,11 +35,20 @@ type Session struct {
 // PATCH /api/v1/sessions/{id}. Pointer fields distinguish "not provided"
 // (nil) from "set to the zero value".
 type SessionPatch struct {
-	Name        *string          `json:"name"`
-	CursorTs    *int64           `json:"cursorTs"`
-	EquityCents *int64           `json:"equityCents"`
-	Status      *string          `json:"status"`
-	Config      *json.RawMessage `json:"config"`
+	RewindFromTs  *int64           `json:"rewindFromTs,omitempty"`
+	JournalAppend *JournalAppend   `json:"journalAppend,omitempty"`
+	Name          *string          `json:"name"`
+	CursorTs      *int64           `json:"cursorTs"`
+	EquityCents   *int64           `json:"equityCents"`
+	Status        *string          `json:"status"`
+	Config        *json.RawMessage `json:"config"`
+}
+
+// JournalAppend advances an acknowledged, ordered journal within the cursor transaction.
+type JournalAppend struct {
+	BaseCount int     `json:"baseCount"`
+	AfterID   string  `json:"afterId"`
+	Trades    []Trade `json:"trades"`
 }
 
 // Session status values. Not specified by the architecture docs — chosen

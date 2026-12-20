@@ -1,0 +1,179 @@
+.lab {
+  --lab-pad: clamp(16px, 1.6vw, 32px);
+  --lab-selection: var(--ui-selection);
+  background: var(--color-surface-0);
+  color: var(--color-ink);
+  font: var(--text-ui-body)/1.5 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+main.lab { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden }
+.lab.lab-row, .lab :where(header, .lab-row) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0 }
+.lab header {
+  flex: none; justify-content: space-between; min-height: var(--ui-panel); padding: 8px var(--lab-pad);
+  border-bottom: 1px solid var(--color-line); background: var(--color-surface-1);
+}
+.lab h1, .lab h2, .lab h3 { font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere }
+.lab h1, .lab h2 { font-size: var(--text-ui-section) }
+.lab h3 { font-size: var(--text-ui-title) }
+.lab .lab-heading h2 { font-size: var(--text-ui-page); letter-spacing: -.03em }
+.lab .lab-heading small { font-size: var(--text-ui-table) }
+.lab :where(button, a, input, select, textarea) { font: inherit; font-size: var(--text-ui-control); max-width: 100%; line-height: 1.4; border-radius: 5px }
+.lab :where(button, a) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 4px 12px;
+  min-height: var(--ui-button); font-weight: 500; cursor: pointer; overflow-wrap: anywhere;
+}
+.lab :where(button:not(.primary-button), a) { border: 1px solid var(--color-line-strong); color: var(--color-ink); background: var(--color-surface-1) }
+.lab :where(button:not(.primary-button), a):not(:disabled):hover { color: var(--color-ink); background: var(--color-surface-3) }
+.lab :where(a, button)[aria-pressed=true] { color: var(--color-active-bright); background: var(--lab-selection); border-color: var(--color-active) }
+.lab :where(button, a, input, textarea, select, summary):focus-visible { outline: 2px solid var(--color-active-bright); outline-offset: 2px }
+.lab button:disabled { opacity: .58; cursor: not-allowed }
+.lab :where(header a, p a) { color: var(--color-active-bright); background: none; border-color: transparent; padding-inline: 8px }
+.lab p, .lab small { color: var(--color-muted); overflow-wrap: anywhere; max-width: 100ch }
+.lab small { font-size: var(--text-ui-meta); line-height: 1.5 }
+.lab p { margin: 8px 0 }
+.lab p[role=alert] { color: var(--color-loss-bright); white-space: pre-wrap }
+main.lab > p { padding: 16px var(--lab-pad) }
+.lab .lab-empty { padding: 32px 0; color: var(--color-ink) }
+.lab .lab-flag {
+  max-width: none; padding: 8px 12px; color: var(--color-ink);
+  border-left: 3px solid var(--color-caution); background: color-mix(in srgb, var(--color-caution) 8%, var(--color-surface-0));
+}
+.lab .lab-workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(224px, 16vw, 288px) minmax(0,1fr); grid-template-rows: minmax(0,1fr) }
+.lab .lab-journal { grid-template-columns: minmax(0,1fr) }
+.lab .lab-tools, .lab .lab-scroll { min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable }
+.lab .lab-tools { background: var(--color-surface-1); border-right: 1px solid var(--color-line); padding: 0 8px 24px }
+.lab .lab-tools h2 {
+  color: var(--color-muted); font-size: var(--text-ui-meta); text-transform: uppercase;
+  letter-spacing: .065em; margin: 16px 12px 4px;
+}
+.lab .lab-tools :is(button, a) {
+  justify-content: flex-start; text-align: left; border: 0; width: 100%; font-weight: 450;
+  color: var(--color-ink); background: transparent; min-height: var(--ui-button);
+}
+.lab .lab-tools button[aria-pressed=true] { background: var(--lab-selection); box-shadow: inset 3px 0 var(--color-active); color: var(--color-active-bright); font-weight: 600 }
+.lab .lab-scroll { flex: 1; scroll-padding-block: calc(var(--ui-toolbar) + 24px) 20px }
+.lab .lab-scope {
+  position: sticky; top: 0; z-index: 3; min-height: var(--ui-toolbar); padding: 8px var(--lab-pad); gap: 12px;
+  background: var(--color-surface-1); border-bottom: 1px solid var(--color-line);
+}
+.lab .lab-scope > label { flex: 1 1 160px; max-width: 32rem }
+.lab .lab-scope .lab-source { display: flex; align-items: center; gap: 12px; max-width: 42rem; white-space: nowrap }
+.lab .lab-scope .lab-source select { flex: 1; width: auto }
+.lab .lab-scope select { background-color: var(--color-surface-0); font-weight: 500; min-width: 0; width: 100%; text-overflow: ellipsis }
+.lab .lab-phases, .lab .lab-actions { margin-left: auto }
+.lab .lab-phases { gap: 0 }
+.lab .lab-phases button { white-space: nowrap; padding-inline: 8px; background: transparent; border: none; color: var(--color-muted); border-radius: 0 }
+.lab .lab-phases button[aria-pressed=true] { color: var(--color-active-bright); box-shadow: inset 0 -2px var(--color-active); font-weight: 600 }
+.lab .lab-modes { background: var(--color-surface-0); padding: 2px; gap: 0; border: 1px solid var(--color-line); border-radius: 5px }
+.lab .lab-modes button { border: none; background: transparent; color: var(--color-muted); min-height: calc(var(--ui-button) - 4px); padding-inline: 10px }
+.lab .lab-modes button[aria-pressed=true] { background: var(--color-surface-3); color: var(--color-ink) }
+.lab .lab-content { padding: 12px var(--lab-pad) 64px; min-width: 0; max-width: 2100px; margin: auto }
+.lab .lab-content > * { min-width: 0 }
+.lab .lab-management { border-bottom: 1px solid var(--color-line); padding-bottom: 8px; margin-bottom: 12px; align-items: start }
+.lab .lab-management > small { align-self: center }
+.lab .lab-heading { margin: 4px 0 12px; gap: 12px }
+.lab .lab-rules { flex: 1 1 360px }
+.lab .lab-cancel { float: right }
+.lab section { min-width: 0; margin: 16px 0; padding-top: 16px; border-top: 1px solid var(--color-line) }
+.lab :where(section:first-child, section.lab-analysis) { border: none; margin-top: 8px; padding-top: 0 }
+.lab section > :where(p,div,form,details) + h2 { margin-top: 20px }
+.lab details { max-width: 100%; min-width: 0 }
+.lab summary { cursor: pointer; width: fit-content; color: var(--color-active-bright); padding: 6px 4px; min-height: var(--ui-button); font-weight: 500; overflow-wrap: anywhere }
+.lab summary:hover { text-decoration: underline; text-underline-offset: 3px }
+.lab details[open] { padding-bottom: 12px }
+.lab details[open] > summary { margin-bottom: 4px }
+.lab label { display: grid; min-width: 0; max-width: 100%; gap: 4px; color: var(--color-muted); font-size: var(--text-ui-table); overflow-wrap: anywhere }
+.lab :where(input:not([type=checkbox], [type=range]), textarea, select) {
+  border: 1px solid var(--color-line-strong); padding: 6px 10px; color: var(--color-ink); background: var(--color-surface-1);
+  width: 100%; min-width: 0; min-height: var(--ui-input); font-family: var(--font-sans);
+}
+.lab :where(select, input[type=number], input[type=date], input[type=time]) { font-variant-numeric: tabular-nums }
+.lab :where(input[type=checkbox], input[type=range], progress) { accent-color: var(--color-active) }
+.lab input[type=checkbox] { width: 16px; height: 16px }
+.lab textarea { line-height: 1.6; resize: vertical; font-size: var(--text-ui-journal) }
+.lab form.lab-row, .lab .lab-run { align-items: end; margin-block: 12px }
+.lab .lab-run small { flex: 1 1 240px; padding-block: 8px }
+.lab .lab-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(188px,100%), 1fr)); margin: 12px 0 16px; align-items: end }
+.lab .lab-grid > * { min-width: 0; overflow-wrap: anywhere }
+.lab .lab-grid label.wide { grid-column: 1 / -1 }
+.lab .lab-study .lab-grid { grid-template-columns: repeat(auto-fit, minmax(min(248px,100%), 1fr)) }
+.lab .lab-metrics { gap: 1px; border: 1px solid var(--color-line); background: var(--color-line); align-items: stretch }
+.lab .lab-metrics > div { background: var(--color-surface-1); padding: 12px }
+.lab .lab-metrics > div > div { margin-top: 4px; font-size: var(--text-ui-title); font-weight: 500 }
+.lab .lab-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(176px,100%),1fr)); margin: 12px 0; border-block: 1px solid var(--color-line); background: var(--color-surface-1) }
+.lab .lab-kpis > div { padding: 12px 16px; border-right: 1px solid var(--color-line); overflow-wrap: anywhere }
+.lab .lab-kpis > div:last-child { border-right: 0 }
+.lab dt { font-size: var(--text-ui-table); color: var(--color-muted); font-weight: 500 }
+.lab dd { margin-top: 4px; font-size: var(--text-ui-kpi); font-weight: 600; letter-spacing: -.035em; line-height: 1.3 }
+.lab dd small { font-size: var(--text-ui-title); font-weight: 500; letter-spacing: 0 }
+.lab .lab-sample { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px }
+.lab .lab-sample > p { margin-block: 4px; flex: 1 1 360px }
+.lab .lab-sample > small { flex: 1 1 252px; text-align: right }
+.lab .lab-filters[open] { flex-basis: 100% }
+.lab .lab-findings { margin: 8px 0 4px }
+.lab .lab-findings details { margin-left: auto }
+.lab .lab-findings details[open] { flex-basis: 100% }
+@media (max-height: 820px) {
+  .lab header { min-height: var(--ui-toolbar); padding-block: 4px }
+  .lab .lab-content { padding-top: 8px }
+  .lab .lab-management, .lab .lab-heading { margin-bottom: 8px }
+  .lab .lab-kpis, .lab .lab-run { margin-block: 8px }
+  .lab .lab-kpis > div { padding-block: 8px }
+  .lab .lab-kpis dd { margin-top: 0 }
+}
+.lab .lab-findings input { width: min(100%, 260px) }
+.lab .lab-evidence-controls { display: flex; justify-content: space-between; align-items: start; gap: 8px; margin-top: 8px }
+.lab .lab-evidence-controls button { flex: none }
+.lab .lab-table { overflow: auto; max-height: 60vh; margin: 8px 0 12px; border: 1px solid var(--color-line); scrollbar-width: thin }
+.lab .lab-findings-table { max-height: 48vh }
+.lab table { width: 100%; font-size: var(--text-ui-table); white-space: nowrap; text-align: left; border-collapse: separate; border-spacing: 0 }
+.lab :where(th, td) { padding: 6px 12px; height: var(--ui-row); border-bottom: 1px solid var(--color-line); vertical-align: middle }
+.lab th { color: var(--color-muted); font-weight: 500; background: var(--color-surface-1) }
+.lab thead th { position: sticky; top: 0; z-index: 1 }
+.lab td { max-width: 48ch; overflow-wrap: anywhere; white-space: normal }
+.lab tbody tr:last-child td { border-bottom: none }
+.lab tbody tr:hover td { background: var(--color-surface-1) }
+.lab tr[data-active=true] td { background: var(--lab-selection) }
+.lab .lab-table tr[data-active] td:first-child { border-left: 2px solid transparent }
+.lab .lab-table tr[data-active=true] td:first-child { border-left-color: var(--color-active) }
+.lab tr:focus-within td { background: var(--lab-selection) }
+.lab .lab-table button { min-height: calc(var(--ui-button) - 6px); font-size: var(--text-ui-table); color: var(--color-active-bright) }
+.lab .lab-table .lab-cell { background: none; border: 0; text-align: left; padding: 0; justify-content: start; min-width: 12ch }
+.lab .lab-table .lab-cell:hover { text-decoration: underline; text-underline-offset: 3px }
+.lab .lab-table img { max-width: min(44vw,480px); margin-top: 8px }
+.lab .lab-numeric :is(th,td):not(:first-child) { text-align: right; white-space: nowrap; max-width: none }
+.lab .lab-numeric td:first-child { min-width: 18ch }
+.lab tr[data-active] { cursor: pointer }
+.lab .lab-findings-table td:first-child { width: 36%; min-width: 28ch }
+.lab .lab-ledger td:not(.lab-wrap) { white-space: nowrap; max-width: none }
+.lab .lab-ledger :is(th,td):nth-child(n+5):nth-child(-n+7) { text-align: right }
+.lab .lab-table td.lab-wrap:not(:first-child) { min-width: 12ch; max-width: 32ch; white-space: normal; text-align: left }
+.lab .lab-ledger td:nth-child(1), .lab .lab-ledger td:nth-child(n+5):nth-child(-n+7) { font-family: var(--font-mono) }
+.lab .lab-numeric:not(.lab-findings-table) td:not(:first-child) { font-family: var(--font-mono) }
+.lab .lab-detail { border-top: 2px solid var(--color-active); outline: none; scroll-margin-top: 8px }
+.lab .lab-month { margin: 12px 0 }
+.lab .lab-month strong { min-width: 16ch; text-align: center }
+.lab .lab-calendar { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; margin: 8px 0 16px }
+.lab .lab-calendar button { display: grid; align-content: start; justify-content: stretch; text-align: left; gap: 0; padding: 8px; min-height: 80px }
+.lab .lab-calendar span { color: var(--color-muted); font-size: var(--text-ui-meta) }
+.lab .lab-calendar strong { font-weight: 600 }
+.lab .timeline-frame { position: relative; max-width: 1120px; margin: 12px 0 }
+.lab .timeline-frame img { width: 100%; display: block }
+.lab .timeline-frame img + img { position: absolute; inset: 0; height: 100%; object-fit: contain; background: var(--color-surface-1) }
+.lab.decision { width: min(95vw,600px); margin: auto; max-height: 90dvh; padding: 16px 20px 20px; border: 1px solid var(--color-line-strong); border-radius: 8px }
+.lab.decision::backdrop { background: var(--ui-overlay) }
+@media (max-width: 1100px) {
+  .lab .lab-scope { position: static }
+  .lab .lab-scroll { scroll-padding-top: 12px }
+  .lab .lab-phases { margin-left: 0; flex-wrap: wrap }
+}
+@media (max-width: 760px) {
+  .lab .lab-workspace:not(.lab-journal) { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr) }
+  .lab .lab-tools, .lab .lab-tools > div { display: flex; flex-wrap: nowrap; align-items: center; padding: 4px }
+  .lab .lab-tools { overflow-x: auto; border-bottom: 1px solid var(--color-line) }
+  .lab .lab-tools :is(button, a, h2) { white-space: nowrap; width: auto; flex: none }
+  .lab .lab-tools h2 { margin: 0 8px }
+  .lab .lab-calendar { grid-template-columns: repeat(7,minmax(112px,1fr)); overflow: auto; padding: 4px }
+  .lab .lab-scope { gap: 8px }
+  .lab .lab-kpis { grid-template-columns: 1fr 1fr }
+}

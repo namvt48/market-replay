@@ -1,4 +1,5 @@
 import { fetchPreferences, putPreference } from '../api/preferences'
+import { INDICATOR_INPUT_SETTINGS_STORAGE_KEY, migrateLocalIndicatorData } from '../replay/retired-indicators'
 
 /**
  * The workspace settings that follow the user rather than the browser.
@@ -15,20 +16,33 @@ import { fetchPreferences, putPreference } from '../api/preferences'
 // hydrateDrawingTemplates/syncDrawingTemplateUpsert/syncDrawingTemplateDelete).
 // The key still works as a plain localStorage cache here — it's just no
 // longer pushed to /api/v1/preferences.
+// Read v1 during preference hydration for one-way import only. The review
+// store needs both copies intact: newer notes may exist solely in this browser.
+export const LEGACY_REVIEW_KEY = 'market-replay:trade-review:v1'
+let legacyReview: string | null | undefined
+
+export async function readRemoteLegacyReview(): Promise<string | null> {
+  if (legacyReview === undefined) {
+    const remote = await withTimeout(fetchPreferences(), HYDRATE_TIMEOUT_MS, 'Legacy review import timed out.')
+    legacyReview = remote[LEGACY_REVIEW_KEY] ?? null
+  }
+  return legacyReview
+}
+
 export const SYNCED_PREFERENCE_KEYS = [
   'market-replay:chart-pane-settings',
   'market-replay:chart-layout',
   'market-replay:saved-chart-layouts',
   'market-replay:timeframe-preferences',
   'market-replay:drawing-favorites:v1',
-  'market-replay:indicator-settings:v1',
-  'market-replay:trade-review:v1',
+  INDICATOR_INPUT_SETTINGS_STORAGE_KEY,
+  LEGACY_REVIEW_KEY,
   'market-replay:workspace-settings:v1',
   'replay:eval',
   'replay:eval:accounts',
 ] as const
 
-const SYNCED = new Set<string>(SYNCED_PREFERENCE_KEYS)
+const SYNCED = new Set<string>(SYNCED_PREFERENCE_KEYS.filter((key) => key !== LEGACY_REVIEW_KEY))
 /**
  * Session state this browser writes authoritatively (see eval-store). Its
  * backend copy is a debounced mirror that can lag or be lost to an unload,
@@ -205,6 +219,7 @@ export async function hydratePreferences(storage: PreferenceStorage | null = bro
   if (!storage) return
   try {
     const remote = await withTimeout(fetchPreferences(), HYDRATE_TIMEOUT_MS, 'preference hydrate timed out')
+    legacyReview = remote[LEGACY_REVIEW_KEY] ?? null
     for (const [key, payload] of Object.entries(remote)) {
       if (!SYNCED.has(key)) continue
       if (LOCAL_WRITER_WINS_KEYS.has(key)) {
@@ -219,6 +234,7 @@ export async function hydratePreferences(storage: PreferenceStorage | null = bro
   } catch {
     // Keep whatever this browser already had.
   }
+  migrateLocalIndicatorData(storage)
 }
 
 /** Races promise against a timeout, rejecting with message if it loses. Shared by every hydrate-on-boot path (preferences, drawing templates) so a slow backend delays, never blocks, startup. */

@@ -1,3 +1,4 @@
+import { useStation } from '../../store/workstation'
 import { Activity, ArrowRight, BarChart3, ClipboardCheck, Download, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { evalAccountName, evalStatus, shortEvalAccountHash } from '../../eval/rules'
@@ -55,7 +56,7 @@ function statusTone(account: AccountView): string {
   if (account.phase === 'ready') return 'text-muted'
   if (account.runtime.outcome === 'passed') return 'text-profit-bright'
   if (account.runtime.outcome === 'failed') return 'text-loss-bright'
-  return account.isCurrent && account.phase === 'running' ? 'text-active-bright' : 'text-muted'
+  return account.isCurrent && account.phase === 'running' ? 'text-evaluation' : 'text-muted'
 }
 
 function profitFactor(trades: EvalTradeRecord[]): string {
@@ -83,9 +84,9 @@ function equityCurve(trades: EvalTradeRecord[], startBalance: number, startTs: n
 
 function Metric({ label, value, tone = 'text-ink' }: { label: string; value: string; tone?: string }) {
   return (
-    <div className="min-h-20 rounded-[14px] border border-line-strong bg-surface-1 px-4 py-3">
-      <dt className="text-ui-body text-muted">{label}</dt>
-      <dd className={`mt-1 font-mono text-lg font-semibold tabular-nums ${tone}`}>{value}</dd>
+    <div className="min-w-0 bg-surface-1 px-4 py-3">
+      <dt className="text-ui-table text-muted">{label}</dt>
+      <dd className={`mt-1 wrap-anywhere font-mono text-ui-section font-semibold tabular-nums ${tone}`}>{value}</dd>
     </div>
   )
 }
@@ -98,12 +99,12 @@ function ProgressLine({ label, value, pct, tone = 'accent' }: { label: string; v
   const fill = tone === 'profit' ? 'bg-profit' : tone === 'loss' ? 'bg-loss' : tone === 'caution' ? 'bg-caution' : 'bg-active'
   return (
     <div className="py-2">
-      <div className="mb-1.5 flex items-center justify-between gap-2 text-ui-meta">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-ui-table">
         <span className="text-muted">{label}</span>
         <span className="font-mono text-ink">{value}</span>
       </div>
-      <div className="h-1 overflow-hidden rounded-full bg-surface-3" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}>
-        <div className={`h-full rounded-full ${fill}`} style={{ width }} />
+      <div className="h-1 overflow-hidden rounded-control bg-surface-3" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}>
+        <div className={`h-full rounded-control ${fill}`} style={{ width }} />
       </div>
     </div>
   )
@@ -237,6 +238,8 @@ export function EvaluationPanel() {
   }, [replay.fill, savedAccountViews, session])
 
   const selected = detailAccountId ? accounts.find((account) => account.id === detailAccountId) ?? null : null
+  const display = useStation()
+  const masked = selected?.isCurrent && selected.phase === 'running' && (display.privacy !== 'full' || display.hideResults || display.hideBalance)
   const selectedDisplayName = selected ? evaluationDisplayName({ accountId: selected.id, name: selected.name }) : ''
   const selectedEquityCurve = selected ? equityCurve(selected.trades, selected.runtime.startBalance, selected.startTs, chartWorkspace.timezone) : null
   const selectedEquityReferenceLines: LineChartReferenceLine[] = selected ? [
@@ -291,9 +294,9 @@ export function EvaluationPanel() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       {accounts.length === 0 ? (
-        <div className="grid min-h-0 flex-1 place-items-center px-6 text-center">
+        <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto p-5 text-center">
           <div>
-            <Activity size={24} className="mx-auto mb-3 text-dim" />
+            <Activity size={24} className="mx-auto mb-3 text-evaluation" />
             <p className="text-ui-body font-medium text-ink">No evaluation accounts</p>
             <p className="mt-1 text-ui-meta leading-relaxed text-muted">Create an account to backtest prop rules and preserve its progress.</p>
             <a href="/start/eval" className="primary-button mt-4 inline-flex">Create evaluation</a>
@@ -302,9 +305,9 @@ export function EvaluationPanel() {
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <section aria-label="Saved evaluations">
-            <div className="flex h-10 items-center justify-between border-b border-line px-3">
-              <span className="text-ui-meta font-medium text-muted">Saved evaluations</span>
-              <a href="/start/eval" className="primary-button h-7 px-2.5" aria-label="Create new evaluation account"><Plus size={13} />New</a>
+            <div className="sticky top-0 z-10 flex min-h-(--ui-panel) flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-1 px-3 py-2">
+              <span className="text-ui-body font-semibold text-evaluation">Saved evaluations</span>
+              <a href="/start/eval" className="primary-button gap-1 px-2" aria-label="Create new evaluation account"><Plus size={13} />New</a>
             </div>
             <ul className="divide-y divide-line">
               {accounts.map((account) => {
@@ -318,9 +321,9 @@ export function EvaluationPanel() {
                 const metadataText = metadata.join(' · ')
                 return (
                   <li key={account.id}>
-                    <button type="button" onClick={(event) => { if (account.phase === 'ready') return; detailTriggerRef.current = event.currentTarget; setDetailAccountId(account.id); setConfirmingDelete(false) }} aria-current={live ? 'true' : undefined} aria-label={`Inspect evaluation account ${displayName}, ${ruleLabel}`} className={`min-h-[4.5rem] w-full px-3 py-2.5 text-left transition-colors ${live ? 'bg-active/10 ring-1 ring-inset ring-active/35 hover:bg-active/15' : account.phase === 'ready' ? 'cursor-default hover:bg-surface-2' : 'hover:bg-surface-2'}`}>
-                      <span className="flex min-w-0 items-center justify-between gap-3"><strong className={`min-w-0 truncate text-ui-body font-semibold ${live ? 'text-active-bright' : 'text-ink'}`}>{displayName}</strong><span className={`shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] ${statusTone(account)}`}>{statusLabel(account)}</span></span>
-                      <span title={metadataText} className="mt-1 block truncate font-mono text-ui-meta text-dim">{metadataText}</span>
+                    <button type="button" onClick={(event) => { if (account.phase === 'ready') return; detailTriggerRef.current = event.currentTarget; setDetailAccountId(account.id); setConfirmingDelete(false) }} aria-disabled={account.phase === 'ready'} aria-current={live ? 'true' : undefined} aria-label={`Inspect evaluation account ${displayName}, ${ruleLabel}`} className={`min-h-16 w-full px-3 py-3 text-left ${live ? 'bg-active/10 hover:bg-active/15' : account.phase === 'ready' ? 'cursor-default' : 'hover:bg-surface-2'}`}>
+                      <span className="flex min-w-0 items-center justify-between gap-3"><strong className={`min-w-0 truncate text-ui-body font-semibold ${live ? 'text-active-bright' : 'text-ink'}`}>{displayName}</strong><span className={`shrink-0 rounded-control bg-surface-3 px-2 py-1 text-ui-meta font-semibold ${statusTone(account)}`}>{statusLabel(account)}</span></span>
+                      <span title={metadataText} className="mt-1 block truncate text-ui-table text-muted">{metadataText}</span>
                     </button>
                   </li>
                 )
@@ -330,104 +333,101 @@ export function EvaluationPanel() {
 
           {selected ? (
             <DetailDialog
+              contentClassName="sm:w-[min(62rem,calc(100vw-2rem))]!"
               titleId="eval-account-details-heading"
               onClose={() => setDetailAccountId(null)}
               returnFocusRef={detailTriggerRef}
               title={<div className="flex min-w-0 items-center gap-1.5"><h2 id="eval-account-details-heading" className="truncate text-ui-title font-semibold text-ink">{selectedDisplayName}</h2><SourceNameEditor currentName={selected.name} defaultName={`#${shortEvalAccountHash(selected.id)}`} sourceLabel="evaluation account" onSave={renameSelected} /></div>}
-              status={<span className={`flex items-center gap-1 rounded-control bg-surface-2 px-2 py-1 font-mono text-ui-meta font-semibold ${statusTone(selected)}`}>{selected.isCurrent && selected.phase === 'running' ? <span className="size-1.5 animate-replay-pulse rounded-full bg-active" aria-hidden="true" /> : null}{statusLabel(selected)}</span>}
+              status={<>
+                <span className="shrink-0 rounded-control bg-evaluation/10 px-2 py-1 text-ui-meta font-semibold text-evaluation max-sm:hidden">Evaluation</span>
+                <span className={`rounded-control bg-surface-2 px-2 py-1 text-ui-meta font-semibold ${statusTone(selected)}`}>{statusLabel(selected)}</span>
+              </>}
             >
             <section className="p-4 sm:p-5" aria-labelledby="eval-account-details-heading">
 
-              {selected.phase === 'ready' ? (
+              {masked ? <p role="status">Results hidden. Risk limits remain visible on the replay panel.</p> : selected.phase === 'ready' ? (
                 <div className="border-t border-line px-3 py-5">
                   <p className="text-ui-body font-medium text-ink">This account has not started.</p>
                   <p className="mt-1 text-ui-meta leading-relaxed text-muted">Balance, equity, rule progress, and trade history begin only when you start the evaluation.</p>
                   <div className="mt-4 flex gap-2">
                     <button type="button" onClick={selected.isCurrent ? activate : resumeSelected} className="primary-button flex-1"><ArrowRight size={14} />Start Eval</button>
-                    <button type="button" onClick={deleteSelected} className={`shrink-0 ${confirmingDelete ? 'primary-button bg-loss text-white' : 'secondary-button text-loss'}`} aria-label={confirmingDelete ? `Confirm delete ${evalAccountName(selected.config)} evaluation` : `Delete ${evalAccountName(selected.config)} evaluation`}><Trash2 size={14} />{confirmingDelete ? 'Confirm delete' : 'Delete Eval'}</button>
+                    <button type="button" onClick={deleteSelected} className={`shrink-0 ${confirmingDelete ? 'secondary-button border-loss bg-loss/15 text-loss-bright' : 'secondary-button text-loss-bright'}`} aria-label={confirmingDelete ? `Confirm delete ${evalAccountName(selected.config)} evaluation` : `Delete ${evalAccountName(selected.config)} evaluation`}><Trash2 size={14} />{confirmingDelete ? 'Confirm delete' : 'Delete Eval'}</button>
                   </div>
                 </div>
               ) : (
                 <>
-              <div className="grid gap-4 lg:grid-cols-2">
-              <section className="rounded-[14px] border border-line-strong bg-surface-1 p-4" aria-labelledby="account-rules-heading">
-              <h3 id="account-rules-heading" className="text-ui-body font-semibold text-ink">Account rules</h3>
-              <div className="mt-2 divide-y divide-line">
-              <ProgressLine
-                label="Account size"
-                value={`${currency.format(selected.balance)} / ${currency.format(selected.config.accountSize)}`}
-                pct={selected.balance / selected.config.accountSize}
-                tone="accent"
-              />
-              <ProgressLine
-                label="Profit target"
-                value={`${currency.format(selected.status.realizedProfit)} / ${currency.format(selected.config.profitTarget)}`}
-                pct={selected.status.targetPct}
-                tone={selected.status.targetPct >= 1 ? 'profit' : selected.runtime.outcome === 'failed' ? 'loss' : 'accent'}
-              />
-              <ProgressLine
-                label="Max drawdown"
-                value={`${currency.format(selected.status.totalDrawdown)} / ${currency.format(selected.config.maxTotalLoss)}`}
-                pct={selected.status.totalPct}
-                tone={selected.status.totalPct >= 1 || selected.status.failReason === 'total' ? 'loss' : 'caution'}
-              />
-              {selected.config.maxDailyLoss > 0 ? (
-                <ProgressLine label="Daily loss limit" value={`${currency.format(selected.status.dailyLoss)} / ${currency.format(selected.config.maxDailyLoss)}`} pct={selected.status.dailyPct} tone={selected.status.dailyPct >= 1 || selected.status.failReason === 'daily' ? 'loss' : 'caution'} />
-              ) : null}
-              {selected.config.minTradingDays > 0 ? (
-                <ProgressLine label="Min trading days" value={`${selected.status.daysTraded} / ${selected.config.minTradingDays}`} pct={selected.status.daysTraded / selected.config.minTradingDays} tone={selected.status.minDaysMet ? 'profit' : 'accent'} />
-              ) : null}
-              {selected.config.consistencyRulePct > 0 ? (
-                <ProgressLine label="Consistency" value={`${selected.status.realizedProfit > 0 ? percentage.format(selected.status.consistencyPct) : '—'} / ${selected.config.consistencyRulePct}%`} pct={selected.status.consistencyPct / (selected.config.consistencyRulePct / 100)} tone={selected.status.consistencyMet ? 'profit' : selected.status.targetPct >= 1 ? 'loss' : 'caution'} />
-              ) : null}
-              </div>
-              </section>
-              <dl className="grid grid-cols-2 gap-2">
-                <Metric label="Balance" value={currency.format(selected.balance)} />
-                <Metric label="Equity" value={currency.format(selected.equity)} tone={selected.status.liveProfit >= 0 ? 'text-profit-bright' : 'text-loss-bright'} />
-                <Metric label="Realized P&L" value={currency.format(selected.status.realizedProfit)} tone={selected.status.realizedProfit >= 0 ? 'text-profit-bright' : 'text-loss-bright'} />
-                <Metric label="Peak equity" value={currency.format(selected.runtime.peakEquity)} />
-                <Metric label="Closed trades" value={String(selected.trades.length)} />
-                <Metric label="Profit factor" value={profitFactor(selected.trades)} />
-              </dl>
-              </div>
-              {selectedEquityCurve ? <section className="mt-4 rounded-[14px] border border-line-strong bg-surface-1 p-4" aria-labelledby="evaluation-equity-curve-heading">
-                <h3 id="evaluation-equity-curve-heading" className="text-ui-body font-semibold text-ink">Equity curve</h3>
-                <div className="mt-3 overflow-x-auto pb-1">
-                  <LineChart values={selectedEquityCurve.values} xLabels={selectedEquityCurve.labels} referenceLines={selectedEquityReferenceLines} fillArea showPoints valueLabel="Equity" valueFormatter={(value) => currency.format(value)} ariaLabel="Equity curve for this evaluation account" />
-                </div>
-              </section> : null}
-              {selected.isCurrent && selected.phase === 'running' ? <div className="mt-4 grid w-full grid-cols-2 gap-2 sm:grid-cols-3"><button type="button" disabled={selected.trades.length === 0} onClick={() => downloadEvalTradeHistory(selected)} className="secondary-button w-full justify-center" aria-label="Download evaluation trade history as CSV"><Download size={14} />CSV</button><a href={selectedReportsHref ?? '/analytics'} className="secondary-button w-full justify-center" aria-label={`Open evaluation account ${selectedDisplayName} analytics`}><BarChart3 size={14} />Analytics</a><button type="button" onClick={() => { openReview({ id: selected.id, type: 'evaluation', title: selectedDisplayName }); setDetailAccountId(null) }} className="secondary-button w-full justify-center"><ClipboardCheck size={14} />Review</button></div> : null}
-
-              {selected.runtime.outcome === 'in_progress' && (!selected.isCurrent || selected.phase === 'paused') ? (
-                <div className="mt-4 grid w-full grid-cols-2 gap-2 sm:grid-cols-5">
-                  <button type="button" onClick={resumeSelected} className="primary-button w-full justify-center"><ArrowRight size={14} />Resume Eval</button>
-                  <button type="button" disabled={selected.trades.length === 0} onClick={() => downloadEvalTradeHistory(selected)} className="secondary-button w-full justify-center" aria-label="Download evaluation trade history as CSV"><Download size={14} />CSV</button>
-                  <a href={selectedReportsHref ?? '/analytics'} className="secondary-button w-full justify-center" aria-label={`Open evaluation account ${selectedDisplayName} analytics`}><BarChart3 size={14} />Analytics</a>
-                  <button type="button" onClick={() => { openReview({ id: selected.id, type: 'evaluation', title: selectedDisplayName }); setDetailAccountId(null) }} className="secondary-button w-full justify-center"><ClipboardCheck size={14} />Review</button>
-                  <button type="button" onClick={deleteSelected} className={`w-full justify-center ${confirmingDelete ? 'primary-button bg-loss text-white' : 'secondary-button text-loss'}`} aria-label={confirmingDelete ? `Confirm delete ${evalAccountName(selected.config)} evaluation` : `Delete ${evalAccountName(selected.config)} evaluation`}><Trash2 size={14} />{confirmingDelete ? 'Confirm delete' : 'Delete Eval'}</button>
-                </div>
-              ) : null}
-              {selected.runtime.outcome === 'failed' ? (
-                <div className="mt-4 grid w-full grid-cols-2 gap-2 sm:grid-cols-4">
-                  {selected.isCurrent ? <button type="button" onClick={retry} className="primary-button w-full justify-center"><RotateCcw size={14} />Retry with new account</button> : null}
-                  <button type="button" disabled={selected.trades.length === 0} onClick={() => downloadEvalTradeHistory(selected)} className="secondary-button w-full justify-center" aria-label="Download evaluation trade history as CSV"><Download size={14} />CSV</button>
-                  <a href={selectedReportsHref ?? '/analytics'} className="secondary-button w-full justify-center" aria-label={`Open evaluation account ${selectedDisplayName} analytics`}><BarChart3 size={14} />Analytics</a>
-                  <button type="button" onClick={deleteSelected} className={`w-full justify-center ${confirmingDelete ? 'primary-button bg-loss text-white' : 'secondary-button text-loss'}`} aria-label={confirmingDelete ? `Confirm delete ${evalAccountName(selected.config)} evaluation` : `Delete ${evalAccountName(selected.config)} evaluation`}><Trash2 size={14} />{confirmingDelete ? 'Confirm delete' : 'Delete Eval'}</button>
-                </div>
-              ) : null}
-              {selected.runtime.outcome === 'passed' ? (
-                <div className="mt-4 grid w-full grid-cols-2 gap-2 sm:grid-cols-4">
-                  <button type="button" disabled={selected.trades.length === 0} onClick={() => downloadEvalTradeHistory(selected)} className="secondary-button w-full justify-center" aria-label="Download evaluation trade history as CSV"><Download size={14} />CSV</button>
-                  <a href={selectedReportsHref ?? '/analytics'} className="secondary-button w-full justify-center" aria-label={`Open evaluation account ${selectedDisplayName} analytics`}><BarChart3 size={14} />Analytics</a>
-                  <button type="button" onClick={() => { openReview({ id: selected.id, type: 'evaluation', title: selectedDisplayName }); setDetailAccountId(null) }} className="secondary-button w-full justify-center"><ClipboardCheck size={14} />Review</button>
-                  <button type="button" onClick={deleteSelected} className={`w-full justify-center ${confirmingDelete ? 'primary-button bg-loss text-white' : 'secondary-button text-loss'}`} aria-label={confirmingDelete ? `Confirm delete ${evalAccountName(selected.config)} evaluation` : `Delete ${evalAccountName(selected.config)} evaluation`}><Trash2 size={14} />{confirmingDelete ? 'Confirm delete' : 'Delete Eval'}</button>
-                </div>
-              ) : null}
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <section className="min-w-0 border-y border-line bg-surface-1 p-4" aria-labelledby="account-rules-heading">
+                      <h3 id="account-rules-heading" className="text-ui-title font-semibold text-ink">Account rules</h3>
+                      <div className="mt-2 divide-y divide-line">
+                        <ProgressLine
+                          label="Account size"
+                          value={`${currency.format(selected.balance)} / ${currency.format(selected.config.accountSize)}`}
+                          pct={selected.balance / selected.config.accountSize}
+                          tone="accent"
+                        />
+                        <ProgressLine
+                          label="Profit target"
+                          value={`${currency.format(selected.status.realizedProfit)} / ${currency.format(selected.config.profitTarget)}`}
+                          pct={selected.status.targetPct}
+                          tone={selected.status.targetPct >= 1 ? 'profit' : selected.runtime.outcome === 'failed' ? 'loss' : 'accent'}
+                        />
+                        <ProgressLine
+                          label="Max drawdown"
+                          value={`${currency.format(selected.status.totalDrawdown)} / ${currency.format(selected.config.maxTotalLoss)}`}
+                          pct={selected.status.totalPct}
+                          tone={selected.status.totalPct >= 1 || selected.status.failReason === 'total' ? 'loss' : 'caution'}
+                        />
+                        {selected.config.maxDailyLoss > 0 ? (
+                          <ProgressLine label="Daily loss limit" value={`${currency.format(selected.status.dailyLoss)} / ${currency.format(selected.config.maxDailyLoss)}`} pct={selected.status.dailyPct} tone={selected.status.dailyPct >= 1 || selected.status.failReason === 'daily' ? 'loss' : 'caution'} />
+                        ) : null}
+                        {selected.config.minTradingDays > 0 ? (
+                          <ProgressLine label="Min trading days" value={`${selected.status.daysTraded} / ${selected.config.minTradingDays}`} pct={selected.status.daysTraded / selected.config.minTradingDays} tone={selected.status.minDaysMet ? 'profit' : 'accent'} />
+                        ) : null}
+                        {selected.config.consistencyRulePct > 0 ? (
+                          <ProgressLine label="Consistency" value={`${selected.status.realizedProfit > 0 ? percentage.format(selected.status.consistencyPct) : '—'} / ${selected.config.consistencyRulePct}%`} pct={selected.status.consistencyPct / (selected.config.consistencyRulePct / 100)} tone={selected.status.consistencyMet ? 'profit' : selected.status.targetPct >= 1 ? 'loss' : 'caution'} />
+                        ) : null}
+                      </div>
+                    </section>
+                    <dl className="grid grid-cols-2 gap-px border-y border-line bg-line">
+                      <Metric label="Balance" value={currency.format(selected.balance)} />
+                      <Metric label="Equity" value={currency.format(selected.equity)} tone={selected.status.liveProfit >= 0 ? 'text-profit-bright' : 'text-loss-bright'} />
+                      <Metric label="Realized P&L" value={currency.format(selected.status.realizedProfit)} tone={selected.status.realizedProfit >= 0 ? 'text-profit-bright' : 'text-loss-bright'} />
+                      <Metric label="Peak equity" value={currency.format(selected.runtime.peakEquity)} />
+                      <Metric label="Closed trades" value={String(selected.trades.length)} />
+                      <Metric label="Profit factor" value={profitFactor(selected.trades)} />
+                    </dl>
+                  </div>
+                  {selectedEquityCurve ? <section className="mt-4 min-w-0 border-y border-line bg-surface-1 p-4" aria-labelledby="evaluation-equity-curve-heading">
+                    <h3 id="evaluation-equity-curve-heading" className="text-ui-title font-semibold text-ink">Equity curve</h3>
+                    <div className="mt-3 overflow-x-auto pb-1">
+                      <LineChart values={selectedEquityCurve.values} xLabels={selectedEquityCurve.labels} referenceLines={selectedEquityReferenceLines} fillArea showPoints valueLabel="Equity" valueFormatter={(value) => currency.format(value)} ariaLabel="Equity curve for this evaluation account" />
+                    </div>
+                  </section> : null}
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    {selected.runtime.outcome === 'in_progress' && (!selected.isCurrent || selected.phase === 'paused') && (
+                      <button type="button" onClick={resumeSelected} className="primary-button gap-2"><ArrowRight size={16} />Resume Eval</button>
+                    )}
+                    {selected.runtime.outcome === 'failed' && selected.isCurrent && (
+                      <button type="button" onClick={retry} className="primary-button gap-2"><RotateCcw size={16} />Retry with new account</button>
+                    )}
+                    <button type="button" disabled={selected.trades.length === 0} onClick={() => downloadEvalTradeHistory(selected)} className="secondary-button" aria-label="Download evaluation trade history as CSV"><Download size={16} />CSV</button>
+                    <a href={selectedReportsHref ?? '/analytics'} className="secondary-button" aria-label={`Open evaluation account ${selectedDisplayName} analytics`}><BarChart3 size={16} />Analytics</a>
+                    {selected.runtime.outcome !== 'failed' && (
+                      <button type="button" onClick={() => { openReview({ id: selected.sessionId ?? selected.id, type: 'evaluation', title: selectedDisplayName }); setDetailAccountId(null) }} className="secondary-button"><ClipboardCheck size={16} />Review</button>
+                    )}
+                    {(!selected.isCurrent || selected.phase !== 'running') && (
+                      <button type="button" onClick={deleteSelected}
+                        className={`secondary-button ml-auto text-loss-bright ${confirmingDelete ? 'border-loss bg-loss/15' : ''}`}
+                        aria-label={confirmingDelete ? `Confirm delete ${evalAccountName(selected.config)} evaluation` : `Delete ${evalAccountName(selected.config)} evaluation`}>
+                        <Trash2 size={16} />{confirmingDelete ? 'Confirm delete' : 'Delete Eval'}
+                      </button>
+                    )}
+                  </div>
                 </>
               )}
 
-              <TradeHistory trades={selected.trades} timezone={chartWorkspace.timezone} onReviewTrade={(tradeId) => { openReview({ id: selected.id, type: 'evaluation', title: selectedDisplayName }, tradeId); setDetailAccountId(null) }} />
+              {!masked && <TradeHistory trades={selected.trades} timezone={chartWorkspace.timezone} onReviewTrade={(tradeId) => { openReview({ id: selected.sessionId ?? selected.id, type: 'evaluation', title: selectedDisplayName }, tradeId); setDetailAccountId(null) }} />}
             </section>
             </DetailDialog>
           ) : null}

@@ -1,19 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchChartBarsAt, fetchEconWeek, fetchIndicators, runIndicator } from './client'
+import { fetchChartBarsAt, fetchEconWeek, runIndicator } from './client'
 const indicatorMocks = vi.hoisted(() => ({
-  catalog: vi.fn(),
   run: vi.fn(),
 }))
 
 vi.mock('../replay/local-indicator-engine', () => ({
-  localIndicatorCatalog: indicatorMocks.catalog,
   runLocalIndicator: indicatorMocks.run,
 }))
 
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
-  indicatorMocks.catalog.mockReset()
   indicatorMocks.run.mockReset()
 })
 
@@ -97,84 +94,52 @@ describe('API client transient recovery', () => {
     })).rejects.toThrow()
   })
 
-  it('loads local descriptors and runs against spoiler-safe display bars', async () => {
-    const descriptor = [{
-      id: 'gb69-cbmor', name: 'GB69 CB MOR Range & Levels', version: 1,
-      meta: { onMainPanel: true, format: 'inherit' },
-      inputs: [{ kind: 'bool', key: 'show_lines', label: 'Show lines', default: true }],
-    }]
-    const result = { draws: [{ id: 1, kind: 'ray' as const, t0: 120, y0: 100, style: {} }], plots: [], onMainPanel: true }
-    indicatorMocks.catalog.mockResolvedValue(descriptor)
-    indicatorMocks.run.mockResolvedValue(result)
-    const symbol = {
-      symbol: 'NQ', name: 'Nasdaq', kind: 'future', tickSize: 0.25, pointValue: 20,
-      currency: 'USD', priceDecimals: 2, sessionTz: 'America/New_York', rollRule: '',
-      commissionPerSide: 0, defaultSlippageTicks: 0, ranges: {},
-    }
-    const bars = [
-      { time: 120, openTicks: 400, highTicks: 404, lowTicks: 396, closeTicks: 402, volume: 10 },
-      { time: 600, openTicks: 401, highTicks: 405, lowTicks: 397, closeTicks: 403, volume: 11 },
-      { time: 660, openTicks: 402, highTicks: 406, lowTicks: 398, closeTicks: 404, volume: 12 },
-    ]
-    const dailyBars = [{ time: 120, openTicks: 390, highTicks: 410, lowTicks: 380, closeTicks: 405, volume: 100 }]
+  it.each(['ema', 'rsi'])('rejects removed case-sensitive study %s before loading history', async (script) => {
     const fetchMock = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response(JSON.stringify([symbol]), { status: 200, headers: { 'Content-Type': 'application/json' } }))
-      .mockResolvedValueOnce(new Response(JSON.stringify(bars), { status: 200, headers: { 'Content-Type': 'application/json' } }))
-      .mockResolvedValueOnce(new Response(JSON.stringify(bars), { status: 200, headers: { 'Content-Type': 'application/json' } }))
-      .mockResolvedValueOnce(new Response(JSON.stringify(dailyBars), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     vi.stubGlobal('fetch', fetchMock)
-
-    await expect(fetchIndicators()).resolves.toEqual(descriptor)
-    await expect(runIndicator('NQ', '5m', 'gb69-cbmor', 600, { show_lines: false })).resolves.toEqual(result)
-    await expect(runIndicator('NQ', '5m', 'im-duy', 600, {})).resolves.toEqual(result)
-
-    expect(fetchMock).toHaveBeenCalledTimes(4)
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/v1/symbols')
-    const request = new URL(String(fetchMock.mock.calls[1]?.[0]), 'http://localhost')
-    expect(request.pathname).toBe('/api/v1/chart-bars/at')
-    expect(request.searchParams.get('at')).toBe('600')
-    expect(request.searchParams.get('to')).toBe('600')
-    expect(request.searchParams.get('before')).toBe('1500')
-    const dailyRequest = new URL(String(fetchMock.mock.calls[3]?.[0]), 'http://localhost')
-    expect(dailyRequest.searchParams.get('tf')).toBe('1d')
-    expect(dailyRequest.searchParams.get('before')).toBe('62')
-    expect(indicatorMocks.run).toHaveBeenNthCalledWith(1, 'NQ', '5m', 'gb69-cbmor', bars.slice(0, 2), { show_lines: false }, 0.25, 'America/New_York', [], true, undefined)
-    expect(indicatorMocks.run).toHaveBeenNthCalledWith(2, 'NQ', '5m', 'im-duy', bars.slice(0, 2), {}, 0.25, 'America/New_York', dailyBars, true, undefined)
-    expect(request.searchParams.get('indicatorWindow')).toBe('1')
+    await expect(runIndicator('NQ', '1m', script, 600, {})).rejects.toThrow(`Unknown local indicator: ${script}`)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(indicatorMocks.run).not.toHaveBeenCalled()
   })
 
-  it('coalesces concurrent indicator history requests for one replay cursor', async () => {
+  it.each(['1m', '1d'] as const)('coalesces identical chart reads without mixing daily context on %s', async (tf) => {
     const symbol = {
       symbol: 'NQ', name: 'Nasdaq', kind: 'future', tickSize: 0.25, pointValue: 20,
       currency: 'USD', priceDecimals: 2, sessionTz: 'America/New_York', rollRule: '',
       commissionPerSide: 0, defaultSlippageTicks: 0, ranges: {},
     }
-    const bars = [{ time: 600, openTicks: 400, highTicks: 404, lowTicks: 396, closeTicks: 402, volume: 10 }]
+    const at = 86400
+    const bars = [{ time: at, openTicks: 400, highTicks: 404, lowTicks: 396, closeTicks: 402, volume: 10 }]
+    const daily = [{ ...bars[0], time: 0, highTicks: 500 }]
+    const future = { ...bars[0], time: at + 60 }
+    const requests: URL[] = []
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
-      const path = new URL(String(input), 'http://localhost').pathname
-      return new Response(JSON.stringify(path === '/api/v1/symbols' ? [symbol] : bars), {
-        status: 200, headers: { 'Content-Type': 'application/json' },
-      })
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/symbols') return Response.json([symbol])
+      requests.push(url)
+      return Response.json(url.searchParams.get('before') === '1500' ? [...bars, future] : [...daily, ...bars, future])
     })
     vi.stubGlobal('fetch', fetchMock)
-    indicatorMocks.run.mockResolvedValue({ draws: [], plots: [] })
 
-    await Promise.all([
-      runIndicator('NQ', '1m', 'ema', 600, {}),
-      runIndicator('NQ', '1m', 'rsi', 600, {}),
+    const signal = new AbortController().signal
+    const scripts = ['EMA', 'RSI', 'DC_ADR']
+    await Promise.all(scripts.map(script => runIndicator('NQ', tf, script, at, {}, signal, 'rth')))
+    expect(requests.map(({ searchParams: q }) => [q.get('tf'), q.get('before'), q.get('session'), q.get('to')])).toEqual([
+      [tf, '1500', 'rth', String(at)], ['1d', '12', 'eth', String(at)],
     ])
-
-    const chartRequests = fetchMock.mock.calls.filter(([input]) =>
-      new URL(String(input), 'http://localhost').pathname === '/api/v1/chart-bars/at')
-    expect(chartRequests).toHaveLength(1)
-    expect(indicatorMocks.run).toHaveBeenCalledTimes(2)
+    for (const script of scripts) {
+      expect(indicatorMocks.run).toHaveBeenCalledWith({ script, context: {
+        symbol: 'NQ', timeframe: tf, inputs: {}, tickSize: 0.25, bars, dailyBars: script === 'DC_ADR' ? daily : [],
+        supplemental: expect.objectContaining({ cursorTs: at, session: 'rth' }),
+      } }, signal)
+    }
   })
 
   it('does not start local calculation after the caller has aborted', async () => {
     const controller = new AbortController()
     controller.abort()
 
-    await expect(runIndicator('NQ', '1m', 'killzones', 900, {}, controller.signal))
+    await expect(runIndicator('NQ', '1m', 'EMA', 900, {}, controller.signal))
       .rejects.toMatchObject({ name: 'AbortError' })
     expect(indicatorMocks.run).not.toHaveBeenCalled()
   })

@@ -22,6 +22,8 @@ type ConfidenceInterval struct {
 // deviation ratio on trade R values, with a zero benchmark; it is nil when
 // every bootstrap sample has undefined variance.
 type BootstrapResult struct {
+	Method       string              `json:"method"`
+	Blocks       int                 `json:"blocks"`
 	ExpectancyR  ConfidenceInterval  `json:"expectancyR"`
 	MaxDrawdownR ConfidenceInterval  `json:"maxDrawdownR"`
 	TradeRSharpe *ConfidenceInterval `json:"tradeRSharpe"`
@@ -30,12 +32,7 @@ type BootstrapResult struct {
 	Seed         int64               `json:"seed"`
 }
 
-// BootstrapOptions mirrors bootstrap.ts' BootstrapOptions, except Seed is
-// always a concrete value here rather than optional: per policy P8, "no
-// seed supplied" is resolved to a freshly generated one by the httpapi
-// layer (same randomSeed() helper the Monte Carlo simulator uses) before
-// this pure function ever runs — this package always knows, and always
-// reports, the seed actually used.
+// BootstrapOptions includes the resolved seed so a report is reproducible.
 type BootstrapOptions struct {
 	Iterations *int
 	Confidence *float64
@@ -70,6 +67,17 @@ func sharpeOf(values []float64) (float64, bool) {
 // canceled request returns ctx.Err() promptly instead of finishing all
 // 50,000 possible iterations first.
 func BootstrapAnalytics(ctx context.Context, values []float64, opts BootstrapOptions) (BootstrapResult, error) {
+	return bootstrapBlocks(ctx, finiteFloats(values), nil, opts)
+}
+
+// Each draw selects one intact block. Variable-length days must not be
+// truncated or averaged with equal weight: the estimand is R per close.
+func bootstrapBlocks(
+	ctx context.Context,
+	r []float64,
+	blocks []edgeBoundary,
+	opts BootstrapOptions,
+) (BootstrapResult, error) {
 	iterations := bootstrapDefaultIterations
 	if opts.Iterations != nil {
 		iterations = *opts.Iterations
@@ -92,32 +100,52 @@ func BootstrapAnalytics(ctx context.Context, values []float64, opts BootstrapOpt
 		confidence = bootstrapMaxConfidence
 	}
 
-	r := finiteFloats(values)
+	result := BootstrapResult{
+		Method: "trade-iid", Blocks: len(r), Iterations: iterations, Confidence: confidence, Seed: opts.Seed,
+	}
+	if len(blocks) != 0 {
+		result.Method, result.Blocks = "trading-day-block", len(blocks)
+	}
 	if len(r) == 0 {
-		empty := ConfidenceInterval{}
-		return BootstrapResult{
-			ExpectancyR: empty, MaxDrawdownR: empty,
-			Iterations: iterations, Confidence: confidence, Seed: opts.Seed,
-		}, nil
+		return result, nil
+	}
+	if result.Blocks == 1 {
+		// A single block always draws exactly the observed path.
+		constant := func(v float64) ConfidenceInterval {
+			return ConfidenceInterval{Lower: v, Median: v, Upper: v}
+		}
+		result.ExpectancyR = constant(average(r))
+		result.MaxDrawdownR = constant(maxDrawdownOfSeries(r))
+		if sharpe, ok := sharpeOf(r); ok {
+			interval := constant(sharpe)
+			result.TradeRSharpe = &interval
+		}
+		return result, ctx.Err()
 	}
 
 	rng := newSeededRandom(opts.Seed)
 	expectancy := make([]float64, iterations)
 	drawdown := make([]float64, iterations)
 	sharpeValues := make([]float64, 0, iterations)
-	sample := make([]float64, len(r))
+	sample := make([]float64, 0, len(r))
 	for iteration := 0; iteration < iterations; iteration++ {
 		if iteration%bootstrapCancellationCheckInterval == 0 {
 			if err := ctx.Err(); err != nil {
 				return BootstrapResult{}, err
 			}
 		}
-		for i := range sample {
-			idx := int(rng.next() * float64(len(r)))
-			if idx >= len(r) {
-				idx = len(r) - 1
+		sample = sample[:0]
+		for range result.Blocks {
+			idx := int(rng.next() * float64(result.Blocks))
+			if len(blocks) == 0 {
+				sample = append(sample, r[idx])
+				continue
 			}
-			sample[i] = r[idx]
+			start := 0
+			if idx > 0 {
+				start = blocks[idx-1].end
+			}
+			sample = append(sample, r[start:blocks[idx].end]...)
 		}
 		expectancy[iteration] = average(sample)
 		drawdown[iteration] = maxDrawdownOfSeries(sample)
@@ -126,13 +154,8 @@ func BootstrapAnalytics(ctx context.Context, values []float64, opts BootstrapOpt
 		}
 	}
 
-	result := BootstrapResult{
-		ExpectancyR:  confidenceIntervalOf(expectancy, confidence),
-		MaxDrawdownR: confidenceIntervalOf(drawdown, confidence),
-		Iterations:   iterations,
-		Confidence:   confidence,
-		Seed:         opts.Seed,
-	}
+	result.ExpectancyR = confidenceIntervalOf(expectancy, confidence)
+	result.MaxDrawdownR = confidenceIntervalOf(drawdown, confidence)
 	if len(sharpeValues) > 0 {
 		interval := confidenceIntervalOf(sharpeValues, confidence)
 		result.TradeRSharpe = &interval

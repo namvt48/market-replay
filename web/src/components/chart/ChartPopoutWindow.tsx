@@ -7,6 +7,7 @@ FORM: Narrow extension of Replay Desk; no separate visual-world seed applies.
 */
 import { useEffect, useRef, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { paintAppearance, useAppearance } from '../../store/appearance'
 import type { ChartPopoutTarget } from './chart-popout'
 
 interface ChartPopoutWindowProps {
@@ -16,6 +17,8 @@ interface ChartPopoutWindowProps {
 }
 
 export function ChartPopoutWindow({ target, onClose, children }: ChartPopoutWindowProps): ReactElement {
+  const display = useAppearance()
+  useEffect(() => { paintAppearance(target.root.ownerDocument.documentElement) }, [display, target])
   const closeFrameRef = useRef<number | null>(null)
   useEffect(() => {
     if (closeFrameRef.current) {

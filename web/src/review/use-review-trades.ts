@@ -35,6 +35,7 @@ function fromEngineTrade(source: ReviewSource, trade: EngineTrade | ClosedTrade)
     exitPriceTicks: trade.exitPriceTicks,
     realizedCents: trade.realizedCents,
     feesCents: trade.feesCents,
+    ambiguous: trade.ambiguous,
     mfeTicks: trade.mfeTicks,
     maeTicks: trade.maeTicks,
     rMultiple: trade.rMultiple,
@@ -75,7 +76,7 @@ export function useReviewTrades(): ReviewTradesState {
     sessionId: snapshot.sessionId,
     sessionStatus: snapshot.sessionStatus,
     symbol: snapshot.activeSymbol?.symbol ?? snapshot.symbol?.symbol ?? 'Replay session',
-    trades: snapshot.fill?.trades ?? [],
+    trades: snapshot.journal ?? snapshot.fill?.trades ?? [],
   }))
   const evaluation = useEvalSession((state) => ({
     accountId: state.accountId,
@@ -102,7 +103,7 @@ export function useReviewTrades(): ReviewTradesState {
       const records = source.id === evaluation.accountId || source.id === evaluation.sessionId
         ? evaluation.trades
         : loadEvalAccounts().find((account) => account.accountId === source.id || account.sessionId === source.id)?.trades
-      return (records ?? []).map((trade, index) => fromEvalTrade(source, trade, index))
+      return records ? records.map((trade, index) => fromEvalTrade(source, trade, index)) : null
     }
     return null
   }, [evaluation.accountId, evaluation.sessionId, evaluation.trades, replay.sessionId, replay.trades, source])
@@ -119,8 +120,9 @@ export function useReviewTrades(): ReviewTradesState {
     return () => controller.abort()
   }, [immediate, source, sourceKey])
 
+  const ordered = useMemo(() => (immediate ?? remote?.trades ?? []).toSorted((a, b) => b.exitTs - a.exitTs), [immediate, remote])
   if (!source) return { source: null, trades: [], status: 'idle', error: null }
-  if (immediate !== null) return { source, trades: immediate.toSorted((a, b) => b.exitTs - a.exitTs), status: 'success', error: null }
+  if (immediate !== null) return { source, trades: ordered, status: 'success', error: null }
   if (!remote || remote.key !== sourceKey) return { source, trades: [], status: 'loading', error: null }
-  return { source, trades: remote.trades.toSorted((a, b) => b.exitTs - a.exitTs), status: remote.error ? 'error' : 'success', error: remote.error }
+  return { source, trades: ordered, status: remote.error ? 'error' : 'success', error: remote.error }
 }

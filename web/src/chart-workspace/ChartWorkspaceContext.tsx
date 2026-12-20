@@ -1,3 +1,6 @@
+import { challengeRoute } from '../research/challenge-guard'
+import { createLayoutPreset } from './layout-presets'
+import { bindDrawingStyles } from './drawing-styles'
 import { useCallback, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react'
 import { replayEngine } from '../replay/replay-engine'
 import { registerChartWorkspaceSnapshotBridge } from '../replay/session-workspace-snapshot'
@@ -10,7 +13,7 @@ import { ChartWorkspaceContext } from './use-chart-workspace'
 interface ChartWorkspaceProviderProps { children: ReactNode }
 
 export function ChartWorkspaceProvider({ children }: ChartWorkspaceProviderProps) {
-  const [state, dispatch] = useReducer(layoutReducer, undefined, () => loadChartLayout())
+  const [state, dispatch] = useReducer(layoutReducer, undefined, () => challengeRoute ? createLayoutPreset('single') : loadChartLayout())
   const setActivePaneId = useUiStore((store) => store.setActivePaneId)
   const setActiveTf = useUiStore((store) => store.setActiveTf)
   const activeTf = useUiStore((store) => store.activeTf)
@@ -19,11 +22,13 @@ export function ChartWorkspaceProvider({ children }: ChartWorkspaceProviderProps
   stateRef.current = state
 
   useEffect(() => {
+    if (challengeRoute) return
     persistChartLayout(state)
     replayEngine.workspaceChanged()
   }, [state])
   useEffect(() => { replayEngine.setMarketSession(state.marketSession) }, [state.marketSession])
   useEffect(() => { replayEngine.setSyncFlags(state.syncFlags) }, [state.syncFlags])
+  useEffect(() => bindDrawingStyles(state.panes), [state.panes])
   useEffect(() => {
     const pane = state.panes[state.activePaneId]
     if (!pane) return

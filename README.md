@@ -12,8 +12,7 @@ market-replay replays pre-compiled bar data bar by bar on your own machine. It n
 - **Bar-by-bar market replay** over pre-compiled OHLCV bar data, with no live feed and no external data dependency.
 - **Multi-chart workspace** with an automatically saved Home snapshot for layout, pane timeframes, viewport, drawings, indicators, fill state, and replay cursor—without a named Session or Eval; named Session and Eval state remain separate.
 - **Drawing tools** from a vendored fork of `lightweight-charts-drawing` (`web/vendor/lightweight-charts-drawing`, wired in as a `file:` dependency with its build output committed, so no extra build step).
-- **Indicator engine** that runs JS scripts on [goja](https://github.com/dop251/goja), with builtin indicators, an LRU cache of run results (default 64 entries), and a 5-second wall-clock timeout per script run.
-- **Local replay indicators** include DST-aware Trading Sessions with configurable regional windows and the Im Duy chart overlay (HTF candles, gaps/imbalances, fractals, macros, killzones, opening levels, custom ranges, IPDA and screen-anchored labels). They run as typed native calculators in the local Web Worker. The Pine source is converted at build time; replay crossings are visual markers, not alert delivery.
+- **Local replay indicators** run the TrueVision catalog in a dedicated browser Web Worker, using bar history from the server. There is no server-side script execution API.
 - **Indicator input preferences** keep applied values per indicator script across hide, removal/re-add, and reload using local-first synchronized preferences; new or incompatible inputs use current descriptor defaults.
 - **Sub-minute timeframes** from 5s to 55s in 5s steps, aggregated on request from the base dataset via `BaseTimeframe` routing (seconds-unit timeframes read the `5s` dataset; everything else rolls up from `1m`).
 - **Workspace-level timezone** selection, including fixed UTC offsets alongside named zones.
@@ -21,7 +20,7 @@ market-replay replays pre-compiled bar data bar by bar on your own machine. It n
 - **Economic calendar synced to the chart**, fed by a DuckDB to JSONL export pipeline.
 - **Trading journal**: sessions, trades, and a watchlist, with restore, delete, and permanent-delete lifecycle for sessions.
 - **Analytics**: performance, drawdown, stop-loss / risk-reward / Monte-Carlo simulations, edge, and execution discipline.
-- **Symbol browser** dialog, openable with the `/` keyboard shortcut.
+- **Chart shortcuts**: `/` opens the indicator library; `Ctrl+K` (or `⌘K`) opens symbol search. Switch between ETH and RTH at the lower-left edge of the chart.
 - **Zero-downtime data reload via SIGHUP**: copy new `.bin` files (and calendar data) in place, signal the process, and it reloads without restarting. A failed reload keeps serving the previously loaded data.
 - **Single static binary** with the built web UI embedded via `go:embed`; the only runtime state is the data directory and the SQLite database.
 
@@ -56,7 +55,7 @@ Prerequisites:
 Build and run:
 
 ```sh
-./market-replay # named local launcher; builds and serves on 127.0.0.1:8080
+./market-replay # named local launcher; serves on 127.0.0.1:18743
 make local      # equivalent project-scoped shortcut
 make build      # builds web/dist, then embeds it into the Go binary
 make run        # builds and serves on :8080
@@ -76,7 +75,7 @@ make desktop-run
 
 This builds the embedded frontend and Go server, installs the pinned Electron runtime, then opens the app in a sandboxed desktop window. The Go child binds to an ephemeral `127.0.0.1` port and is stopped when the last app window closes. Runtime data and `config.yaml` are the same as local development. Use `DATA_DIR`, `DB_PATH`, or `CONFIG_FILE` environment overrides when needed; keep the database path separate from any live server using the same data.
 
-Built-in indicator scripts run in a dedicated Web Worker from the same sources under `internal/indicators/scripts/`; forward cursor updates reuse script state while the input-bar prefix is unchanged. Cancelling an obsolete indicator request settles only that request and keeps the worker warm for the next cursor. Playback skips refreshes when the cursor has not advanced and suppresses the trailing foreground debounce, avoiding duplicate work and foreground/background races. Indicator drawing anchors outside the loaded bar range snap to the nearest loaded logical bar so historical session rays and extended zones remain visible. Replay spacer points are rebased only when an advance skips display intervals, so consumed future whitespace cannot remain behind the cursor; ordinary bar advances keep the reserved window. Indicator requests fetch spoiler-safe bars and symbol metadata from the local Go server, but do not call its Goja run endpoint.
+Cancelling an obsolete indicator request settles only that request and keeps the worker warm for the next cursor. Playback skips refreshes when the cursor has not advanced and suppresses the trailing foreground debounce, avoiding duplicate work and foreground/background races. Indicator drawing anchors outside the loaded bar range snap to the nearest loaded logical bar so historical session rays and extended zones remain visible. Replay spacer points are rebased only when an advance skips display intervals, so consumed future whitespace cannot remain behind the cursor; ordinary bar advances keep the reserved window. Indicator requests fetch spoiler-safe bars and symbol metadata from the local Go server.
 
 Quality gates:
 
@@ -107,14 +106,11 @@ The three env vars (`HTTP_ADDR`, `DATA_DIR`, `DB_PATH`) always win over the `ser
 | --- | --- | --- |
 | `gzip_min_bytes` | `1024` | Response bodies at or under this size (bytes) skip gzip. |
 | `preference_payload_bytes` | `262144` (256 KiB) | Request-body cap for preference writes. |
-| `indicator_run_payload_bytes` | `65536` (64 KiB) | Request-body cap for indicator runs. |
 | `drawing_template_payload_bytes` | `65536` (64 KiB) | Request-body cap for drawing template writes. |
 | `workspace_snapshot_payload_bytes` | `4194304` (4 MiB) | Request-body cap for workspace snapshot writes. |
 | `simulation_payload_bytes` | `65536` (64 KiB) | Request-body cap for analytics simulations. |
 | `econ_line_bytes` | `65536` (64 KiB) | Max size of one JSONL calendar record line. |
-| `max_journal_trades` | `10000` | Trades accepted per `PUT .../trades` write. |
-| `indicator_cache_size` | `64` | Number of LRU-cached indicator run results. |
-| `indicator_run_timeout_seconds` | `5` | Wall-clock budget per indicator script run. |
+| `max_journal_trades` | `100000` | Total trades after journal replacement or append. Each request is limited to 96 MiB. |
 
 Every key under `limits:` is optional. A key left out, or set to `0`, keeps its hardcoded default, so overriding one limit never resets the others.
 
@@ -172,8 +168,6 @@ The server exposes a JSON REST API under `/api/v1` using Go 1.22+ method-and-pat
 | Workspace snapshots | `PUT` | `/api/v1/workspace-snapshots/{ownerType}/{ownerId}` | Save a workspace snapshot. |
 | Workspace snapshots | `GET` | `/api/v1/workspace-snapshots/{ownerType}/{ownerId}` | Fetch a workspace snapshot. |
 | Workspace snapshots | `DELETE` | `/api/v1/workspace-snapshots/{ownerType}/{ownerId}` | Delete a workspace snapshot. |
-| Indicators | `GET` | `/api/v1/indicators` | List registered indicator scripts. |
-| Indicators | `POST` | `/api/v1/indicators/run` | Run an indicator script against bar data. |
 
 
 ## Analytics Formula Conventions
@@ -196,7 +190,6 @@ market-replay/
 │   ├── config/           # config.yaml loading + env overrides
 │   ├── econ/             # Economic calendar store
 │   ├── httpapi/          # REST routes and request limits
-│   ├── indicators/       # JS indicator engine (goja, LRU cache, run timeout)
 │   ├── model/            # Shared domain types
 │   └── storage/sqlite/   # SQLite persistence (sessions, trades, watchlist, more)
 ├── pipeline/             # Python ingest: stitch.py, export_econ_duckdb.py
@@ -223,7 +216,13 @@ The economic calendar has its own refresh path: `make econ-import` exports the n
 ### Deployment
 
 - **Docker Compose**: `docker compose up --build` (see Getting Started). Includes a `/healthz` healthcheck and `HOST_PORT` override.
-- **systemd**: `deploy/replay.service` runs `/srv/replay/replay-server` as its own `replay` user with `HTTP_ADDR=127.0.0.1:8080`, `DATA_DIR=/srv/replay/data`, `DB_PATH=/srv/replay/data/app.db`, and a hardened sandbox: `NoNewPrivileges=true`, `ProtectSystem=strict` (with `ReadWritePaths=/srv/replay/data`), and `PrivateTmp=true`.
+- **systemd**: `deploy/replay.service` runs the embedded binary on `127.0.0.1:18743` as `replay`. Only `/srv/replay/data` is writable in the application directory. SQLite starts with a separate `app.db` there.
+
+For the existing Nginx/Certbot host, use the binary targets, not the Compose target `make deploy`:
+
+1. On first install only, `make deploy-seed` copies the symbol catalog, bars, indices, rollup caches and calendar JSONL. SHA-256 must match before publication. An existing data directory is never replaced.
+2. Build locally for Linux amd64 with `make build`, then `make deploy-bin` (or pass `BINARY=/path/to/replay-server`). This deploys the binary, config and unit, then checks health. Repeat only this step for code releases. The prior executable, config and unit are kept under `/srv/replay/previous/`; database migrations are not reversed.
+3. **Public access:** `make deploy-site` backs up the existing `market-replay.duckdns.org` Nginx site under `/srv/replay/previous/`, switches the old port 8080 proxy to the binary or removes the previous Basic Auth prompt, and enables chart preloading. Anyone who can reach the site can read, change and delete shared workspace data through the web UI and API. HTTPS remains required; this target does not issue a certificate or update DNS.
 
 ## Contributing
 

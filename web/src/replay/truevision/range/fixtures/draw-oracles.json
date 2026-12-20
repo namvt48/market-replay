@@ -1,0 +1,172 @@
+[
+  {
+    "study": "TV_DTT",
+    "prefixes": 181,
+    "final": {
+      "commands": 24,
+      "labels": 12,
+      "digest": "26b0d09d99b0b2cc131f11187989a45ed8646e473fa52de5c4373f5c04ec6efe"
+    },
+    "digest": "8174a75ce1496e0b7dcb51f03f1dff9b787bf5d1d80b8cfa0bd3f3e5122b0d09"
+  },
+  {
+    "study": "TV_DTT",
+    "prefixes": 3,
+    "final": {
+      "commands": 9,
+      "labels": 3,
+      "digest": "94955a755e5fd2b132fcf1fc1e1468288a2825d4ab2356229319829422db9197"
+    },
+    "digest": "c727dafbdacd5af1cd9b2eb172bbdfb77e5778c68f1f372dc2a20e8834422390"
+  },
+  {
+    "study": "TV_DTT",
+    "prefixes": 1,
+    "final": {
+      "commands": 7,
+      "labels": 1,
+      "digest": "5a587fe8f899b92b8cd52af3910299b437012de47043e1abc5d623571ae6c868"
+    },
+    "digest": "5d769f5dfed7ad82aba5f7417b1176024db8d3bec7987991caf4dcff698eaa60"
+  },
+  {
+    "study": "IXR_SDR69",
+    "prefixes": 3,
+    "final": {
+      "commands": 155,
+      "labels": 27,
+      "digest": "3548c90e09927fe52833e3537f709e3b065a3042275699849eab1ad96471e682"
+    },
+    "digest": "21a8e7e70cf4ef8fc111be5ddef13b3225bfd6aaabfa095c743f4da2334ecd89"
+  },
+  {
+    "study": "IXR_GBR69",
+    "prefixes": 3,
+    "final": {
+      "commands": 1062,
+      "labels": 22,
+      "digest": "1b733374cc72fd8882234c35651ac6fc86fc7bf2227955bf06065417ae49a5f7"
+    },
+    "digest": "a0c0e88a35ba29f6b771bafc6e383a186f33ef5ce70055494aa1bc55c547fa57"
+  },
+  {
+    "study": "IXR_GBR69",
+    "prefixes": 1,
+    "final": {
+      "commands": 1072,
+      "labels": 22,
+      "digest": "c4cdd0d8236f2a1cc17c4194db20a35e61dcc453620e28997c7142c1335efcf9"
+    },
+    "digest": "ad9919cc893591bda4f2793ff78de0add5cf9b0eb9af0afacd845ce84c4ccc5f"
+  },
+  {
+    "study": "IXR_GBR69",
+    "prefixes": 1,
+    "final": {
+      "commands": 131,
+      "labels": 18,
+      "digest": "f49ed92d4cdbb9ccae4e584b49186f4eefb0a7d16f32ce0559d660e921441c8a"
+    },
+    "digest": "8afce805b1c0257ab95e31fae1c3509ec3058eb0096f200186e3a23883711931"
+  },
+  {
+    "study": "IXR_NWOG",
+    "prefixes": 3,
+    "final": {
+      "commands": 109,
+      "labels": 15,
+      "digest": "e0be2e3d65b7470a7eabb02f7b854c348fd101d59292f35d03b83794cdb4c51b"
+    },
+    "digest": "0242adceba3eea84a837751559cd1a19e703b6c5c6e7f55ad10166f8e664bae1"
+  },
+  {
+    "study": "IXR_NWOG",
+    "prefixes": 1,
+    "final": {
+      "commands": 72,
+      "labels": 10,
+      "digest": "bc3dcfa5fa64a8c322cfd9c1d97c712eb110c69d25062c90c8886eac6f2062c5"
+    },
+    "digest": "c613b4a9c5b30f51b5bae8f6fc93c09eca9f877955977fe197ba18cebde764ac"
+  },
+  {
+    "study": "IXR_NWOG",
+    "prefixes": 1,
+    "final": {
+      "commands": 37,
+      "labels": 5,
+      "digest": "3a0f3db1cc1faa19f62bf0ae9e75c7d70a19bf8402df8c9613605ba2750fb691"
+    },
+    "digest": "7eaad45c5828c60b3077a9eca40c52cc98dac47d7fb93b477f9ca66baee405a4"
+  },
+  {
+    "study": "IXR_TIMEWIN",
+    "prefixes": 6,
+    "final": {
+      "commands": 25,
+      "labels": 5,
+      "digest": "70a884f149dfcacada2155afab6960c6277b5e63e87f2c80c1f6836f7d7b3c7f"
+    },
+    "digest": "236a404fb0ba5bfc7efc99d5ebbbdd9d6dfc4af6d037e52d0c7f5a5ca6a2857a"
+  },
+  {
+    "study": "IXR_TIMEWIN",
+    "prefixes": 1,
+    "final": {
+      "commands": 10,
+      "labels": 2,
+      "digest": "d111bc20dd18bf78604108a997cc37525539cbfd98f7c987cf507f8f89e7f90e"
+    },
+    "digest": "7c950f29e8e7f63ef895e7b011f6a7918007849666d55d836714c9c11c319b56"
+  },
+  {
+    "study": "IXR_CBMOR",
+    "prefixes": 8,
+    "final": {
+      "commands": 123,
+      "labels": 9,
+      "digest": "1175f73011add4631b917cb0d28ae491094f736886dd886f46e81d54b34c8bea"
+    },
+    "digest": "813744d73cf818839fe12746dfa246476a4d7b9a075d662303efe59d519c316b"
+  },
+  {
+    "study": "TV_ASIA",
+    "prefixes": 7,
+    "final": {
+      "commands": 248,
+      "labels": 57,
+      "digest": "00ecf4337487133770b183feb5bb3f6790f3d4302afe8bdaf082e52564a7f608"
+    },
+    "digest": "f56506b44ed6bf64018a603fdc31ff15b3b2f6e9d5e8f0d9446d8ac21c8d4ad3"
+  },
+  {
+    "study": "TV_ASIA",
+    "prefixes": 1,
+    "final": {
+      "commands": 87,
+      "labels": 21,
+      "digest": "e14ffad1833680c4e5baa8d79cb72e68cb38acd8344f86f86b9326fdfba0dd43"
+    },
+    "digest": "42729bc5d5f1dd22d8732232368480ece5d43df8572b8f8e9e851d2e586bd1e1"
+  },
+  {
+    "study": "IXR_GBT",
+    "prefixes": 26,
+    "final": {
+      "commands": 2236,
+      "labels": 1928,
+      "digest": "8d32dab91e42eb1be762c4c5db825a53072b64720abb62b4470479c09f4ce2b6"
+    },
+    "digest": "f1c4c8fe67987af21e30fd59d7fa28cd7dd1c3c5d436250daa21e56e138b0921"
+  },
+  {
+    "study": "IXR_GBT",
+    "prefixes": 1,
+    "final": {
+      "commands": 36,
+      "labels": 18,
+      "digest": "490c0e8d1c184c8269b8ab332727190617dd1bc69e9c0f6ea3f6e6d6aba3d065"
+    },
+    "digest": "131bfa5507fdae8e6b5cc25eebc6bf0a74948a1bbd0b402bb46ed2273305fbfd"
+  }
+]

@@ -2,9 +2,31 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/market-replay.svg" />
+    <link rel="icon" type="image/svg+xml" href="/market-replay.svg?v=2" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#101114" />
+    <meta name="theme-color" content="#0d0f12" />
+    <script>
+      try {
+        const prefs = JSON.parse(localStorage.getItem('market-replay:appearance:v1'))
+        const root = document.documentElement
+        if (['graphite', 'midnight', 'carbon', 'slate', 'light', 'paper', 'high-contrast', 'custom'].includes(prefs?.theme)) {
+          root.dataset.theme = prefs.theme
+          if (prefs.theme === 'custom' && /^#[0-9a-f]{6}$/i.test(prefs.customSurface)) {
+            root.style.setProperty('--custom-surface', prefs.customSurface)
+          }
+        }
+      } catch (error) { console.warn('Unable to preload display settings', error) }
+    </script>
+    <style>
+      html { background: #0d0f12; color-scheme: dark }
+      html[data-theme=midnight] { background: #10141d }
+      html[data-theme=carbon] { background: #060708 }
+      html[data-theme=slate] { background: #222d39 }
+      html[data-theme=high-contrast] { background: #000 }
+      html[data-theme=light] { background: #f6f8fb; color-scheme: light }
+      html[data-theme=paper] { background: #f5f1e7; color-scheme: light }
+      html[data-theme=custom] { background: var(--custom-surface, #19222c) }
+    </style>
     <meta name="description" content="Replay historical markets bar by bar." />
     <title>Market Replay</title>
   </head>

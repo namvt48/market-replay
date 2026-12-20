@@ -27,13 +27,15 @@ type tradeStat struct {
 	// (rule 1) — used as EquityPoint/RrPoint's tradeIndex.
 	index int
 
-	id              string
-	symbol          string
-	side            string // "long" | "short"
-	entryTs         int64
-	exitTs          int64
-	qty             int64
-	entryPriceTicks int64
+	id                 string
+	symbol             string
+	side               string // "long" | "short"
+	entryTs            int64
+	exitTs             int64
+	qty                int64
+	entryPriceTicks    int64
+	fillTickValueCents int64
+	entryCostCents     *int64
 
 	netPnlCents     int64
 	result          string
@@ -86,14 +88,16 @@ func computeTradeStats(sorted []model.Trade, req Request) []*tradeStat {
 	stats := make([]*tradeStat, len(sorted))
 	for i, t := range sorted {
 		st := &tradeStat{
-			index:           i + 1,
-			id:              t.ID,
-			symbol:          t.Symbol,
-			side:            t.Side,
-			entryTs:         t.EntryTs,
-			exitTs:          t.ExitTs,
-			qty:             t.Qty,
-			entryPriceTicks: t.EntryPriceTicks,
+			index:              i + 1,
+			id:                 t.ID,
+			symbol:             t.Symbol,
+			side:               t.Side,
+			entryTs:            t.EntryTs,
+			exitTs:             t.ExitTs,
+			qty:                t.Qty,
+			entryPriceTicks:    t.EntryPriceTicks,
+			fillTickValueCents: t.FillTickValueCents,
+			entryCostCents:     t.EntryCostCents,
 			// RealizedCents is already net of fees — the client fill engine
 			// computes it as (exit-entry delta) - feesCents before ever
 			// persisting the trade. Subtracting FeesCents again here would
@@ -107,14 +111,11 @@ func computeTradeStats(sorted []model.Trade, req Request) []*tradeStat {
 			st.riskValid = true
 			st.actualR = *t.RMultiple
 		}
-		if t.InitialStopTicks != nil {
-			riskTicks := t.EntryPriceTicks - *t.InitialStopTicks
-			if riskTicks < 0 {
-				riskTicks = -riskTicks
-			}
-			if riskTicks > 0 {
-				st.idealRiskValid = true
-				st.riskTicks = riskTicks
+		if ticks, ok := tradeRiskTicks(t); ok {
+			st.idealRiskValid = true
+			st.riskTicks = ticks
+			if t.InitialRiskCents != nil {
+				st.initialRiskAmountCents = float64(*t.InitialRiskCents)
 			}
 		}
 		stats[i] = st

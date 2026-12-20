@@ -100,6 +100,7 @@ export const DEFAULT_FIBONACCI_LEVELS: FibonacciLevelAppearance[] = [
 ]
 
 export interface DrawingWorkbenchMetadata {
+  objectHidden?: boolean
   strokeColor: string
   strokeOpacity: number
   borderStyle: DrawingBorderStyle
@@ -174,13 +175,15 @@ export interface DrawingAppearance extends DrawingWorkbenchMetadata {
   extendRight: boolean
   supportsExtend: boolean
   coordinates?: DrawingCoordinate[]
+  lastBarIndex?: number
   positionTickSize?: number
   positionPricePrecision?: number
+  positionBand?: { top: number; bottom: number }
   rangeVolume?: number
   rangeBarIntervalSeconds?: number
 }
 
-export type DrawingAppearancePatch = Partial<Omit<DrawingAppearance, 'id' | 'type' | 'locked' | 'supportsExtend' | 'positionTickSize' | 'positionPricePrecision' | 'rangeVolume' | 'rangeBarIntervalSeconds'>>
+export type DrawingAppearancePatch = Partial<Omit<DrawingAppearance, 'id' | 'type' | 'locked' | 'objectHidden' | 'supportsExtend' | 'lastBarIndex' | 'positionTickSize' | 'positionPricePrecision' | 'positionBand' | 'rangeVolume' | 'rangeBarIntervalSeconds'>>
 
 export interface DrawingWorkbenchOptions extends DrawingOptions {
   workbench?: DrawingWorkbenchMetadata
@@ -216,6 +219,9 @@ export interface DrawingWorkbenchOptions extends DrawingOptions {
   alwaysShowStats?: boolean
   tickSize?: number
   pricePrecision?: number
+  displayTimezone?: string
+  hideDate?: boolean
+  currentPrice?: number
   text?: string
   note?: string
   fontSize?: number
@@ -322,12 +328,12 @@ const POSITION_STAT_KEYS = new Set<PositionStatKey>([
 const RANGE_STAT_KEYS = new Set<RangeStatKey>(['price-range', 'percent-change', 'change-in-pips', 'bars-range', 'date-time-range', 'volume'])
 
 const EXTENDABLE_TYPES = new Set([
-  'trend-line', 'extended-line', 'ray', 'horizontal-line', 'horizontal-ray', 'vertical-line', 'rectangle',
+  'trend-line', 'extended-line', 'ray', 'horizontal-ray', 'rectangle', 'curve',
   'info-line', 'trend-angle', 'parallel-channel', 'disjoint-channel', 'flat-top-bottom',
   'regression-trend', 'fib-retracement', 'fib-extension', 'fib-channel', 'fib-time-extension',
   'gann-fan', 'pitchfan', 'andrews-pitchfork', 'inside-pitchfork', 'schiff-pitchfork',
   'modified-schiff-pitchfork',
-  'curve', 'price-range', 'date-range',
+
 ])
 
 export const LINE_TOOL_TYPES = [
@@ -388,11 +394,11 @@ export function normalizeFibonacciLevels(levels: readonly FibonacciLevelAppearan
   })
 }
 
-function optionsFor(drawing: IDrawing): DrawingWorkbenchOptions {
+function optionsFor(drawing: Pick<IDrawing, 'options'>): DrawingWorkbenchOptions {
   return drawing.options as DrawingWorkbenchOptions
 }
 
-export function getDrawingAppearance(drawing: IDrawing, resolveBar?: (time: Anchor['time']) => number): DrawingAppearance {
+export function getDrawingAppearance(drawing: Pick<IDrawing, 'id' | 'type' | 'options' | 'style' | 'anchors'>, resolveBar?: (time: Anchor['time']) => number): DrawingAppearance {
   const options = optionsFor(drawing)
   const stored = options.workbench
   const strokeColor = normalizeHexColor(stored?.strokeColor ?? drawing.style.lineColor, DEFAULT_DRAWING_METADATA.strokeColor)
@@ -517,19 +523,19 @@ export function appearanceStyle(appearance: DrawingAppearance): Partial<DrawingS
     fillColor: colorWithOpacity(appearance.fillColor, appearance.fillOpacity),
     fillOpacity: appearance.fillOpacity,
     labelColor: colorWithOpacity(appearance.textColor, appearance.textOpacity),
-    labelFont: `${fontStyle}${fontWeight}${appearance.fontSize}px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif`,
+    labelFont: `${fontStyle}${fontWeight}${appearance.fontSize}px "Inter Variable", system-ui, sans-serif`,
   }
 }
 
 export function appearanceOptions(appearance: DrawingAppearance): DrawingWorkbenchOptions {
-  const { id: _id, type: _type, locked: _locked, lineWidth: _lineWidth, supportsExtend: _supportsExtend, coordinates: _coordinates, positionTickSize, positionPricePrecision, rangeVolume, rangeBarIntervalSeconds, extendLeft, extendRight, ...workbench } = appearance
+  const { id: _id, type: _type, locked: _locked, lineWidth: _lineWidth, supportsExtend: _supportsExtend, coordinates: _coordinates, lastBarIndex: _lastBarIndex, positionTickSize, positionPricePrecision, positionBand: _positionBand, rangeVolume, rangeBarIntervalSeconds, extendLeft, extendRight, ...workbench } = appearance
   const options: DrawingWorkbenchOptions = { extendLeft, extendRight, workbench }
   if (appearance.type === 'text-annotation') {
     return {
       ...options,
       text: appearance.text,
       fontSize: appearance.fontSize,
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif',
+      fontFamily: '"Inter Variable", system-ui, sans-serif',
       fontWeight: `${appearance.italic ? 'italic ' : ''}${appearance.bold ? '700' : '400'}`,
       textAlign: appearance.horizontalAlign,
       backgroundColor: appearance.textBackgroundVisible ? colorWithOpacity(appearance.backgroundColor, appearance.backgroundOpacity) : '',
@@ -545,7 +551,7 @@ export function appearanceOptions(appearance: DrawingAppearance): DrawingWorkben
       ...options,
       text: appearance.text,
       fontSize: appearance.fontSize,
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif',
+      fontFamily: '"Inter Variable", system-ui, sans-serif',
       fontWeight: `${appearance.italic ? 'italic ' : ''}${appearance.bold ? '700' : '400'}`,
       backgroundColor: colorWithOpacity(appearance.backgroundColor, appearance.backgroundOpacity),
       iconColor: colorWithOpacity(appearance.textColor, appearance.textOpacity),
@@ -564,6 +570,7 @@ export function appearanceOptions(appearance: DrawingAppearance): DrawingWorkben
     return {
       ...options,
       note: appearance.text,
+      pricePrecision: positionPricePrecision,
       fontSize: appearance.fontSize,
       backgroundColor: colorWithOpacity(appearance.fillColor, appearance.fillOpacity),
       priceColor: colorWithOpacity(appearance.strokeColor, appearance.strokeOpacity),

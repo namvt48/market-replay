@@ -1,16 +1,22 @@
 package model
 
+import "encoding/json"
+
 type ProtectionAdjustment struct {
 	Role       string `json:"role"` // "stopLoss" | "takeProfit"
 	Ts         int64  `json:"ts"`
 	PriceTicks int64  `json:"priceTicks"`
 }
 
-// Trade is one closed paper-trade, appended to a session's journal.
-// Fields match docs §7.4 (entry/exit/MFE/MAE/R-multiple) — the fill engine
-// (client-side TS, deterministic, out of backend scope) computes these;
-// the server only persists and lists them, append-only.
+// Trade persists net P&L and the original per-close execution ledger.
+// Nil amounts distinguish legacy grid-only records from zero friction.
 type Trade struct {
+	Context                json.RawMessage        `json:"context,omitempty"`
+	FillTickValueCents     int64                  `json:"fillTickValueCents,omitempty"`
+	EntryCostCents         *int64                 `json:"entryCostCents,omitempty"`
+	InitialRiskCents       *int64                 `json:"initialRiskCents,omitempty"`
+	StopSlippageCents      *int64                 `json:"stopSlippageCents,omitempty"`
+	Ambiguous              bool                   `json:"ambiguous,omitempty"`
 	ID                     string                 `json:"id"`
 	SessionID              string                 `json:"sessionId"`
 	Symbol                 string                 `json:"symbol"`

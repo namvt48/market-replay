@@ -8,7 +8,6 @@ import (
 
 	"market-replay/internal/analytics"
 	"market-replay/internal/bars"
-	"market-replay/internal/indicators"
 	"market-replay/internal/storage"
 )
 
@@ -42,10 +41,12 @@ func writeError(w http.ResponseWriter, err error) {
 	// GET/DELETE handlers use this canonical {"error": ...} shape with the
 	// sentinel's message, not a per-feature helper.
 	switch {
-	case errors.Is(err, bars.ErrUnknownSymbolTF), errors.Is(err, storage.ErrSessionNotFound), errors.Is(err, indicators.ErrUnknownScript), errors.Is(err, storage.ErrWorkspaceSnapshotNotFound), errors.Is(err, storage.ErrJournalImageNotFound):
+	case errors.Is(err, bars.ErrUnknownSymbolTF), errors.Is(err, storage.ErrSessionNotFound), errors.Is(err, storage.ErrWorkspaceSnapshotNotFound), errors.Is(err, storage.ErrJournalImageNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, errBadRequest), errors.Is(err, indicators.ErrInvalidInput), errors.Is(err, storage.ErrDrawingTemplateNameTaken):
+	case errors.Is(err, errBadRequest), errors.Is(err, storage.ErrDrawingTemplateNameTaken):
 		status = http.StatusBadRequest
+	case errors.Is(err, storage.ErrJournalConflict):
+		status = http.StatusConflict
 	case errors.Is(err, analytics.ErrNoEligibleTrades):
 		status = http.StatusUnprocessableEntity
 	}

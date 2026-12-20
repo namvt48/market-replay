@@ -1,3 +1,5 @@
+import type { ExecutionModel } from './execution-model'
+
 export interface Bar1m {
   ts: number // epoch seconds
   openTicks: number
@@ -16,6 +18,8 @@ export interface TradingConfig {
   tickValueCents: number
   commissionPerSideCents: number
   slippageTicks: number
+  /** Absent on legacy replays and the standard instant model. */
+  executionModel?: ExecutionModel
   maxContracts: number
   startingEquityCents: number
 }
@@ -28,6 +32,10 @@ export interface WorkingOrder {
   qty: number
   priceTicks: number | null
   createdAtTs: number
+  /** Last observed source-bar ordinal excluded by submission latency. */
+  skipThroughBar?: number
+  /** Cancel a queued market reduction/reversal if its position changes. */
+  expectedPositionQty?: number
   ocoGroup: string | null
   /** Contingent TP/SL orders stay dormant until their parent entry fills. */
   active: boolean
@@ -36,7 +44,13 @@ export interface WorkingOrder {
 
 export interface Position {
   qty: number // positive long, negative short
+  /** Nearest tick for chart lines and the journal, never the accounting basis. */
   avgPriceTicks: number
+  /** Aggregate entry notional for the remaining contracts, including sub-tick slippage. */
+  costBasisCents?: number
+  entryFeesCents?: number
+  /** An intrabar protection decision depended on an unknown price path. */
+  ambiguous?: boolean
   entryTs: number
   mfeTicks: number
   maeTicks: number
@@ -64,6 +78,10 @@ export interface EngineTrade {
   entryPriceTicks: number
   exitTs: number
   exitPriceTicks: number
+  fillTickValueCents?: number
+  entryCostCents?: number
+  initialRiskCents?: number
+  stopSlippageCents?: number
   realizedCents: number
   feesCents: number
   mfeTicks: number
@@ -73,6 +91,7 @@ export interface EngineTrade {
   initialTakeProfitTicks: number | null
   protectionAdjustments: ProtectionAdjustment[]
   exitReason: TradeExitReason
+  ambiguous?: boolean
 }
 
 export interface FillEngineState {
@@ -84,7 +103,11 @@ export interface FillEngineState {
   unrealizedCents: number
   equityCents: number
   lastTs: number
+  executionBar?: number
+  previousRangeTicks?: number
   sequence: number
+  /** Entries rejected at execution after working exposure changed. */
+  rejectedOrders?: number
 }
 
 export interface PlaceOrderInput {

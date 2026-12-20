@@ -1,0 +1,45 @@
+.db-builder { display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; row-gap: 12px; font-size: var(--text-ui-table); }
+.db-builder > :is(.db-grid,.db-choices,.db-confirm,.db-table) { flex-basis: 100%; min-width: 0; }
+.db-controls, .db-controls label, .db-chart-head, .db-caption, .db-choices, .db-choices label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.db-controls { max-width: 100%; overflow-wrap: anywhere; }
+.db-controls h2 { margin-inline-end: 8px; }
+.db-controls label { font-weight: 500; }
+.db-controls .field-input { width: auto; max-width: min(100%, 20rem); }
+.db-controls button { max-width: 100%; height: auto; min-height: var(--ui-button); white-space: normal; overflow-wrap: anywhere; }
+.db-controls summary { cursor: pointer; color: var(--color-active-bright); }
+.db-controls details[open] { flex-basis: 100%; }
+.db-controls p, .db-choices p { max-width: 85ch; margin-top: 4px; color: var(--color-muted); }
+.db-choices, .db-confirm { padding: 12px 16px; background: var(--color-surface-1); border-block: 1px solid var(--color-line); }
+.db-choices fieldset { flex: 1 0 100%; display: grid; gap: 4px 12px; grid-template-columns: repeat(auto-fit, minmax(min(12rem,100%),1fr)); min-width: 0; }
+.db-choices legend { font-weight: 600; margin-bottom: 4px; }
+.db-choices label { cursor: pointer; min-height: var(--ui-icon); }
+.db-choices input { height: 16px; width: 16px; accent-color: var(--color-active); }
+.db-table { border: 1px solid var(--color-line); background: var(--color-surface-1); border-radius: var(--radius-panel); }
+.db-table tbody th { max-width: 20rem; text-overflow: ellipsis; overflow: hidden; }
+.db-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; align-items: start; }
+.db-tile { position: relative; min-width: 0; border: 1px solid var(--color-line); background: var(--color-surface-1); border-radius: var(--radius-panel); scroll-margin-block: 12px; }
+.db-tile[data-wide=true] { grid-column: 1 / -1; }
+.db-chart-head { padding: 4px 8px 4px 44px; min-height: var(--ui-panel); border-bottom: 1px solid var(--color-line); }
+.db-chart-head h3 { font-size: var(--text-ui-title); font-weight: 600; }
+.db-export { font-weight: 500; color: var(--color-muted); padding-inline: 8px; min-height: var(--ui-icon); border-radius: var(--radius-control); font-size: var(--text-ui-meta); }
+.db-export:enabled:hover { background: var(--color-surface-3); color: var(--color-ink); }
+.db-export:disabled { opacity: .5; }
+.db-move, .db-size { position: absolute; touch-action: none; z-index: 1; }
+.db-move { top: 8px; left: 8px; cursor: grab; }
+.db-size { bottom: 4px; right: 4px; cursor: nwse-resize; }
+.db-tile:has(:is(.db-move,.db-size):active) { border-color: var(--color-active-bright); }
+.db-tile :is(.db-move,.db-size) span { position: absolute; pointer-events: none; padding: 4px 8px; white-space: nowrap; background: var(--color-surface-3); color: var(--color-ink); }
+.db-move span { left: 100%; }
+.db-size span { right: 100%; }
+.db-plot { margin: 12px; overflow: auto; min-width: 0; max-height: calc(var(--plot-height) + 120px); }
+.db-plot svg { display: block; fill: var(--color-muted); font-size: var(--text-ui-meta); font-variant-numeric: tabular-nums; }
+.db-probe { cursor: crosshair; touch-action: none; }
+.db-caption { padding-right: 32px; min-height: 32px; font-size: var(--text-ui-meta); gap: 4px 12px; margin-top: 4px; overflow-wrap: anywhere; }
+.db-caption small { font-size: inherit; color: var(--color-muted); }
+.db-month { background: var(--color-surface-1); min-width: 0; max-width: 100%; min-height: var(--ui-icon); color: var(--color-ink); font-size: var(--text-ui-table); }
+.db-readout { display: flex; gap: 8px; align-items: center; min-height: var(--ui-icon); font-variant-numeric: tabular-nums; }
+.db-readout input { width: 88px; accent-color: var(--color-active-bright); }
+.db-empty { min-height: var(--plot-height); display: grid; place-items: center; text-align: center; color: var(--color-muted); font-size: var(--text-ui-body); }
+.db-full[role=dialog] { width: 100%; height: 100%; max-height: 100%; }
+.db-full .db-chart-head { padding-inline: 16px; }
+@media (max-width: 56rem) { .db-grid { grid-template-columns: minmax(0,1fr); } }

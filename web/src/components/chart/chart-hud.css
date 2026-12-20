@@ -1,0 +1,102 @@
+.chart-tile { container-type: inline-size; --chart-value: #e6e9ee; --chart-rise: #42d3b4; --chart-fall: #ff8792; }
+.chart-ohlc[data-light] { --chart-value: #161d29; --chart-rise: #00614c; --chart-fall: #a41630; }
+.chart-rise { color: var(--chart-rise); }
+.chart-fall { color: var(--chart-fall); }
+[data-chart-host][data-boundary]::after {
+  content: attr(data-boundary);
+  position: absolute;
+  z-index: 12;
+  left: 8px;
+  bottom: 38px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  color: var(--color-muted);
+  background: var(--color-desk);
+  font: 12px/16px var(--font-sans);
+  pointer-events: none;
+}
+.chart-hud {
+  position: absolute;
+  inset: calc(var(--calendar-pane-height, 0px) + 6px) calc(var(--price-axis-width, 72px) + 6px) auto 6px;
+  pointer-events: none;
+  z-index: 20;
+}
+.chart-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 4px;
+}
+.chart-identity, .chart-actions { display: flex; align-items: center; }
+.chart-identity-trigger:is(:hover, [aria-expanded=true]) { background: color-mix(in srgb, currentColor 12%, transparent); }
+.chart-identity-picker { width: min(20rem, 100cqw - 12px); }
+.chart-identity-picker label {
+  position: relative;
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr) .75rem;
+  align-items: center;
+  gap: .5rem;
+  min-height: var(--ui-input);
+  padding: .375rem .625rem;
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+}
+.chart-identity-picker label + label { margin-top: 2px; }
+.chart-identity-picker label::after {
+  content: '';
+  width: .4rem;
+  height: .4rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.chart-identity-picker strong { color: var(--color-ink); font-size: var(--text-ui-body); font-weight: 600; }
+.chart-identity-picker label:has(:disabled) { opacity: .55; }
+.chart-identity-picker label:has(select:enabled:hover, select:focus-visible) { background: var(--color-surface-3); }
+.chart-identity-picker label:has(select:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+/* Giữ select gốc cho bàn phím và cảm ứng, cho phép tên dài xuống dòng. */
+.chart-identity-picker select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: var(--text-ui-body); }
+.chart-identity, .chart-actions, .chart-ohlc-line, .chart-volume, .chart-hud .tv-study-row {
+  background-color: color-mix(in srgb, var(--pane-background) 90%, transparent);
+  border-radius: var(--radius-control);
+}
+.chart-ohlc-line { width: fit-content; max-width: 100%; }
+.chart-actions { gap: 2px; pointer-events: auto; position: relative; }
+.chart-ohlc { container-type: inline-size; min-width: 0; flex: 1; }
+.chart-ohlc-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  max-height: 20px;
+  overflow: hidden;
+  font: 500 var(--text-ui-table)/20px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.chart-ohlc-line > * { white-space: nowrap; }
+.chart-price > span, .chart-bar-time { font: 500 var(--text-ui-meta)/20px var(--font-sans); }
+.chart-ohlc[data-default-color] .chart-price b { color: var(--chart-value); }
+.chart-volume {
+  position: absolute;
+  left: 4px;
+  font: 500 var(--text-ui-table)/20px var(--font-mono);
+}
+.chart-volume span { font-family: var(--font-sans); font-weight: 500; }
+.chart-price b { font-weight: 500; }
+.chart-bar-time { font-family: var(--font-sans); }
+@container (max-width: 540px) {
+  .chart-ohlc-line { column-gap: 6px; }
+}
+@container (max-width: 345px) {
+  .chart-ohlc-line { max-height: none; }
+  .chart-change, .chart-bar-time { display: none; }
+}
+@container (max-width: 615px) {
+  .chart-header { grid-template-columns: minmax(0,1fr) auto; }
+  .chart-header .chart-ohlc { grid-row: 2; grid-column: 1 / -1; padding-inline-start: 4px; }
+  .chart-actions { grid-row: 1; grid-column: 2; }
+}
+.chart-tile:has(> [data-chart-host]:focus-visible)::after {
+  content: ''; position: absolute; inset: 0; z-index: 41;
+  pointer-events: none; border: 1px solid var(--color-active);
+}

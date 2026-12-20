@@ -1,0 +1,197 @@
+:root {
+  color-scheme: dark;
+  --ui-button: 2.125rem;
+  --ui-input: 2.25rem;
+  --ui-icon: 2rem;
+  --ui-row: 2.375rem;
+  --ui-panel: 3rem;
+  --ui-toolbar: 3rem;
+  --ui-gutter: 1rem;
+  --ui-selection: color-mix(in srgb, var(--color-active) 16%, var(--color-surface-1));
+  --ui-pressed: color-mix(in srgb, var(--color-active) 88%, black);
+  --ui-overlay: rgb(0 0 0 / .58);
+}
+:root[data-theme=midnight] {
+  --color-desk: #10141d;
+  --color-surface-0: #131722;
+  --color-surface-1: #1e222d;
+  --color-surface-2: #252934;
+  --color-surface-3: #2a2e39;
+  --color-line: #303644;
+  --color-line-strong: #485063;
+  --color-ink: #e0e5ee;
+  --color-dim: #a0abbd;
+  --color-active-bright: #93b6ff;
+  --color-loss-bright: #ff919b;
+}
+:root[data-theme=carbon] {
+  --color-desk: #060708;
+  --color-surface-0: #090a0c;
+  --color-surface-1: #0e1013;
+  --color-surface-2: #15171a;
+  --color-surface-3: #202226;
+  --color-ink: #dfe2e7;
+  --color-muted: #b1b7c0;
+  --color-dim: #999fa8;
+  --color-line: #222529;
+  --color-line-strong: #3c3e43;
+}
+:root[data-theme=slate] {
+  --color-desk: #222d39;
+  --color-surface-0: #273441;
+  --color-surface-1: #2e3b48;
+  --color-surface-2: #354352;
+  --color-surface-3: #3e4e5e;
+  --color-line: #455566;
+  --color-line-strong: #667b90;
+  --color-ink: #f2f6fa;
+  --color-muted: #d2dbe5;
+  --color-dim: #bdcad9;
+  --color-active-bright: #b6d6ff;
+  --color-focus: #97c4ff;
+  --color-profit: #64e7cb;
+  --color-profit-bright: #89f4df;
+  --color-loss: #ffa6ab;
+  --color-loss-bright: #ffbdc1;
+  --color-caution: #ffcf8c;
+  --color-caution-bright: #ffdeae;
+  --color-evaluation: #e5ceff;
+}
+:root[data-theme=high-contrast] {
+  --color-desk: #000000;
+  --color-surface-0: #000000;
+  --color-surface-1: #080808;
+  --color-surface-2: #151515;
+  --color-surface-3: #242424;
+  --color-line: #707070;
+  --color-line-strong: #bcbcbc;
+  --color-ink: #ffffff;
+  --color-muted: #eeeeee;
+  --color-dim: #dadada;
+  --color-active-bright: #a1d9ff;
+  --color-focus: #ffe66e;
+  --color-profit: #64ffcb;
+  --color-profit-bright: #89ffdd;
+  --color-loss: #ff9b9b;
+  --color-loss-bright: #ffbfbf;
+  --color-caution: #ffda66;
+  --color-caution-bright: #ffed99;
+}
+:root[data-scheme=light] {
+  color-scheme: light;
+  --color-desk: #f6f8fb;
+  --color-surface-0: #fff;
+  --color-surface-1: #f6f8fb;
+  --color-surface-2: #edf0f5;
+  --color-surface-3: #e3e8f0;
+  --color-line: #d4dae3;
+  --color-line-strong: #a8b3c2;
+  --color-ink: #161d29;
+  --color-muted: #384455;
+  --color-dim: #505d70;
+  --color-active: #2354cf;
+  --color-active-bright: #123fae;
+  --color-focus: #215acf;
+  --color-profit: #02745d;
+  --color-profit-bright: #00614c;
+  --color-loss: #bc2539;
+  --color-loss-bright: #a41630;
+  --color-caution: #945000;
+  --color-caution-bright: #804500;
+  --color-evaluation: #6433a3;
+  --shadow-overlay: 0 10px 28px rgb(18 35 61 / 15%);
+  --ui-overlay: rgb(21 29 43 / .35);
+}
+:root[data-theme=paper] {
+  --color-desk: #f5f1e7;
+  --color-surface-0: #fffdf6;
+  --color-surface-1: #faf7ef;
+  --color-surface-2: #f2eee4;
+  --color-surface-3: #eae4d8;
+  --color-line: #ded8ca;
+  --color-line-strong: #b5ac9a;
+  --color-ink: #2c2925;
+  --color-muted: #534e45;
+  --color-dim: #635e55;
+}
+:root[data-theme=custom] {
+  --color-desk: var(--custom-surface);
+  --custom-tint: black;
+  --color-surface-0: color-mix(in srgb, var(--custom-surface), var(--custom-tint) 6%);
+  --color-surface-1: var(--custom-surface);
+  --color-surface-2: color-mix(in srgb, var(--custom-surface), var(--custom-tint) 12%);
+  --color-surface-3: color-mix(in srgb, var(--custom-surface), var(--custom-tint) 18%);
+  --color-line: color-mix(in srgb, var(--custom-surface), var(--color-ink) 14%);
+  --color-line-strong: color-mix(in srgb, var(--custom-surface), var(--color-ink) 30%);
+}
+:root[data-theme=custom][data-scheme=light] { --custom-tint: white; }
+:root[data-border-contrast=strong] {
+  --color-line: color-mix(in srgb, var(--color-surface-1), var(--color-ink) 42%);
+  --color-line-strong: color-mix(in srgb, var(--color-surface-1), var(--color-ink) 66%);
+}
+:root[data-border-contrast=soft] {
+  --color-line: color-mix(in srgb, var(--color-surface-1), var(--color-ink) 7%);
+  --color-line-strong: color-mix(in srgb, var(--color-surface-1), var(--color-ink) 17%);
+}
+:root[data-weight=medium] { --weight-ui: 500; --font-weight-medium: 550; --font-weight-semibold: 650; }
+:root[data-weight=semibold] { --weight-ui: 600; --font-weight-medium: 625; --font-weight-semibold: 700; }
+:root[data-weight] body { font-weight: var(--weight-ui, 400); }
+:root[data-weight] .field-input { font-weight: var(--weight-ui, 400); }
+:root .chart-ohlc-line, :root .chart-volume, :root .chart-bar-time { font-family: var(--chart-font-family, var(--font-mono)); }
+:root .chart-tile > .bg-chart\/90,
+:root .chart-tile > .bg-chart\/95,
+:root #chart-workspace > section.bg-chart { color: var(--color-chart-text); --color-muted: var(--color-chart-text); --color-ink: var(--color-chart-text); }
+@media (min-height: 36rem) and (min-width: 42rem) {
+  .theme-studio .theme-preview { position: sticky; top: 0; z-index: 2; }
+  .theme-studio :is(input, select, button) { scroll-margin-top: 11rem; }
+}
+:root[data-font=system] { --font-sans: system-ui, sans-serif; }
+:root[data-scale="90"] { font-size: 90% }
+:root[data-scale="110"] { font-size: 110% }
+:root[data-scale="125"] { font-size: 125% }
+@media (max-width: 1399px), (max-height: 780px) {
+  :root[data-density=auto] { --ui-button: 1.75rem; --ui-input: 1.875rem; --ui-icon: 1.75rem; --ui-row: 1.875rem; --ui-panel: 2.5rem; --ui-toolbar: 2.75rem; --ui-gutter: .75rem; }
+}
+@media (min-width: 2440px) and (min-height: 1200px) {
+  :root[data-density=auto] { --ui-button: 2.5rem; --ui-input: 2.625rem; --ui-icon: 2.375rem; --ui-row: 2.875rem; --ui-panel: 3.5rem; --ui-toolbar: 3.5rem; --ui-gutter: 1.25rem; }
+}
+:root[data-density=compact] { --ui-button: 1.75rem; --ui-input: 1.875rem; --ui-icon: 1.75rem; --ui-row: 1.875rem; --ui-panel: 2.5rem; --ui-toolbar: 2.75rem; --ui-gutter: .75rem; }
+:root[data-density=comfortable] { --ui-button: 2.5rem; --ui-input: 2.625rem; --ui-icon: 2.375rem; --ui-row: 2.875rem; --ui-panel: 3.5rem; --ui-toolbar: 3.5rem; --ui-gutter: 1.25rem; }
+
+@layer base {
+  :where(button, a, input, select, textarea, summary) { transition: background-color 100ms, border-color 100ms, color 100ms; }
+  :where(button, a):active { transition-duration: 60ms; }
+  :where(input, select, textarea) { accent-color: var(--color-active); }
+  :where(input:is([type=checkbox],[type=radio])) { inline-size: 1rem; block-size: 1rem; }
+  input:is([type=number],[type=date],[type=time]), kbd { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  input[type=number] { text-align: end; }
+  input[aria-invalid=true], textarea[aria-invalid=true] { border-color: var(--color-loss); }
+  kbd { font-size: .6875rem; line-height: 1rem; }
+  :where(h1,h2,h3) { font-weight: 600; letter-spacing: -.02em; }
+  table { font-size: var(--text-ui-table); line-height: var(--text-ui-table--line-height); font-variant-numeric: tabular-nums; }
+  th { font-size: var(--text-ui-meta); font-weight: 550; color: var(--color-muted); }
+  /* Chart internals also use table cells to position canvas panes. */
+  td:not(:where([data-chart-host] *)) { height: var(--ui-row); }
+  tbody tr:hover:not(:where([data-chart-host] *)) { background: color-mix(in srgb, var(--color-muted) 6%, transparent); }
+  [role=tab][aria-selected=true] { box-shadow: inset 0 -2px var(--color-focus); }
+  button:disabled { cursor: not-allowed; }
+  :where(select, option) { color: var(--color-ink); background: var(--color-surface-1); }
+  :where(summary, [role=button]) { cursor: pointer; }
+}
+:where([role=menuitem],[role=option],summary,[tabindex]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+:where(.text-ui-kpi,.text-ui-page,.text-ui-section,.text-ui-title) { letter-spacing: -.02em; font-weight: 600; }
+.text-ui-kpi { font-variant-numeric: tabular-nums; letter-spacing: -.035em; }
+:where(.field, .field-input):not([type=number],[type=time],[type=date],.font-mono) { font-family: var(--font-sans); }
+:where(button,a) > .lucide { stroke-width: 1.75; flex-shrink: 0; }
+:where(.primary-button,.secondary-button,.tool-button) > .lucide { width: 1rem; height: 1rem; }
+:where(.drawing-tool-button) > .lucide { width: 1.25rem; height: 1.25rem; }
+:where(button, a):focus-visible { z-index: 1; }
+@keyframes surface-enter { from { opacity: 0 } to { opacity: 1 } }
+@media (prefers-reduced-motion: no-preference) {
+  :where([role=menu],[role=listbox],[role=tooltip],[role=tabpanel]) { animation: surface-enter 120ms ease-out; }
+  :where([role=dialog],[role=alertdialog]) { animation: surface-enter 160ms ease-out; }
+  :where(.workspace-sidebar,[data-toast]) { animation: surface-enter 180ms ease-out; }
+}
+.ui-loading { margin: var(--ui-gutter); display: grid; gap: 1rem; color: var(--color-muted); }
+.ui-loading::before, .ui-loading::after { content: ''; background: var(--color-surface-2); height: var(--ui-panel); border-radius: var(--radius-control); }
+.ui-loading::after { height: min(36vh, 20rem); }

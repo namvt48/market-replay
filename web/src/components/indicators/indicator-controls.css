@@ -1,0 +1,79 @@
+.tv-study-toggle, .tv-study-legend, .tv-study-dialog { font-family: var(--font-sans); }
+.tv-study-toggle, .tv-study-actions button {
+  display: inline-grid;
+  place-items: center;
+  width: max(24px, 1.5rem);
+  height: max(24px, 1.5rem);
+  border-radius: var(--radius-control);
+  color: inherit;
+}
+.tv-study-toggle { pointer-events: auto; align-self: center; flex: none; }
+.tv-study-toggle svg, .tv-study-actions svg { width: 1rem; height: 1rem; }
+.tv-study-toggle:hover, .tv-study-actions button:enabled:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+.tv-study-actions button:last-child:is(:hover, :focus-visible) { color: var(--color-loss-bright); }
+.tv-study-legend { display: flex; flex-direction: column; align-items: flex-start; max-width: 100%; font-size: var(--text-ui-table); line-height: 1.45; }
+.tv-study-row { pointer-events: auto; display: flex; gap: .25rem; align-items: center; padding-inline: .25rem; border-radius: var(--radius-control); max-width: 100%; }
+.tv-study-name { font-weight: 500; }
+.tv-study-series-color { width: .75rem; height: 2px; flex: none; }
+.tv-study-name, .tv-study-value { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tv-study-value { font-variant-numeric: tabular-nums; }
+.tv-study-actions { opacity: 0; pointer-events: none; display: inline-flex; flex-shrink: 0; }
+.tv-study-row:hover .tv-study-actions, .tv-study-row:focus-within .tv-study-actions { pointer-events: auto; opacity: 1; }
+.tv-study-actions button:disabled, .tv-study-field :disabled { opacity: .55; }
+@media (hover: none) { .tv-study-actions { pointer-events: auto; opacity: 1; } }
+@media (pointer: coarse) {
+  .tv-study-toggle, .tv-study-actions button { width: 2.75rem; height: 2.75rem; }
+  .tv-study-toggle svg, .tv-study-actions svg { width: 1.25rem; height: 1.25rem; }
+}
+.tv-study-backdrop { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; background: color-mix(in srgb, var(--ui-overlay) 60%, transparent); }
+.tv-study-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(36rem, 94vw);
+  height: min(40rem, 90dvh);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface-1);
+  color: var(--color-ink);
+  border: 1px solid var(--color-line-strong);
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--text-ui-body);
+  line-height: 1.5;
+}
+.tv-study-dialog header { display: flex; align-items: center; min-height: calc(var(--ui-panel) + .25rem); padding: 0 var(--ui-gutter); gap: .5rem; font-size: var(--text-ui-section); font-weight: 600; overflow-wrap: anywhere; }
+.tv-study-dialog header h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
+.tv-study-dialog :focus-visible, .tv-study-legend :focus-visible, .tv-study-toggle:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.tv-study-strip { display: flex; align-items: center; justify-content: space-between; padding-inline: var(--ui-gutter); border-bottom: 1px solid var(--color-line); }
+.tv-study-strip [role=tablist], .tv-study-visible { display: flex; align-items: center; gap: .5rem; }
+.tv-study-visible { cursor: pointer; }
+.tv-study-dialog input[type=checkbox] { width: 1.125rem; height: 1.125rem; accent-color: var(--color-active); cursor: pointer; }
+.tv-study-strip [role=tab] { min-height: var(--ui-row); padding-inline: .75rem; color: var(--color-muted); font-weight: 500; }
+.tv-study-strip [role=tab][aria-selected=true] { color: var(--color-active-bright); background: var(--ui-selection); }
+.tv-study-strip [role=tab]:hover, .tv-study-heading:enabled:hover, .tv-study-swatch:hover { background-color: var(--color-surface-3); }
+.tv-study-search { padding: .75rem var(--ui-gutter) .25rem; }
+.tv-study-search input { width: 100%; }
+.tv-study-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: .5rem var(--ui-gutter); }
+.tv-study-body > p, .tv-study-hint { color: var(--color-muted); padding-block: .5rem; overflow-wrap: anywhere; }
+.tv-study-hint { padding-inline: var(--ui-gutter); font-size: var(--text-ui-meta); }
+.tv-study-heading { display: flex; align-items: center; gap: .25rem; background: var(--color-surface-2); width: 100%; min-height: var(--ui-row); padding: .25rem .5rem; text-align: left; font-size: var(--text-ui-table); font-weight: 600; color: var(--color-muted); }
+.tv-study-field { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: calc(var(--ui-row) + .5rem); padding: .375rem .25rem; border-bottom: 1px solid var(--color-line); }
+.tv-study-field > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tv-study-field > :is(input:not([type=checkbox]), select) { width: 12rem; max-width: 50%; }
+.tv-study-field :is(input[type=number], input[type=time]) { font-family: var(--font-mono); }
+.tv-study-session { display: flex; align-items: center; gap: .25rem; }
+.tv-study-session input[type=time] { min-width: 0; padding-inline: .25rem; }
+.tv-study-swatch { display: flex; align-items: center; gap: .5rem; min-height: var(--ui-input); padding-inline: .5rem; border: 1px solid var(--color-line-strong); background: var(--color-surface-0); border-radius: var(--radius-control); font-size: var(--text-ui-table); }
+.tv-study-swatch > i { width: 2rem; height: 1.25rem; border: 1px solid var(--color-line-strong); border-radius: var(--radius-control); }
+.tv-study-dialog footer { display: flex; align-items: center; gap: .5rem; padding: .75rem var(--ui-gutter); border-top: 1px solid var(--color-line); }
+.tv-study-dialog footer select { max-width: 9rem; min-width: 6rem; }
+.tv-study-grow { flex: 1; }
+.tv-study-prompt { height: auto; max-height: 90dvh; overflow: auto; width: min(24rem, 94vw); padding: var(--ui-gutter); gap: .75rem; }
+.tv-study-prompt header, .tv-study-prompt footer { padding: 0; border: 0; }
+@media (max-width: 34rem) {
+  .tv-study-dialog footer, .tv-study-strip { flex-wrap: wrap; }
+  .tv-study-strip [role=tab] { padding-inline: .375rem; }
+  .tv-study-session { flex-wrap: wrap; justify-content: flex-end; max-width: 52%; }
+  .tv-study-dialog footer { padding: .5rem; gap: .25rem; }
+  .tv-study-dialog footer select { max-width: 7rem; }
+}

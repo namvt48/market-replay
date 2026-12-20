@@ -82,7 +82,7 @@ describe('SessionsPanel', () => {
     expect(screen.getByText('Realized P&L')).toBeVisible()
     expect(screen.getByText('100%')).toBeVisible()
     expect(screen.getByRole('table', { name: 'Trade history' })).toBeVisible()
-    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['STT', 'Trade', 'Time', 'MFE/MAE', 'P&L / R'])
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['#', 'Trade', 'Time', 'MFE/MAE', 'P&L / R'])
     expect(screen.getByText('LONG')).toBeVisible()
   })
 

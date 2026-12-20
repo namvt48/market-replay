@@ -5,8 +5,7 @@ import type { HotkeyDialogState, ShortcutCategory } from '../hooks/tradingview-s
 import { TRADINGVIEW_SHORTCUTS } from '../hooks/tradingview-shortcuts'
 import { replayEngine } from '../replay/replay-engine'
 import { sessionOpenTimestamp } from '../replay/session-date'
-import { normalizeTimeframe } from '../replay/timeframe'
-import { BUILT_IN_TIMEFRAMES, timeframePreferenceStore } from '../replay/timeframe-preferences'
+import { intervalLabel, parseChartInterval, timeframePreferenceStore } from '../replay/timeframe-preferences'
 import { useReplaySelector } from '../replay/use-replay'
 import { useEvalStore } from '../store/eval-store'
 import { useUiStore } from '../store/ui-store'
@@ -53,7 +52,7 @@ function DialogFrame({ title, description, children, onClose }: DialogFrameProps
   }, [])
   return createPortal(
     <div className="fixed inset-0 z-[120] flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="keyboard-dialog-title" aria-describedby="keyboard-dialog-description" tabIndex={-1} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); onClose(); return }; trapFocus(event) }} className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-panel border border-line-strong bg-[#111214] shadow-overlay sm:w-[min(46rem,calc(100vw-2rem))] sm:rounded-panel">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="keyboard-dialog-title" aria-describedby="keyboard-dialog-description" tabIndex={-1} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); onClose(); return }; trapFocus(event) }} className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-panel border border-line-strong bg-surface-2 shadow-overlay sm:w-[min(46rem,calc(100vw-2rem))] sm:rounded-panel">
         <header className="flex shrink-0 items-start justify-between border-b border-line px-4 py-3">
           <div className="min-w-0"><h2 id="keyboard-dialog-title" className="text-ui-title font-semibold text-ink">{title}</h2><p id="keyboard-dialog-description" className="mt-0.5 text-ui-meta text-dim">{description}</p></div>
           <button type="button" onClick={onClose} className="tool-button -mr-1" aria-label={`Close ${title}`}><X size={16} /></button>
@@ -113,23 +112,21 @@ function IntervalSearch({ initialQuery, onClose }: { initialQuery: string; onClo
   const setActiveTf = useUiStore((store) => store.setActiveTf)
   const [query, setQuery] = useState(initialQuery)
   const [error, setError] = useState<string | null>(null)
-  const normalized = normalizeTimeframe(/^\d+$/.test(query.trim()) ? `${query.trim()}m` : query.trim())
+  const hasSecondsData = useReplaySelector((snapshot) => Boolean((snapshot.activeSymbol ?? snapshot.symbol)?.ranges['5s']))
+  const input = /^\d+$/.test(query.trim()) ? `${query.trim()}m` : query
+  const preview = parseChartInterval(input, hasSecondsData)
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
-    if (!normalized) { setError('Use a number for minutes, or suffix h, d, w, M'); return }
-    const preferences = timeframePreferenceStore.getSnapshot()
-    if (!BUILT_IN_TIMEFRAMES.includes(normalized) && !preferences.customTimeframes.includes(normalized)) {
-      const result = timeframePreferenceStore.addCustom(normalized)
-      if (!result.ok) { setError(result.error); return }
-    }
-    setActiveTf(normalized)
+    const result = timeframePreferenceStore.applyInterval(input, hasSecondsData)
+    if (!result.ok) { setError(result.error); return }
+    setActiveTf(result.value)
     onClose()
   }
   return (
     <DialogFrame title="Change interval" description="TradingView: start typing a number, or press comma" onClose={onClose}>
       <form onSubmit={submit} className="p-4">
         <label className="text-ui-meta font-medium text-muted">Interval<input autoFocus value={query} onChange={(event) => { setQuery(event.target.value); setError(null) }} placeholder="5, 15, 1h, 1d…" className="field-input mt-1.5 h-10 w-full font-mono" aria-invalid={error ? true : undefined} /></label>
-        <div className="mt-3 flex items-center justify-between gap-3"><p className={`text-ui-meta ${error ? 'text-loss-bright' : 'text-dim'}`}>{error ?? (normalized ? `Switch active chart to ${normalized}` : 'A bare number means minutes.')}</p><button type="submit" disabled={!normalized} className="primary-button shrink-0">Apply</button></div>
+        <div className="mt-3 flex items-center justify-between gap-3"><p className={`text-ui-meta ${error ? 'text-loss-bright' : 'text-dim'}`}>{error ?? (preview.ok ? `Switch active chart to ${intervalLabel(preview.value)}` : query ? preview.error : 'A bare number means minutes.')}</p><button type="submit" disabled={!preview.ok} className="primary-button shrink-0">Apply</button></div>
       </form>
     </DialogFrame>
   )

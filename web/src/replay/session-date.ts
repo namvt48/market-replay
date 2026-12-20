@@ -36,8 +36,8 @@ export function sessionDateValue(timestamp: number, timeZone: string): string {
   }
 }
 
-/** Converts a calendar date to 09:30 in the instrument's session timezone. */
-export function sessionOpenTimestamp(date: string, timeZone: string): number | null {
+/** Converts a calendar date to HH:MM in the given timezone. */
+export function sessionTimeTimestamp(date: string, hour: number, minute: number, timeZone: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
   if (!match) return null
   const year = Number(match[1])
@@ -45,7 +45,7 @@ export function sessionOpenTimestamp(date: string, timeZone: string): number | n
   const day = Number(match[3])
   if (month < 1 || month > 12 || day < 1 || day > 31) return null
 
-  const desiredAsUtc = Date.UTC(year, month - 1, day, 9, 30, 0)
+  const desiredAsUtc = Date.UTC(year, month - 1, day, hour, minute, 0)
   let guess = desiredAsUtc
   try {
     // Two passes cover DST offsets because the second pass observes the
@@ -59,4 +59,25 @@ export function sessionOpenTimestamp(date: string, timeZone: string): number | n
     return Math.floor(desiredAsUtc / 1_000)
   }
   return Math.floor(guess / 1_000)
+}
+
+/** Converts a calendar date to 09:30 in the instrument's session timezone. */
+export function sessionOpenTimestamp(date: string, timeZone: string): number | null {
+  return sessionTimeTimestamp(date, 9, 30, timeZone)
+}
+
+/** Advances YYYY-MM-DD by N calendar days (skipping Sat/Sun when skipWeekends is true). */
+export function addSessionCalendarDays(date: string, days: number, skipWeekends = true): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+  if (!match) return null
+  const dt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
+  if (Number.isNaN(dt.getTime())) return null
+  const step = days >= 0 ? 1 : -1
+  let remaining = Math.abs(days)
+  while (remaining > 0) {
+    dt.setUTCDate(dt.getUTCDate() + step)
+    const dow = dt.getUTCDay()
+    if (!skipWeekends || (dow !== 0 && dow !== 6)) remaining -= 1
+  }
+  return dt.toISOString().slice(0, 10)
 }

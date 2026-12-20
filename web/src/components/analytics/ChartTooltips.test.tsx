@@ -1,9 +1,12 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DrawdownChart, HistogramChart } from './AdvancedAnalyticsCharts'
 import { FrequencyChart, LineChart, SplitBars, VerticalBars } from './InteractiveAnalyticsCharts'
 
-afterEach(cleanup)
+beforeEach(() => {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 400, width: 1000, height: 400, toJSON: () => ({}) })
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('analytics chart tooltips', () => {
   it('portals performance tooltips above chart clipping and removes the native SVG tooltip', () => {
@@ -54,6 +57,17 @@ describe('analytics chart tooltips', () => {
     expect(labels.every((item) => Number(item.getAttribute('x')) >= 70)).toBe(true)
   })
 
+  it('ignores the pointer outside the plot area of the drawdown chart', () => {
+    render(<DrawdownChart points={[
+      { date: 'a', time: 1_700_000_000_000, equity: 100, peak: 100, dollars: 0, percent: 0 },
+      { date: 'b', time: 1_700_086_400_000, equity: 90, peak: 100, dollars: -10, percent: -10 },
+    ]} mode="dollar" />)
+    fireEvent.pointerMove(screen.getByRole('img', { name: /Drawdown on equity/ }), { clientX: 10, clientY: 200 })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    fireEvent.pointerMove(screen.getByRole('img', { name: /Drawdown on equity/ }), { clientX: 800, clientY: 150 })
+    expect(screen.getByRole('tooltip')).toBeInTheDocument()
+  })
+
   it('uses integer gridline labels for trades-per-day frequency charts', () => {
     render(<FrequencyChart labels={['Mon']} values={[4]} ariaLabel="Trades per day" />)
 
@@ -67,14 +81,14 @@ describe('analytics chart tooltips', () => {
       { date: 'Trade 1', equity: 98_000, peak: 100_000, dollars: -2_000, percent: -2 },
     ]} mode="dollar" />)
     const drawdown = screen.getByRole('img', { name: /Drawdown on equity/ })
-    const drawdownBar = drawdown.querySelector('rect')
-    expect(Number(drawdownBar?.getAttribute('x'))).toBeGreaterThanOrEqual(106)
-    expect(Number(drawdownBar?.getAttribute('width'))).toBeLessThanOrEqual(28)
+    const area = drawdown.querySelector('polygon')?.getAttribute('points') ?? ''
+    expect(area).not.toContain('NaN')
+    expect(Number(area.split(' ')[0]?.split(',')[0])).toBeGreaterThanOrEqual(96)
 
     rerender(<HistogramChart bins={[{ label: '0–0.5', value: 1 }]} />)
     const histogram = screen.getByRole('img', { name: /Maximum adverse excursion/ })
     const histogramBar = histogram.querySelector('rect')
-    expect(Number(histogramBar?.getAttribute('width'))).toBeLessThanOrEqual(80)
+    expect(Number(histogramBar?.getAttribute('width'))).toBeLessThanOrEqual(110)
     const countTicks = [...histogram.querySelectorAll('text')].slice(0, 2).map((item) => item.textContent)
     expect(countTicks).toEqual(['1', '0'])
   })

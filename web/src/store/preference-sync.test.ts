@@ -67,14 +67,14 @@ describe('hydratePreferences', () => {
     api.fetchPreferences.mockResolvedValue({
       'market-replay:chart-layout': '{"version":1,"preset":"3"}',
       'market-replay:timeframe-preferences': '{"starred":["5m"]}',
-      'market-replay:indicator-settings:v1': '{"version":1,"indicators":{"gb69-cbmor":{"show_lines":false}}}',
+      'market-replay:indicator-settings:v1': '{"version":1,"indicators":{"gb69-cbmor":{"show_lines":false},"EMA":{"period":21}}}',
     })
 
     await hydratePreferences(storage)
 
     expect(storage.getItem('market-replay:chart-layout')).toBe('{"version":1,"preset":"3"}')
     expect(storage.getItem('market-replay:timeframe-preferences')).toBe('{"starred":["5m"]}')
-    expect(storage.getItem('market-replay:indicator-settings:v1')).toBe('{"version":1,"indicators":{"gb69-cbmor":{"show_lines":false}}}')
+    expect(storage.getItem('market-replay:indicator-settings:v1')).toBe('{"version":1,"indicators":{"EMA":{"period":21}}}')
   })
 
   it('ignores keys outside the synced set', async () => {
@@ -92,6 +92,29 @@ describe('hydratePreferences', () => {
     // Must resolve, not reject: boot is gated on it.
     await expect(hydratePreferences(storage)).resolves.toBeUndefined()
     expect(storage.getItem('market-replay:chart-layout')).toBe('{"version":1,"preset":"single"}')
+  })
+
+  it('migrates offline defaults and all cached workspace owners without projecting away unknown fields', async () => {
+    const storage = memoryStorage()
+    const defaultsKey = 'market-replay:indicator-settings:v1'
+    const cacheKey = 'market-replay:session-workspace-snapshots:v1'
+    const keep = [{ id: 'ema', scriptId: 'EMA' }, { id: 'rsi', scriptId: 'custom', inputs: { text: 'rsi' } }]
+    const survivors = { version: 1, indicators: keep, drawings: { NQ: [{ id: 'fractals' }] }, extra: 'keep' }
+    const old = { ...survivors, indicators: [...keep, { id: 'custom', scriptId: 'ema' }] }
+    const future = { ...old, version: 2 }
+    storage.setItem(defaultsKey, JSON.stringify({ version: 1, indicators: { ema: {}, RSI: { label: 'rsi' } } }))
+    storage.setItem(cacheKey, JSON.stringify({ version: 1, snapshots: { 'home:home': old, 'eval:e': old, 'replay:r': old, future } }))
+    api.fetchPreferences.mockRejectedValue(new Error('offline'))
+
+    await hydratePreferences(storage)
+
+    expect(JSON.parse(storage.getItem(defaultsKey)!)).toEqual({ version: 1, indicators: { RSI: { label: 'rsi' } } })
+    expect(JSON.parse(storage.getItem(cacheKey)!)).toEqual({ version: 1, snapshots: {
+      'home:home': survivors, 'eval:e': survivors, 'replay:r': survivors, future,
+    } })
+    const write = vi.spyOn(storage, 'setItem')
+    await hydratePreferences(storage)
+    expect(write).not.toHaveBeenCalled()
   })
 
   it('covers every key the stores actually persist', () => {

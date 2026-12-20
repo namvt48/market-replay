@@ -1,4 +1,5 @@
 import type { Timeframe } from '../api/types'
+import type { DrawingStyles } from './drawing-styles'
 import type { ChartPaneSettings } from '../replay/chart-settings-store'
 import type { MarketSession } from '../replay/market-session'
 import type { ChartTimezone } from '../replay/chart-timezone'
@@ -23,6 +24,8 @@ export interface ChartSyncFlags {
   crosshair: boolean
   dateRange: boolean
   lockZoom: boolean
+  drawings?: boolean
+  time?: boolean
 }
 
 export const DEFAULT_CHART_SYNC_FLAGS: ChartSyncFlags = {
@@ -37,6 +40,7 @@ export interface ChartPaneState {
   symbol: string | null
   timeframe: Timeframe
   settings: ChartPaneSettings
+  drawingStyles?: DrawingStyles
 }
 
 export type LayoutNode =

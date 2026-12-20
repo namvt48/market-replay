@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { executionModelSchema } from '../fill-engine/execution-model'
 import { fetchWorkspaceSnapshot, putWorkspaceSnapshot } from '../api/client'
 import type { ActiveIndicator } from '../api/types'
 import { chartWorkspaceStateSchema, parseChartWorkspaceState } from '../chart-workspace/layout-storage'
@@ -6,12 +7,12 @@ import type { ChartWorkspaceState } from '../chart-workspace/types'
 import type { FillEngineState } from '../fill-engine/types'
 import { withTimeout } from '../store/preference-sync'
 import { timeframeSchema } from './timeframe'
+import { SESSION_WORKSPACE_SNAPSHOTS_KEY as STORAGE_KEY, withoutRetiredInstances } from './retired-indicators'
 import type { ChartViewportSync } from './chart-adapter'
 import type { SerializedDrawing } from 'lightweight-charts-drawing'
 
 export type SnapshotStepTimeframe = '5s' | '15s' | '30s' | '1m' | '3m' | '5m' | '10m' | '15m' | '30m' | '1h' | '4h'
 
-const STORAGE_KEY = 'market-replay:session-workspace-snapshots:v1'
 const MAX_SNAPSHOTS = 20
 
 export type SessionSnapshotOwner =
@@ -22,10 +23,13 @@ export type SessionSnapshotOwner =
 export interface SessionWorkspaceSnapshot {
   version: 1
   owner: SessionSnapshotOwner
-  reason: 'trade-close' | 'explicit-exit' | 'home-autosave'
+  reason: 'trade-close' | 'explicit-exit' | 'home-autosave' | 'crash-recovery'
+  checkpointId?: string
+  journalPrefix?: Record<string, { count: number; lastId: string }>
   capturedAt: number
   replayMode?: 'inactive' | 'active'
   replayStartTs?: number | null
+  rewindFromTs?: number
   cursorTs: number
   symbol: string
   layout: ChartWorkspaceState
@@ -33,6 +37,7 @@ export interface SessionWorkspaceSnapshot {
   drawings: Record<string, SerializedDrawing[]>
   fills: Record<string, FillEngineState>
   indicators: ActiveIndicator[]
+  indicatorsByView?: Record<string, ActiveIndicator[]>
   preferences: {
     speed: number
     stepTimeframe: SnapshotStepTimeframe
@@ -72,12 +77,16 @@ const fillSchema = z.object({
     tickValueCents: finiteNumber,
     commissionPerSideCents: finiteNumber,
     slippageTicks: finiteNumber,
+    executionModel: executionModelSchema.optional(),
     maxContracts: z.number().int().positive(),
     startingEquityCents: finiteNumber,
   }),
   position: z.object({
     qty: z.number().int(),
     avgPriceTicks: z.number().int(),
+    costBasisCents: z.number().int().optional(),
+    entryFeesCents: z.number().int().nonnegative().optional(),
+    ambiguous: z.boolean().optional(),
     entryTs: finiteNumber,
     mfeTicks: finiteNumber,
     maeTicks: finiteNumber,
@@ -94,6 +103,8 @@ const fillSchema = z.object({
     qty: z.number().int().positive(),
     priceTicks: z.number().int().nullable(),
     createdAtTs: finiteNumber,
+    skipThroughBar: z.number().int().nonnegative().optional(),
+    expectedPositionQty: z.number().int().optional(),
     ocoGroup: z.string().nullable(),
     active: z.boolean(),
     parentId: z.string().nullable(),
@@ -107,6 +118,9 @@ const fillSchema = z.object({
     entryPriceTicks: z.number().int(),
     exitTs: finiteNumber,
     exitPriceTicks: z.number().int(),
+    fillTickValueCents: z.number().int().optional(), entryCostCents: z.number().int().optional(),
+    initialRiskCents: z.number().int().optional(),
+    stopSlippageCents: z.number().int().optional(),
     realizedCents: finiteNumber,
     feesCents: finiteNumber,
     mfeTicks: finiteNumber,
@@ -116,12 +130,16 @@ const fillSchema = z.object({
     initialTakeProfitTicks: z.number().int().nullable(),
     protectionAdjustments: z.array(protectionAdjustmentSchema),
     exitReason: z.enum(['manual', 'stopLoss', 'takeProfit']),
+    ambiguous: z.boolean().optional(),
   })),
   realizedCents: finiteNumber,
   unrealizedCents: finiteNumber,
   equityCents: finiteNumber,
   lastTs: finiteNumber,
   sequence: z.number().int().nonnegative(),
+  rejectedOrders: z.number().int().nonnegative().optional(),
+  executionBar: z.number().int().nonnegative().optional(),
+  previousRangeTicks: z.number().int().nonnegative().optional(),
 })
 const indicatorInputSchema = z.union([
   z.string(),
@@ -162,7 +180,10 @@ const snapshotSchema = z.object({
   owner: ownerSchema,
   replayMode: z.enum(['inactive', 'active']).default('inactive'),
   replayStartTs: finiteNumber.nullable().default(null),
-  reason: z.enum(['trade-close', 'explicit-exit', 'home-autosave']),
+  rewindFromTs: finiteNumber.int().nonnegative().optional(),
+  reason: z.enum(['trade-close', 'explicit-exit', 'home-autosave', 'crash-recovery']),
+  checkpointId: z.string().min(1).optional(),
+  journalPrefix: z.record(z.string(), z.object({ count: z.number().int().positive(), lastId: z.string().min(1) })).optional(),
   capturedAt: finiteNumber,
   cursorTs: finiteNumber.nonnegative(),
   symbol: z.string().min(1),
@@ -170,7 +191,8 @@ const snapshotSchema = z.object({
   viewports: z.record(z.string(), viewportSchema),
   drawings: z.record(z.string(), z.array(drawingSchema)),
   fills: z.record(z.string(), fillSchema),
-  indicators: z.array(indicatorSchema),
+  indicators: z.preprocess(withoutRetiredInstances, z.array(indicatorSchema)),
+  indicatorsByView: z.record(z.string(), z.preprocess(withoutRetiredInstances, z.array(indicatorSchema))).optional(),
   preferences: z.object({
     speed: finiteNumber.positive(),
     stepTimeframe: timeframeSchema.refine((value): value is SnapshotStepTimeframe => ['5s', '15s', '30s', '1m', '3m', '5m', '10m', '15m', '30m', '1h', '4h'].includes(value)),
@@ -303,5 +325,7 @@ export async function fetchRemoteWorkspaceSnapshot(owner: SessionSnapshotOwner):
  * truth for this browser by the time this is called.
  */
 export function syncWorkspaceSnapshot(snapshot: SessionWorkspaceSnapshot): void {
-  void putWorkspaceSnapshot(snapshot.owner.kind, snapshot.owner.id, snapshot).catch(() => undefined)
+  const indicators = withoutRetiredInstances(snapshot.indicators)
+  const payload = indicators === snapshot.indicators ? snapshot : { ...snapshot, indicators }
+  void putWorkspaceSnapshot(snapshot.owner.kind, snapshot.owner.id, payload).catch(() => undefined)
 }

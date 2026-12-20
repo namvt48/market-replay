@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ClosedTrade, ReplaySession } from '../api/types'
+import type { ActiveIndicator, ClosedTrade, ReplaySession } from '../api/types'
 import { createFillEngine } from '../fill-engine/engine'
 import { restoreReplayIndicators, restoreReplayRuntime, serializeReplayRuntime, shortReplaySessionHash } from './session-state'
 
@@ -43,10 +43,23 @@ describe('replay session state', () => {
     expect(restored.trades).toHaveLength(1)
   })
 
-  it('round-trips active indicators inside the replay session config', () => {
-    const indicators = [{ id: 'gb69-cbmor', scriptId: 'gb69-cbmor', name: 'GB69 CBMOR', visible: true, inputs: { show_lines: false } }]
-    const config = serializeReplayRuntime(baseFill(), indicators)
+  it('removes retired scripts on restore and save without matching instance IDs or input values', () => {
+    const kept: ActiveIndicator[] = [
+      { id: 'ema', scriptId: 'EMA', name: 'Moving average', visible: false, inputs: { period: 21 } },
+      { id: 'rsi', scriptId: 'custom', name: 'rsi', visible: true, inputs: { label: 'fractals' } },
+    ]
+    const retired = ['gb69-cbmor', 'day-separator', 'killzones', 'open-price-markers', 'fractals',
+      'ipda-ranges', 'trading-sessions', 'im-duy', 'ema', 'rsi'].map(scriptId => ({
+        ...kept[0], id: `instance-${scriptId}`, scriptId,
+      }))
+    const indicators = [kept[0], ...retired, kept[1]]
+    const fill = { ...baseFill(), sequence: 17 }
+    const config = serializeReplayRuntime(fill, indicators)
+    expect(config.indicators).toEqual(kept)
 
-    expect(restoreReplayIndicators({ ...session, config })).toEqual(indicators)
+    // A stale or incomplete retired record must not invalidate the fill or its other indicators.
+    const old = { ...session, config: { ...config, indicators: [...indicators, { scriptId: 'rsi' }] } }
+    expect(restoreReplayIndicators(old)).toEqual(kept)
+    expect(restoreReplayRuntime(baseFill(), old, [trade]).sequence).toBe(17)
   })
 })

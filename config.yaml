@@ -27,16 +27,13 @@ limits:
   # HTTP request-body caps (bytes) — reject anything larger instead of
   # buffering an unbounded blob from a malformed or hostile client.
   preference_payload_bytes: 262144          # 256 KiB (preferences.go)
-  indicator_run_payload_bytes: 65536        # 64 KiB (indicators.go)
   drawing_template_payload_bytes: 65536     # 64 KiB (drawing_templates.go)
   workspace_snapshot_payload_bytes: 4194304 # 4 MiB (workspace_snapshots.go)
   simulation_payload_bytes: 65536           # 64 KiB (analytics_simulation_*.go)
   econ_line_bytes: 65536                    # 64 KiB, one JSONL calendar record
 
-  # Trading journal and indicator engine.
-  max_journal_trades: 10000        # trades accepted per PUT .../trades write
-  indicator_cache_size: 64         # LRU-cached indicator run results
-  indicator_run_timeout_seconds: 5 # wall-clock budget per script run
+  # Trading journal.
+  max_journal_trades: 100000 # total trades after replacement or append
 
 pipeline:
   # Defaults for `make econ-import` / pipeline/export_econ_duckdb.py.

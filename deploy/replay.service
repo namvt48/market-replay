@@ -11,7 +11,8 @@ Group=replay
 # binary. The three env vars below still override config.yaml's server:
 # section, unchanged from before config.yaml existed.
 WorkingDirectory=/srv/replay
-Environment=HTTP_ADDR=127.0.0.1:8080
+Environment=HTTP_ADDR=127.0.0.1:18743
+UMask=0077
 Environment=DATA_DIR=/srv/replay/data
 Environment=DB_PATH=/srv/replay/data/app.db
 ExecStart=/srv/replay/replay-server

@@ -1,4 +1,5 @@
 import { X } from 'lucide-react'
+import { useWindowGeometry } from './use-window-geometry'
 import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -18,7 +19,7 @@ function trapFocus(event: KeyboardEvent<HTMLDivElement>): void {
   if (focusable.length === 0) return
   const first = focusable[0]
   const last = focusable.at(-1)
-  if (event.shiftKey && document.activeElement === first) {
+  if (event.shiftKey && (document.activeElement === first || document.activeElement === event.currentTarget)) {
     event.preventDefault()
     last?.focus()
   } else if (!event.shiftKey && document.activeElement === last) {
@@ -31,15 +32,19 @@ function trapFocus(event: KeyboardEvent<HTMLDivElement>): void {
  * mechanics; Session and Eval retain their distinct information hierarchy. */
 export function DetailDialog({ titleId, title, status, children, onClose, returnFocusRef, contentClassName }: DetailDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
+  useWindowGeometry(dialogRef, titleId)
 
   useEffect(() => {
-    dialogRef.current?.focus()
-    return () => { queueMicrotask(() => returnFocusRef?.current?.focus()) }
+    const dialog = dialogRef.current
+    dialog?.focus({ preventScroll: true })
+    return () => { queueMicrotask(() => {
+      if (!dialog?.isConnected) returnFocusRef?.current?.focus({ preventScroll: true })
+    }) }
   }, [returnFocusRef])
 
   return createPortal(
-    <div className="fixed inset-0 z-[140] flex items-center justify-center bg-black/72 p-4 backdrop-blur-[2px] max-sm:p-0" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); onClose(); return }; trapFocus(event) }} className={`flex max-h-[85dvh] w-[min(720px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-line-strong bg-[#101114] shadow-overlay outline-none max-sm:h-full max-sm:max-h-none max-sm:w-full max-sm:rounded-none ${contentClassName ?? ''}`}>
+    <div className="fixed inset-0 z-[140] flex items-center justify-center bg-[var(--ui-overlay)] p-4 max-sm:p-0" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); onClose(); return }; trapFocus(event) }} className={`flex max-h-[85dvh] w-[min(720px,calc(100vw-2rem))] flex-col overflow-hidden rounded-panel border border-line-strong bg-desk shadow-overlay outline-none max-sm:h-full max-sm:max-h-none max-sm:w-full max-sm:rounded-none ${contentClassName ?? ''}`}>
         <header className="flex min-h-16 shrink-0 items-center gap-3 border-b border-line bg-surface-0/55 px-4 sm:px-5">
           <div className="min-w-0 flex-1">{title}</div>
           <div className="flex shrink-0 items-center gap-2">{status}<button type="button" onClick={onClose} className="tool-button" aria-label="Close details"><X size={17} /></button></div>

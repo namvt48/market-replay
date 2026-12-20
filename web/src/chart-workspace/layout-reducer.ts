@@ -125,7 +125,7 @@ export function layoutReducer(state: ChartWorkspaceState, action: LayoutAction):
     const pane = { ...action.pane, settings: { ...action.pane.settings, timezone: { ...state.timezone } } }
     return { ...state, preset: 'custom', root, panes: { ...state.panes, [pane.id]: pane }, activePaneId: pane.id }
   }
-  if (action.type === 'activate') return state.panes[action.paneId] ? { ...state, activePaneId: action.paneId } : state
+  if (action.type === 'activate') return state.activePaneId !== action.paneId && state.panes[action.paneId] ? { ...state, activePaneId: action.paneId } : state
   if (action.type === 'resize') return { ...state, root: resizeNode(state.root, action.splitId, action.ratio, action.totalSize, action.minSize ?? 240) }
   if (action.type === 'set-pane-symbol') {
     const current = state.panes[action.paneId]
@@ -135,7 +135,7 @@ export function layoutReducer(state: ChartWorkspaceState, action: LayoutAction):
   }
   if (action.type === 'set-pane-timeframe') {
     const current = state.panes[action.paneId]
-    return current ? { ...state, panes: { ...state.panes, [action.paneId]: { ...current, timeframe: action.timeframe } } } : state
+    return current && current.timeframe !== action.timeframe ? { ...state, panes: { ...state.panes, [action.paneId]: { ...current, timeframe: action.timeframe } } } : state
   }
   if (action.type === 'set-pane-settings') {
     const current = state.panes[action.paneId]

@@ -1,10 +1,13 @@
-import { useId, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useId, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
-import type { PointDatum, SessionDatum, SplitPointDatum } from './analytics-view-model'
+import { formatFullTime, indexAtOrBefore, normalizeTimes, tickCountForWidth, timeTicks } from './time-axis'
+import { useElementWidth } from './use-element-width'
+import { envelope } from './plot-envelope'
+import type { PointDatum, SplitPointDatum } from './analytics-view-model'
 
 const colors = {
-  grid: '#3b3f46', axis: '#747982', text: '#aeb4bd', blue: '#1677ff', blueBright: '#69a7ff',
-  green: '#0caf8d', greenBright: '#4bd6b8', red: '#e85d52', redBright: '#ff8a80', track: '#2b2e33',
+  grid: 'var(--color-line)', axis: 'var(--color-dim)', text: 'var(--color-muted)', blue: 'var(--color-active)', blueBright: 'var(--color-active-bright)',
+  green: 'var(--color-profit)', greenBright: 'var(--color-profit-bright)', red: 'var(--color-loss)', redBright: 'var(--color-loss-bright)', track: 'var(--color-surface-2)',
 } as const
 
 type Tone = 'default' | 'profit' | 'loss' | 'blue'
@@ -13,15 +16,10 @@ interface TooltipRow { label: string; value: string; tone?: Tone }
 interface TooltipData { title: string; rows: TooltipRow[] }
 interface TooltipState extends TooltipData { x: number; y: number; placement: 'above' | 'below' }
 
-function number(value: number): string {
-  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(value)
-}
-
-function signedMoney(value: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency', currency: 'USD', signDisplay: 'exceptZero', maximumFractionDigits: 2,
-  }).format(value)
-}
+const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format
+const signedMoney = new Intl.NumberFormat('en-US', {
+  style: 'currency', currency: 'USD', signDisplay: 'exceptZero', maximumFractionDigits: 2,
+}).format
 
 function encodeTip(data: TooltipData): string {
   return JSON.stringify(data)
@@ -38,9 +36,12 @@ interface TooltipSurfaceProps {
   children: ReactNode
   className: string
   inspectAtRatio?: (ratio: number) => TooltipData
+  /** Plot rectangle as fractions of the container; the pointer only inspects inside it. */
+  plot?: { left: number; right: number; top: number; bottom: number }
+  measureRef?: Ref<HTMLDivElement>
 }
 
-function TooltipSurface({ children, className, inspectAtRatio }: TooltipSurfaceProps) {
+function TooltipSurface({ children, className, inspectAtRatio, plot, measureRef }: TooltipSurfaceProps) {
   const [tooltip, setTooltip] = useState<TooltipState | null>(null)
   const [crosshairX, setCrosshairX] = useState<number | null>(null)
 
@@ -58,8 +59,12 @@ function TooltipSurface({ children, className, inspectAtRatio }: TooltipSurfaceP
     const marked = decodeTip(target?.getAttribute('data-chart-tip') ?? undefined)
     const point = position(event.currentTarget, event.clientX, event.clientY)
     const bounds = event.currentTarget.getBoundingClientRect()
-    const ratio = Math.min(1, Math.max(0, (event.clientX - bounds.left) / Math.max(1, bounds.width)))
-    setCrosshairX(ratio * 100)
+    const fx = (event.clientX - bounds.left) / Math.max(1, bounds.width)
+    const fy = (event.clientY - bounds.top) / Math.max(1, bounds.height)
+    const area = plot ?? { left: 0, right: 0, top: 0, bottom: 0 }
+    if (!marked && (fx < area.left || fx > 1 - area.right || fy < area.top || fy > 1 - area.bottom)) { setTooltip(null); setCrosshairX(null); return }
+    const ratio = Math.min(1, Math.max(0, (fx - area.left) / Math.max(1e-6, 1 - area.left - area.right)))
+    setCrosshairX(inspectAtRatio && !marked ? fx * 100 : null)
     const data = marked ?? inspectAtRatio?.(ratio)
     setTooltip(data ? { ...data, ...point } : null)
   }
@@ -78,17 +83,17 @@ function TooltipSurface({ children, className, inspectAtRatio }: TooltipSurfaceP
     if (tone === 'profit') return 'text-profit-bright'
     if (tone === 'loss') return 'text-loss-bright'
     if (tone === 'blue') return 'text-active-bright'
-    return 'text-white'
+    return 'text-ink'
   }
 
   return (
-    <div className={`relative ${className}`} onPointerMove={onPointerMove} onPointerLeave={() => { setTooltip(null); setCrosshairX(null) }} onFocus={onFocus} onBlur={() => { setTooltip(null); setCrosshairX(null) }}>
+    <div ref={measureRef} className={`relative ${className}`} onPointerMove={onPointerMove} onPointerLeave={() => { setTooltip(null); setCrosshairX(null) }} onFocus={onFocus} onBlur={() => { setTooltip(null); setCrosshairX(null) }}>
       {children}
-      {crosshairX !== null ? <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 z-10 border-l border-dashed border-[#aeb4bd]/45" style={{ left: `${crosshairX}%` }} /> : null}
-      {tooltip && typeof document !== 'undefined' ? createPortal(<div role="tooltip" style={{ left: tooltip.x, top: tooltip.y }} className={`pointer-events-none fixed z-[140] min-w-40 -translate-x-1/2 rounded-md border border-[#626975] bg-[#090b0e] px-3 py-2 shadow-[0_16px_38px_rgba(0,0,0,0.72)] ${tooltip.placement === 'above' ? '-translate-y-[calc(100%+12px)]' : 'translate-y-3'}`}>
-        <p className="whitespace-nowrap text-ui-meta font-medium text-[#b9bec6]">{tooltip.title}</p>
+      {crosshairX !== null ? <span aria-hidden="true" className="pointer-events-none absolute z-10 border-l border-dashed border-muted/45" style={{ left: `${crosshairX}%`, top: `${(plot?.top ?? 0) * 100}%`, bottom: `${(plot?.bottom ?? 0) * 100}%` }} /> : null}
+      {tooltip && typeof document !== 'undefined' ? createPortal(<div role="tooltip" style={{ left: tooltip.x, top: tooltip.y }} className={`pointer-events-none fixed z-[140] min-w-48 -translate-x-1/2 rounded-control border border-line-strong bg-surface-0 px-3 py-2 shadow-overlay ${tooltip.placement === 'above' ? '-translate-y-[calc(100%+12px)]' : 'translate-y-3'}`}>
+        <p className="whitespace-nowrap text-ui-meta font-medium text-muted">{tooltip.title}</p>
         <dl className="mt-1.5 space-y-1">
-          {tooltip.rows.map((row) => <div key={`${row.label}-${row.value}`} className="flex items-center justify-between gap-5 text-ui-meta"><dt className="whitespace-nowrap text-[#9298a2]">{row.label}</dt><dd className={`whitespace-nowrap font-mono font-semibold tabular-nums ${toneClass(row.tone)}`}>{row.value}</dd></div>)}
+          {tooltip.rows.map((row) => <div key={`${row.label}-${row.value}`} className="flex items-center justify-between gap-5 text-ui-meta"><dt className="whitespace-nowrap text-muted">{row.label}</dt><dd className={`whitespace-nowrap font-mono font-semibold tabular-nums ${toneClass(row.tone)}`}>{row.value}</dd></div>)}
         </dl>
       </div>, document.body) : null}
     </div>
@@ -102,12 +107,18 @@ interface LineChartProps {
   ariaLabel: string
   valueLabel?: string
   valueFormatter?: (value: number) => string
+  /** Shorter formatter for y-axis ticks; defaults to valueFormatter. */
+  axisFormatter?: (value: number) => string
   referenceLines?: readonly LineChartReferenceLine[]
   /** P&L charts need a zero baseline; absolute equity charts do not. */
   includeZero?: boolean
   showPoints?: boolean
   fillArea?: boolean
   xLabels?: readonly string[]
+  /** Epoch ms per value; when given the x axis is proportional to time instead of trade index. */
+  times?: ReadonlyArray<number | null>
+  timeZone?: string
+  pairedDrawdown?: number[]
 }
 
 export interface LineChartReferenceLine {
@@ -116,115 +127,112 @@ export interface LineChartReferenceLine {
   tone: 'profit' | 'loss'
 }
 
-interface ChartPoint { x: number; y: number }
 
 interface ChartPlot { left: number; right: number; top: number; bottom: number }
 
-function linePoints(values: number[], width: number, height: number, plot: ChartPlot, min: number, max: number): ChartPoint[] {
-  const span = Math.max(1, max - min)
-  return values.map((value, index) => ({
-    x: plot.left + index / Math.max(1, values.length - 1) * (width - plot.left - plot.right),
-    y: plot.top + (max - value) / span * (height - plot.top - plot.bottom),
-  }))
+const AXIS_FONT = 12
+
+
+function plotFractions(plot: ChartPlot, width: number, height: number): ChartPlot {
+  return { left: plot.left / width, right: plot.right / width, top: plot.top / height, bottom: plot.bottom / height }
 }
 
-export function LineChart({ values, compact = false, reportSized = false, ariaLabel, valueLabel = 'Value', valueFormatter = number, referenceLines = [], includeZero = false, showPoints = false, fillArea = false, xLabels = [] }: LineChartProps) {
+export function LineChart({ values, compact = false, reportSized = false, ariaLabel, valueLabel = 'Value', valueFormatter = number, axisFormatter, referenceLines = [], includeZero = false, showPoints = false, fillArea = false, xLabels = [], times, pairedDrawdown, timeZone }: LineChartProps) {
   const [keyboardIndex, setKeyboardIndex] = useState<number | null>(null)
+  const [measureRef, measuredWidth] = useElementWidth<HTMLDivElement>(1100)
   const areaId = useId().replaceAll(':', '')
-  // Keep the report chart on the same fixed drawing scale as Drawdown.  A
-  // fluid SVG with `preserveAspectRatio="none"` stretches its type and axes on
-  // wide reports, which makes the Performance tab much harder to scan.
+  // Report charts draw in real pixels (viewBox = measured width) so axis text
+  // stays a constant size on wide screens instead of stretching.
   const useReportScale = reportSized && !compact
-  const width = compact ? 1000 : useReportScale ? 1120 : 640
-  const height = compact ? 92 : useReportScale ? 310 : 260
-  const plot = compact ? { left: 108, right: 10, top: 8, bottom: 8 } : useReportScale ? { left: 106, right: 18, top: 26, bottom: xLabels.length > 0 ? 68 : 32 } : { left: 116, right: 16, top: 18, bottom: xLabels.length > 0 ? 38 : 22 }
-  const plottedValues = values.length > 0 ? values : [0]
-  const domainValues = [...(includeZero ? [0] : []), ...plottedValues, ...referenceLines.map((line) => line.value)]
-  const axis = domainAxisTicks(Math.min(...domainValues), Math.max(...domainValues))
-  const points = linePoints(plottedValues, width, height, plot, axis.minimum, axis.maximum)
-  const yForValue = (value: number): number => plot.top + (axis.maximum - value) / Math.max(1, axis.maximum - axis.minimum) * (height - plot.top - plot.bottom)
-  const inspect = (ratio: number): TooltipData => {
-    const index = Math.round(ratio * Math.max(0, plottedValues.length - 1))
-    const value = plottedValues[index] ?? 0
-    return { title: `Trade ${Math.max(1, index)} of ${Math.max(0, plottedValues.length - 1)}`, rows: [{ label: valueLabel, value: valueFormatter(value), tone: value >= 0 ? 'profit' : 'loss' }] }
+  const formatAxis = axisFormatter ?? valueFormatter
+  const width = compact ? 1000 : useReportScale ? Math.max(480, measuredWidth) : 640
+  const height = compact ? 92 : useReportScale ? 320 : 260
+  if (!values.length) return <p className="p-4 text-ui-body text-muted">No observations available.</p>
+  const plottedValues = values
+  let low = includeZero ? 0 : Infinity
+  let high = includeZero ? 0 : -Infinity
+  let trough = 0
+  for (let i = 0; i < plottedValues.length; i++) {
+    low = Math.min(low, plottedValues[i])
+    high = Math.max(high, plottedValues[i])
+    if (pairedDrawdown) trough = Math.min(trough, pairedDrawdown[i])
   }
+  for (const line of referenceLines) {
+    low = Math.min(low, line.value)
+    high = Math.max(high, line.value)
+  }
+  const axis = domainAxisTicks(low, high)
+  const gutter = useReportScale ? Math.max(84, ...axis.values.map(value => formatAxis(value).length * 7.5 + 20), pairedDrawdown ? formatAxis(trough).length * 7.5 + 24 : 0) : 116
+  const plot = compact
+    ? { left: 4, right: 4, top: 8, bottom: 8 }
+    : useReportScale
+      ? { left: gutter, right: 16, top: 14, bottom: times || xLabels.length > 0 ? 36 : 16 }
+      : { left: 116, right: 16, top: 18, bottom: xLabels.length > 0 ? 38 : 22 }
+  const timeline = times && times.length === plottedValues.length ? normalizeTimes(times) : null
+  const startTime = timeline?.[0] ?? 0
+  const endTime = timeline?.at(-1) ?? 0
+  const plotWidth = width - plot.left - plot.right
+  const timeX = (time: number): number => plot.left + (endTime > startTime ? (time - startTime) / (endTime - startTime) : 0.5) * plotWidth
+  const plotHeight = pairedDrawdown ? height - 100 : height
+  const xAt = (index: number) => timeline && endTime > startTime ? timeX(timeline[index])
+    : plot.left + index / Math.max(1, values.length - 1) * plotWidth
+  const axisTimes = timeline && times?.some(value => value != null) ? timeTicks(startTime, endTime, tickCountForWidth(plotWidth), timeZone) : []
+  const yForValue = (value: number): number => plot.top + (axis.maximum - value) / Math.max(Number.EPSILON, axis.maximum - axis.minimum) * (plotHeight - plot.top - plot.bottom)
+  const describe = (index: number): TooltipData => {
+    const value = plottedValues[index]
+    const title = timeline ? times?.[index] == null ? 'Opening balance' : formatFullTime(timeline[index], timeZone) : xLabels[index] ?? 'Observation ' + (index + 1)
+    const rows: TooltipRow[] = [{ label: valueLabel, value: valueFormatter(value), tone: value > 0 ? 'profit' : value < 0 ? 'loss' : 'default' }]
+    if (pairedDrawdown) rows.push({ label: 'Drawdown', value: valueFormatter(pairedDrawdown[index]), tone: pairedDrawdown[index] < 0 ? 'loss' : 'default' })
+    return { title, rows }
+  }
+  const inspect = (ratio: number) => describe(timeline && endTime > startTime
+    ? indexAtOrBefore(timeline, startTime + ratio * (endTime - startTime))
+    : Math.round(ratio * Math.max(0, plottedValues.length - 1)))
   const onKeyDown = (event: KeyboardEvent<SVGSVGElement>): void => {
+    if (event.key === 'Escape') { setKeyboardIndex(null); return }
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
     const delta = event.key === 'ArrowRight' ? 1 : -1
     setKeyboardIndex((current) => Math.min(plottedValues.length - 1, Math.max(0, (current ?? 0) + delta)))
   }
-  const active = keyboardIndex === null ? null : points[keyboardIndex]
-  const labelIndexes = xLabels.length > 0
-    ? Array.from(new Set([0, Math.round((points.length - 1) / 3), Math.round((points.length - 1) * 2 / 3), points.length - 1]))
+  const pointAt = (index: number) => ({ x: xAt(index), y: yForValue(values[index]) })
+  const points = envelope(values.length, width, xAt, i => values[i]).map(pointAt)
+  const active = keyboardIndex === null || keyboardIndex >= values.length ? null : pointAt(keyboardIndex)
+  const labelIndexes = !timeline && xLabels.length > 0
+    ? Array.from(new Set([0, Math.round((values.length - 1) / 3), Math.round((values.length - 1) * 2 / 3), values.length - 1]))
     : []
+  const lowerAxis = pairedDrawdown ? domainAxisTicks(Math.min(-1, trough), 0, 3) : null
+  const lowerY = (value: number) => height - plot.bottom - 70 + value / (lowerAxis?.minimum ?? -1) * 70
+  const ddPath = pairedDrawdown && envelope(values.length, width, xAt, i => pairedDrawdown[i])
+    .map(i => (i ? 'H' + xAt(i) + 'V' : 'M' + xAt(i) + ' ') + lowerY(pairedDrawdown[i])).join(' ')
+  const readout = active && keyboardIndex !== null ? describe(keyboardIndex) : null
+  const fontSize = useReportScale ? AXIS_FONT : 13
   return (
-    <TooltipSurface className={`w-full ${compact ? 'h-20' : useReportScale ? 'mx-auto h-[330px] min-w-[820px] max-w-[1120px]' : 'h-64 min-w-[35rem]'}`} inspectAtRatio={inspect}>
-      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio={useReportScale ? undefined : 'none'} role="img" aria-label={`${ariaLabel}. Move the pointer across the chart to inspect each trade.`} tabIndex={0} onKeyDown={onKeyDown} onFocus={() => setKeyboardIndex(0)} onBlur={() => setKeyboardIndex(null)} className="h-full w-full outline-none focus-visible:ring-2 focus-visible:ring-active">
+    <TooltipSurface measureRef={measureRef} className={`w-full ${compact ? 'h-20' : useReportScale ? '' : 'h-64 min-w-[35rem]'}`} inspectAtRatio={inspect} plot={compact ? undefined : plotFractions(plot, width, height)}>
+      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio={useReportScale ? undefined : 'none'} role="img" aria-label={`${ariaLabel}. Move the pointer or use arrow keys to inspect values.`} tabIndex={0} onKeyDown={onKeyDown} onFocus={() => setKeyboardIndex(0)} onBlur={() => setKeyboardIndex(null)} className={`${useReportScale ? 'block h-auto' : 'h-full'} w-full outline-none focus-visible:ring-2 focus-visible:ring-active`}>
         {fillArea ? <defs><linearGradient id={areaId} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={colors.blue} stopOpacity="0.26" /><stop offset="100%" stopColor={colors.blue} stopOpacity="0.02" /></linearGradient></defs> : null}
-        {compact ? null : axis.values.map((value) => { const y = yForValue(value); const zero = Math.abs(value) < Number.EPSILON; return <g key={value}><line x1={plot.left} x2={width - plot.right} y1={y} y2={y} stroke={zero ? colors.axis : colors.grid} strokeOpacity={zero ? "0.8" : undefined} strokeDasharray="7 7" vectorEffect="non-scaling-stroke" /><text x={plot.left - 9} y={Math.max(13, y - 4)} textAnchor="end" fill={colors.text} fontSize="13" fontFamily="JetBrains Mono Variable">{valueFormatter(value)}</text></g> })}
+        {compact ? null : axis.values.map((value) => { const y = yForValue(value); const zero = Math.abs(value) < Number.EPSILON; return <g key={value}><line x1={plot.left} x2={width - plot.right} y1={y} y2={y} stroke={zero ? colors.axis : colors.grid} strokeOpacity={zero ? '0.8' : undefined} strokeDasharray={zero ? undefined : '6 6'} vectorEffect="non-scaling-stroke" /><text x={plot.left - 10} y={y + 4} textAnchor="end" fill={colors.text} fontSize={fontSize} fontFamily="var(--font-mono)">{formatAxis(value)}</text></g> })}
         {referenceLines.map((line) => {
           const y = yForValue(line.value)
           const color = line.tone === 'profit' ? colors.greenBright : colors.redBright
           return <g key={`${line.label}-${line.value}`}><line x1={plot.left} x2={width - plot.right} y1={y} y2={y} stroke={color} strokeWidth="1.25" vectorEffect="non-scaling-stroke" /><text x={width - plot.right - 4} y={Math.max(14, y - 6)} textAnchor="end" fill={color} fontSize="12" fontWeight="600">{line.label}</text></g>
         })}
         {fillArea ? <polygon points={`${points[0]?.x ?? plot.left},${height - plot.bottom} ${points.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')} ${points.at(-1)?.x ?? width - plot.right},${height - plot.bottom}`} fill={`url(#${areaId})`} /> : null}
-        <polyline points={points.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')} fill="none" stroke={colors.blue} strokeWidth={compact ? 2 : 2.4} vectorEffect="non-scaling-stroke" />
-        {showPoints ? points.map((point, index) => <circle key={`${point.x}-${point.y}-${index}`} cx={point.x} cy={point.y} r="2.75" fill="#0d0f12" stroke="#f4f5f7" strokeWidth="1.25" vectorEffect="non-scaling-stroke" aria-hidden="true" />) : null}
-        {labelIndexes.map((index) => <text key={`${index}-${xLabels[index] ?? ''}`} x={points[index]?.x ?? plot.left} y={height - 12} textAnchor="middle" fill={colors.text} fontSize="12" fontFamily="JetBrains Mono Variable">{xLabels[index]}</text>)}
-        {active ? <circle cx={active.x} cy={active.y} r="5" fill="#0d0f12" stroke="#fff" strokeWidth="2" vectorEffect="non-scaling-stroke" /> : null}
+        <polyline points={points.map(({ x, y }, i) => (pairedDrawdown && i ? x + ',' + points[i - 1].y + ' ' : '') + x + ',' + y).join(' ')} fill="none" stroke={colors.blueBright} strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        {showPoints || points.length === 1 ? points.map((point, index) => <circle key={`${point.x}-${point.y}-${index}`} cx={point.x} cy={point.y} r="2.75" fill="var(--color-surface-0)" stroke="var(--color-ink)" strokeWidth="1.25" vectorEffect="non-scaling-stroke" aria-hidden="true" />) : null}
+        {ddPath && lowerAxis && <g>
+          {lowerAxis.values.map(v => <g key={v}><line x1={plot.left} x2={width - plot.right} y1={lowerY(v)} y2={lowerY(v)} stroke={v ? colors.grid : colors.axis} /><text x={plot.left - 10} y={lowerY(v) + 4} textAnchor="end" fill={colors.text} fontSize={AXIS_FONT} fontFamily="var(--font-mono)">{formatAxis(v)}</text></g>)}
+          <path d={ddPath + ' V' + lowerY(0) + ' H' + points[0].x + ' Z'} fill={colors.red} fillOpacity="0.18" />
+          <path d={ddPath} fill="none" stroke={colors.redBright} strokeWidth="1.75" />
+        </g>}
+        {labelIndexes.filter((index, i, list) => xLabels[index] && list.findIndex(j => xLabels[j] === xLabels[index]) === i).map((index) => <text key={`${index}-${xLabels[index] ?? ''}`} x={xAt(index)} y={height - 12} textAnchor={index === values.length - 1 ? 'end' : 'middle'} fill={colors.text} fontSize="12" fontFamily="var(--font-mono)">{xLabels[index]}</text>)}
+        {axisTimes.map((tick, index) => { const tx = timeX(tick.time); return <g key={tick.time}><line x1={tx} x2={tx} y1={height - plot.bottom} y2={height - plot.bottom + 5} stroke={colors.axis} /><text x={tx} y={height - plot.bottom + 22} textAnchor={index === 0 && axisTimes.length > 1 ? 'start' : index === axisTimes.length - 1 && axisTimes.length > 1 ? 'end' : 'middle'} fill={colors.text} fontSize={AXIS_FONT} fontFamily="var(--font-mono)">{tick.label}</text></g> })}
+        {active ? <circle cx={active.x} cy={active.y} r="5" fill="var(--color-surface-0)" stroke="var(--color-ink)" strokeWidth="2" vectorEffect="non-scaling-stroke" /> : null}
+        {active && pairedDrawdown && keyboardIndex !== null && <circle cx={active.x} cy={lowerY(pairedDrawdown[keyboardIndex])} r="4" fill={colors.redBright} />}
       </svg>
+      {readout && <span role="status" className="pointer-events-none absolute right-3 top-1 rounded-control bg-desk px-2 py-1 text-ui-meta text-ink">{readout.title} · {readout.rows.map(row => row.label + ' ' + row.value).join(' · ')}</span>}
     </TooltipSurface>
   )
-}
-
-interface DonutProps { buy: number; sell: number; ariaLabel: string }
-
-export function Donut({ buy, sell, ariaLabel }: DonutProps) {
-  const radius = 66
-  const circumference = 2 * Math.PI * radius
-  const buyLength = circumference * buy / 100
-  return <TooltipSurface className="mx-auto size-48 max-w-full"><svg viewBox="0 0 180 180" className="size-full" role="img" aria-label={ariaLabel}>
-    <circle cx="90" cy="90" r={radius} fill="none" stroke={colors.track} strokeWidth="32" />
-    <circle tabIndex={0} aria-label={`Buy trades ${buy.toFixed(1)} percent`} data-chart-tip={encodeTip({ title: 'Buy trades', rows: [{ label: 'Share', value: `${buy.toFixed(1)}%`, tone: 'profit' }] })} cx="90" cy="90" r={radius} fill="none" stroke={colors.green} strokeWidth="32" strokeDasharray={`${buyLength} ${circumference - buyLength}`} transform="rotate(-90 90 90)" className="cursor-help outline-none" />
-    <circle tabIndex={0} aria-label={`Sell trades ${sell.toFixed(1)} percent`} data-chart-tip={encodeTip({ title: 'Sell trades', rows: [{ label: 'Share', value: `${sell.toFixed(1)}%`, tone: 'blue' }] })} cx="90" cy="90" r={radius} fill="none" stroke={colors.blue} strokeWidth="32" strokeDasharray={`${circumference - buyLength} ${buyLength}`} strokeDashoffset={-buyLength} transform="rotate(-90 90 90)" className="cursor-help outline-none" />
-    <text x="90" y="88" textAnchor="middle" fill="#fff" fontSize="15" fontWeight="600">{Math.round(buy + sell)}%</text><text x="90" y="105" textAnchor="middle" fill={colors.text} fontSize="11">trades</text>
-  </svg></TooltipSurface>
-}
-
-interface WinRateRingsProps { buy: number; sell: number }
-
-export function WinRateRings({ buy, sell }: WinRateRingsProps) {
-  const outer = 2 * Math.PI * 66
-  const inner = 2 * Math.PI * 49
-  return <TooltipSurface className="mx-auto size-48 max-w-full"><svg viewBox="0 0 180 180" className="size-full" role="img" aria-label={`Buy win rate ${buy} percent, sell win rate ${sell} percent`}>
-    <circle cx="90" cy="90" r="66" fill="none" stroke={colors.track} strokeWidth="12" />
-    <circle tabIndex={0} aria-label={`Buy win rate ${buy.toFixed(1)} percent`} data-chart-tip={encodeTip({ title: 'Buy performance', rows: [{ label: 'Win rate', value: `${buy.toFixed(1)}%`, tone: 'profit' }] })} cx="90" cy="90" r="66" fill="none" stroke={colors.green} strokeWidth="12" strokeDasharray={`${outer * buy / 100} ${outer * (100 - buy) / 100}`} transform="rotate(-90 90 90)" className="cursor-help outline-none" />
-    <circle cx="90" cy="90" r="49" fill="none" stroke={colors.track} strokeWidth="12" /><circle tabIndex={0} aria-label={`Sell win rate ${sell.toFixed(1)} percent`} data-chart-tip={encodeTip({ title: 'Sell performance', rows: [{ label: 'Win rate', value: `${sell.toFixed(1)}%`, tone: 'blue' }] })} cx="90" cy="90" r="49" fill="none" stroke={colors.blue} strokeWidth="12" strokeDasharray={`${inner * sell / 100} ${inner * (100 - sell) / 100}`} transform="rotate(-90 90 90)" className="cursor-help outline-none" />
-    <text x="90" y="94" textAnchor="middle" fill="#fff" fontSize="14" fontWeight="600">Win rate</text>
-  </svg></TooltipSurface>
-}
-
-interface RadarProps { datum: SessionDatum }
-
-export function Radar({ datum }: RadarProps) {
-  const center = 90
-  const radius = 58
-  const labels = ['Out of session', 'Asia', 'New York', 'London'] as const
-  const point = (value: number, axis: number): ChartPoint => {
-    const distance = radius * value / 100
-    if (axis === 0) return { x: center, y: center - distance }
-    if (axis === 1) return { x: center + distance, y: center }
-    if (axis === 2) return { x: center, y: center + distance }
-    return { x: center - distance, y: center }
-  }
-  const points = datum.values.map(point)
-  return <TooltipSurface className="mx-auto h-56 w-full max-w-64"><svg viewBox="0 0 180 180" className="h-full w-full" role="img" aria-label={`${datum.label} by trading session`}>
-    {[0.25, 0.5, 0.75, 1].map((scale) => <polygon key={scale} points={`90,${90 - radius * scale} ${90 + radius * scale},90 90,${90 + radius * scale} ${90 - radius * scale},90`} fill="none" stroke={colors.axis} strokeWidth="0.8" />)}
-    <line x1="90" y1="32" x2="90" y2="148" stroke={colors.axis} strokeWidth="0.8" /><line x1="32" y1="90" x2="148" y2="90" stroke={colors.axis} strokeWidth="0.8" /><polygon points={points.map(({ x, y }) => `${x},${y}`).join(' ')} fill={colors.blue} fillOpacity="0.2" stroke={colors.blueBright} strokeWidth="2" />
-    {datum.values.map((value, index) => { const p = points[index] ?? { x: 0, y: 0 }; return <circle key={labels[index]} tabIndex={0} aria-label={`${labels[index]} ${datum.label} ${number(value)}`} data-chart-tip={encodeTip({ title: labels[index] ?? 'Session', rows: [{ label: datum.label, value: number(value), tone: 'blue' }] })} cx={p.x} cy={p.y} r="5" fill={colors.blue} stroke="#fff" strokeWidth="1.25" className="cursor-help outline-none" /> })}
-    <text x="90" y="18" textAnchor="middle" fill={colors.text} fontSize="11">Out of session</text><text x="171" y="94" textAnchor="end" fill={colors.text} fontSize="11">Asia</text><text x="90" y="172" textAnchor="middle" fill={colors.text} fontSize="11">New York</text><text x="9" y="94" fill={colors.text} fontSize="11">London</text>
-  </svg></TooltipSurface>
 }
 
 interface VerticalBarsProps { data: PointDatum[]; ariaLabel: string; tone?: 'blue' | 'green'; valueSuffix?: string }
@@ -279,26 +287,51 @@ function domainAxisTicks(minimum: number, maximum: number, maxLines = 5): { mini
   return { minimum: axisMinimum, maximum: axisMaximum, values: Array.from({ length: count }, (_, index) => axisMinimum + index * step) }
 }
 
+/** Show every n-th category label so labels never collide. */
+function labelStride(slot: number, minSpacing = 44): number {
+  return Math.max(1, Math.ceil(minSpacing / Math.max(1, slot)))
+}
+
 export function VerticalBars({ data, ariaLabel, tone = 'blue', valueSuffix = '' }: VerticalBarsProps) {
-  const max = Math.max(1, ...data.map((datum) => datum.value))
-  const axis = axisTicks(max)
-  const step = 746 / data.length
-  return <TooltipSurface className="mx-auto h-[342px] w-full min-w-[820px] max-w-[1120px]"><svg viewBox="0 0 820 250" className="h-full w-full" role="img" aria-label={ariaLabel}>
-    {axis.values.map((value) => { const y = 226 - value / axis.maximum * 198; return <g key={value}><line x1="64" y1={y} x2="810" y2={y} stroke={colors.grid} strokeDasharray="7 7" vectorEffect="non-scaling-stroke" /><text x="58" y={y - 3} textAnchor="end" fill={colors.text} fontSize="8.5" fontFamily="JetBrains Mono Variable">{number(value)}{valueSuffix}</text></g> })}
-    {data.map((datum, index) => { const height = datum.value / axis.maximum * 198; const x = 68 + index * step; return <g key={datum.label}><rect tabIndex={0} aria-label={`${datum.label}, ${number(datum.value)}${valueSuffix}`} data-chart-tip={encodeTip({ title: datum.label, rows: [{ label: ariaLabel.split(' by ')[0] ?? 'Value', value: `${number(datum.value)}${valueSuffix}`, tone: tone === 'green' ? 'profit' : 'blue' }] })} x={x} y={226 - height} width={Math.max(5, step * 0.62)} height={height} rx="3" fill={tone === 'green' ? colors.green : colors.blue} fillOpacity="0.8" stroke={tone === 'green' ? colors.greenBright : colors.blueBright} strokeWidth="0.7" vectorEffect="non-scaling-stroke" className="cursor-help outline-none" /><text x={x + step * 0.31} y="246" textAnchor="middle" fill={colors.text} fontSize="10">{datum.label}</text></g> })}
+  const [measureRef, measuredWidth] = useElementWidth<HTMLDivElement>(1100)
+  const width = Math.max(480, measuredWidth)
+  const height = 300
+  const min = Math.min(0, ...data.map(datum => datum.value))
+  const max = Math.max(min < 0 ? 0 : 1, ...data.map(datum => datum.value))
+  const axis = domainAxisTicks(min, max)
+  const plot = { left: 64, right: 12, top: 14, bottom: 32 }
+  const plotHeight = height - plot.top - plot.bottom
+  const slot = (width - plot.left - plot.right) / Math.max(1, data.length)
+  const barWidth = Math.max(4, Math.min(48, slot * 0.62))
+  const stride = labelStride(slot)
+  const scale = plotHeight / (axis.maximum - axis.minimum)
+  const base = plot.top + axis.maximum * scale
+  return <TooltipSurface measureRef={measureRef} className="w-full"><svg viewBox={`0 0 ${width} ${height}`} className="block h-auto w-full" role="img" aria-label={ariaLabel}>
+    {axis.values.map((value) => { const y = base - value * scale; return <g key={value}><line x1={plot.left} y1={y} x2={width - plot.right} y2={y} stroke={colors.grid} strokeDasharray="6 6" /><text x={plot.left - 10} y={y + 4} textAnchor="end" fill={colors.text} fontSize={AXIS_FONT} fontFamily="var(--font-mono)">{number(value)}{valueSuffix}</text></g> })}
+    {data.map((datum, index) => { const barHeight = datum.value * scale; const cx = plot.left + slot * index + slot / 2; return <g key={datum.label}><rect tabIndex={0} aria-label={`${datum.label}, ${number(datum.value)}${valueSuffix}`} data-chart-tip={encodeTip({ title: datum.label, rows: [{ label: ariaLabel.split(' by ')[0] ?? 'Value', value: `${number(datum.value)}${valueSuffix}`, tone: tone === 'green' ? 'profit' : 'blue' }] })} x={cx - barWidth / 2} y={Math.min(base, base - barHeight)} width={barWidth} height={Math.abs(barHeight)} rx="3" fill={datum.value < 0 ? colors.red : tone === 'green' ? colors.green : colors.blue} fillOpacity="0.8" stroke={datum.value < 0 ? colors.redBright : tone === 'green' ? colors.greenBright : colors.blueBright} strokeWidth="0.7" className="cursor-help focus-visible:outline-active" />{index % stride === 0 ? <text x={cx} y={height - 10} textAnchor="middle" fill={colors.text} fontSize={AXIS_FONT}>{datum.label}</text> : null}</g> })}
   </svg></TooltipSurface>
 }
 
-interface SplitBarsProps { data: SplitPointDatum[]; ariaLabel: string; valueFormatter?: (value: number) => string }
+interface SplitBarsProps { data: SplitPointDatum[]; ariaLabel: string; valueFormatter?: (value: number) => string; axisFormatter?: (value: number) => string }
 
-export function SplitBars({ data, ariaLabel, valueFormatter = signedMoney }: SplitBarsProps) {
+export function SplitBars({ data, ariaLabel, valueFormatter = signedMoney, axisFormatter }: SplitBarsProps) {
+  const formatAxis = axisFormatter ?? valueFormatter
+  const [measureRef, measuredWidth] = useElementWidth<HTMLDivElement>(1100)
+  const width = Math.max(480, measuredWidth)
+  const height = 320
   const max = Math.max(1, ...data.flatMap((datum) => [Math.abs(datum.profit), Math.abs(datum.loss)]))
   const axis = axisTicks(max, 2)
   const ticks = [...axis.values.slice(1).map((value) => -value).reverse(), ...axis.values]
-  const step = 746 / data.length
-  return <TooltipSurface className="mx-auto h-[342px] w-full min-w-[820px] max-w-[1120px]"><svg viewBox="0 0 820 250" className="h-full w-full" role="img" aria-label={ariaLabel}>
-    {ticks.map((value) => { const y = 132 - value / axis.maximum * 98; return <g key={value}><line x1="64" y1={y} x2="810" y2={y} stroke={colors.grid} strokeDasharray="7 7" vectorEffect="non-scaling-stroke" /><text x="58" y={y - 3} textAnchor="end" fill={colors.text} fontSize="8.5" fontFamily="JetBrains Mono Variable">{valueFormatter(value)}</text></g> })}<line x1="64" y1="132" x2="810" y2="132" stroke={colors.axis} vectorEffect="non-scaling-stroke" />
-    {data.map((datum, index) => { const profitHeight = Math.abs(datum.profit) / axis.maximum * 98; const lossHeight = Math.abs(datum.loss) / axis.maximum * 98; const x = 68 + index * step; const width = Math.max(5, step * 0.65); const tip = encodeTip({ title: datum.label, rows: [{ label: 'Profit', value: valueFormatter(datum.profit), tone: 'profit' }, { label: 'Loss', value: valueFormatter(datum.loss), tone: 'loss' }, { label: 'Net', value: valueFormatter(datum.profit + datum.loss), tone: datum.profit + datum.loss >= 0 ? 'profit' : 'loss' }] }); return <g key={datum.label}><rect tabIndex={0} aria-label={`${datum.label}, profit ${valueFormatter(datum.profit)}`} data-chart-tip={tip} x={x} y={132 - profitHeight} width={width} height={profitHeight} rx="3" fill={colors.green} fillOpacity="0.68" stroke={colors.greenBright} strokeWidth="0.7" vectorEffect="non-scaling-stroke" className="cursor-help outline-none" /><rect tabIndex={0} aria-label={`${datum.label}, loss ${valueFormatter(datum.loss)}`} data-chart-tip={tip} x={x} y="132" width={width} height={lossHeight} rx="3" fill={colors.red} fillOpacity="0.72" stroke={colors.redBright} strokeWidth="0.7" vectorEffect="non-scaling-stroke" className="cursor-help outline-none" /><text x={x + width / 2} y="246" textAnchor="middle" fill={colors.text} fontSize="10">{datum.label}</text></g> })}
+  const gutter = Math.max(...ticks.map((value) => formatAxis(value).length)) * 7.4 + 18
+  const plot = { left: gutter, right: 12, top: 14, bottom: 32 }
+  const half = (height - plot.top - plot.bottom) / 2
+  const zero = plot.top + half
+  const slot = (width - plot.left - plot.right) / Math.max(1, data.length)
+  const barWidth = Math.max(4, Math.min(48, slot * 0.62))
+  const stride = labelStride(slot)
+  return <TooltipSurface measureRef={measureRef} className="w-full"><svg viewBox={`0 0 ${width} ${height}`} className="block h-auto w-full" role="img" aria-label={ariaLabel}>
+    {ticks.map((value) => { const y = zero - value / axis.maximum * half; return <g key={value}><line x1={plot.left} y1={y} x2={width - plot.right} y2={y} stroke={colors.grid} strokeDasharray="6 6" /><text x={plot.left - 10} y={y + 4} textAnchor="end" fill={colors.text} fontSize={AXIS_FONT} fontFamily="var(--font-mono)">{formatAxis(value)}</text></g> })}<line x1={plot.left} y1={zero} x2={width - plot.right} y2={zero} stroke={colors.axis} />
+    {data.map((datum, index) => { const profitHeight = Math.abs(datum.profit) / axis.maximum * half; const lossHeight = Math.abs(datum.loss) / axis.maximum * half; const cx = plot.left + slot * index + slot / 2; const x = cx - barWidth / 2; const tip = encodeTip({ title: datum.label, rows: [{ label: 'Profit', value: valueFormatter(datum.profit), tone: 'profit' }, { label: 'Loss', value: valueFormatter(datum.loss), tone: 'loss' }, { label: 'Net', value: valueFormatter(datum.profit + datum.loss), tone: datum.profit + datum.loss >= 0 ? 'profit' : 'loss' }] }); return <g key={datum.label}><rect tabIndex={0} aria-label={`${datum.label}, profit ${valueFormatter(datum.profit)}`} data-chart-tip={tip} x={x} y={zero - profitHeight} width={barWidth} height={profitHeight} rx="3" fill={colors.green} fillOpacity="0.68" stroke={colors.greenBright} strokeWidth="0.7" className="cursor-help focus-visible:outline-active" /><rect tabIndex={0} aria-label={`${datum.label}, loss ${valueFormatter(datum.loss)}`} data-chart-tip={tip} x={x} y={zero} width={barWidth} height={lossHeight} rx="3" fill={colors.red} fillOpacity="0.72" stroke={colors.redBright} strokeWidth="0.7" className="cursor-help focus-visible:outline-active" />{index % stride === 0 ? <text x={cx} y={height - 10} textAnchor="middle" fill={colors.text} fontSize={AXIS_FONT}>{datum.label}</text> : null}</g> })}
   </svg></TooltipSurface>
 }
 
@@ -306,21 +339,40 @@ interface DayData { label: string; profit: number; loss: number; winRate: number
 interface HorizontalDayBarsProps { data: DayData[] }
 
 export function HorizontalDayBars({ data }: HorizontalDayBarsProps) {
+  const [measureRef, measuredWidth] = useElementWidth<HTMLDivElement>(1100)
+  const width = Math.max(480, measuredWidth)
+  const rowHeight = 38
+  const top = 34
+  const height = top + data.length * rowHeight + 6
+  const labelWidth = 56
+  const rateWidth = 76
+  const barsLeft = labelWidth
+  const barsRight = width - rateWidth - 20
+  const center = (barsLeft + barsRight) / 2
+  const halfSpan = (barsRight - barsLeft) / 2 - 4
   const max = Math.max(...data.flatMap((datum) => [Math.abs(datum.profit), Math.abs(datum.loss)]), 1)
-  return <TooltipSurface className="mx-auto h-[280px] w-full min-w-[720px] max-w-[920px]"><svg viewBox="0 0 920 260" className="h-full w-full" role="img" aria-label="Profit, loss and win rate by weekday">
-    <text x="900" y="18" textAnchor="end" fill={colors.text} fontSize="12" fontWeight="600">Win rate</text><line x1="440" y1="26" x2="440" y2="250" stroke={colors.axis} />
-    {data.map((datum, index) => { const y = 40 + index * 31; const lossWidth = Math.abs(datum.loss) / max * 350; const profitWidth = datum.profit / max * 350; const winRate = datum.winRate === null ? '—' : `${datum.winRate.toFixed(2)}%`; const tip = encodeTip({ title: datum.label, rows: [{ label: 'Profit', value: signedMoney(datum.profit), tone: 'profit' }, { label: 'Loss', value: signedMoney(datum.loss), tone: 'loss' }, { label: 'Win rate', value: winRate, tone: 'profit' }] }); return <g key={datum.label}><line x1="55" y1={y + 11} x2="810" y2={y + 11} stroke={colors.grid} strokeDasharray="7 7" /><text x="10" y={y + 9} fill={colors.text} fontSize="12">{datum.label}</text><rect tabIndex={0} aria-label={`${datum.label}, loss ${signedMoney(datum.loss)}`} data-chart-tip={tip} x={440 - lossWidth} y={y - 3} width={lossWidth} height="18" rx="3" fill={colors.red} className="cursor-help outline-none" /><rect tabIndex={0} aria-label={`${datum.label}, profit ${signedMoney(datum.profit)}`} data-chart-tip={tip} x="440" y={y - 3} width={profitWidth} height="18" rx="3" fill={colors.green} className="cursor-help outline-none" /><rect tabIndex={0} aria-label={`${datum.label}, win rate ${datum.winRate ?? 0} percent`} data-chart-tip={tip} x="834" y={y - 4} width="66" height="20" rx="4" fill={colors.green} className="cursor-help outline-none" /><text x="867" y={y + 10} textAnchor="middle" fill="#fff" fontSize="11" fontWeight="600">{winRate}</text></g> })}
+  return <TooltipSurface measureRef={measureRef} className="w-full"><svg viewBox={`0 0 ${width} ${height}`} className="block h-auto w-full" role="img" aria-label="Profit, loss and win rate by weekday">
+    <text x={width - rateWidth / 2} y="18" textAnchor="middle" fill={colors.text} fontSize={AXIS_FONT} fontWeight="600">Win rate</text><text x={center - 8} y="18" textAnchor="end" fill={colors.redBright} fontSize={AXIS_FONT}>Loss</text><text x={center + 8} y="18" fill={colors.greenBright} fontSize={AXIS_FONT}>Profit</text><line x1={center} y1={top - 6} x2={center} y2={height - 4} stroke={colors.axis} />
+    {data.map((datum, index) => { const y = top + index * rowHeight; const mid = y + rowHeight / 2; const lossWidth = Math.abs(datum.loss) / max * halfSpan; const profitWidth = Math.max(0, datum.profit) / max * halfSpan; const winRate = datum.winRate === null ? '—' : `${datum.winRate.toFixed(1)}%`; const tip = encodeTip({ title: datum.label, rows: [{ label: 'Profit', value: signedMoney(datum.profit), tone: 'profit' }, { label: 'Loss', value: signedMoney(datum.loss), tone: 'loss' }, { label: 'Net', value: signedMoney(datum.profit + datum.loss), tone: datum.profit + datum.loss >= 0 ? 'profit' : 'loss' }, { label: 'Win rate', value: winRate, tone: 'profit' }] }); const rateTone = datum.winRate === null ? colors.track : datum.winRate >= 50 ? colors.green : colors.red; return <g key={datum.label}><line x1={barsLeft} y1={mid} x2={barsRight} y2={mid} stroke={colors.grid} strokeDasharray="4 6" /><text x="4" y={mid + 4} fill={colors.text} fontSize="13">{datum.label}</text><rect tabIndex={0} aria-label={`${datum.label}, loss ${signedMoney(datum.loss)}`} data-chart-tip={tip} x={center - lossWidth} y={mid - 9} width={lossWidth} height="18" rx="3" fill={colors.red} fillOpacity="0.85" className="cursor-help focus-visible:outline-active" /><rect tabIndex={0} aria-label={`${datum.label}, profit ${signedMoney(datum.profit)}`} data-chart-tip={tip} x={center} y={mid - 9} width={profitWidth} height="18" rx="3" fill={colors.green} fillOpacity="0.85" className="cursor-help focus-visible:outline-active" /><rect tabIndex={0} aria-label={`${datum.label}, win rate ${winRate}`} data-chart-tip={tip} x={width - rateWidth} y={mid - 11} width={rateWidth} height="22" rx="4" fill={rateTone} fillOpacity="0.25" stroke={rateTone} strokeOpacity="0.6" className="cursor-help focus-visible:outline-active" /><text x={width - rateWidth / 2} y={mid + 4} textAnchor="middle" fill="var(--color-ink)" fontSize={AXIS_FONT} fontWeight="600" fontFamily="var(--font-mono)">{winRate}</text></g> })}
   </svg></TooltipSurface>
 }
 
 interface FrequencyChartProps { labels: string[]; values: number[]; ariaLabel: string }
 
 export function FrequencyChart({ labels, values, ariaLabel }: FrequencyChartProps) {
+  const [measureRef, measuredWidth] = useElementWidth<HTMLDivElement>(380)
+  const width = Math.max(240, measuredWidth)
+  const height = 200
   const max = Math.max(...values, 1)
   const axis = axisTicks(max)
-  const step = 202 / values.length
-  return <TooltipSurface className="mx-auto h-44 w-full max-w-[320px]"><svg viewBox="0 0 260 170" className="h-full w-full" role="img" aria-label={ariaLabel}>
-    {axis.values.map((value) => { const y = 140 - value / axis.maximum * 125; return <g key={value}><line x1="45" x2="250" y1={y} y2={y} stroke={colors.grid} strokeDasharray="6 6" /><text x="40" y={Math.max(10, y - 3)} textAnchor="end" fill={colors.text} fontSize="8.5" fontFamily="JetBrains Mono Variable">{number(value)}</text></g> })}
-    {values.map((value, index) => { const height = value / axis.maximum * 125; const x = 50 + index * step; return <g key={`${labels[index]}-${value}`}><rect tabIndex={0} aria-label={`${labels[index]}, ${number(value)} trades`} data-chart-tip={encodeTip({ title: labels[index] ?? `Period ${index + 1}`, rows: [{ label: 'Trades', value: number(value), tone: 'blue' }] })} x={x} y={140 - height} width="9" height={height} rx="3" fill={colors.blue} className="cursor-help outline-none" /><text x={x + 4.5} y="161" textAnchor="middle" fill={colors.text} fontSize="10">{labels[index]}</text></g> })}
+  const plot = { left: 40, right: 6, top: 10, bottom: 26 }
+  const base = height - plot.bottom
+  const plotHeight = base - plot.top
+  const slot = (width - plot.left - plot.right) / Math.max(1, values.length)
+  const barWidth = Math.max(4, Math.min(32, slot * 0.6))
+  const stride = labelStride(slot, labels.some(label => label.length > 4) ? 60 : 32)
+  return <TooltipSurface measureRef={measureRef} className="w-full"><svg viewBox={`0 0 ${width} ${height}`} className="block h-auto w-full" role="img" aria-label={ariaLabel}>
+    {axis.values.map((value) => { const y = base - value / axis.maximum * plotHeight; return <g key={value}><line x1={plot.left} x2={width - plot.right} y1={y} y2={y} stroke={colors.grid} strokeDasharray="5 5" /><text x={plot.left - 8} y={y + 4} textAnchor="end" fill={colors.text} fontSize="12" fontFamily="var(--font-mono)">{number(value)}</text></g> })}
+    {values.map((value, index) => { const barHeight = value / axis.maximum * plotHeight; const cx = plot.left + slot * index + slot / 2; return <g key={`${labels[index]}-${index}`}><rect tabIndex={0} aria-label={`${labels[index]}, ${number(value)} trades`} data-chart-tip={encodeTip({ title: labels[index] ?? `Period ${index + 1}`, rows: [{ label: 'Trades', value: number(value), tone: 'blue' }] })} x={cx - barWidth / 2} y={base - barHeight} width={barWidth} height={barHeight} rx="3" fill={colors.blue} className="cursor-help focus-visible:outline-active" />{index % stride === 0 ? <text x={cx} y={height - 8} textAnchor="middle" fill={colors.text} fontSize="12">{labels[index]}</text> : null}</g> })}
   </svg></TooltipSurface>
 }

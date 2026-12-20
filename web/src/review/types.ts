@@ -3,6 +3,7 @@ import type { ProtectionAdjustment, TradeExitReason } from '../fill-engine/types
 export type ReviewSourceType = 'session' | 'evaluation' | 'live'
 
 export interface ReviewTrade {
+  ambiguous?: boolean
   id: string
   sourceId: string
   sourceType: ReviewSourceType

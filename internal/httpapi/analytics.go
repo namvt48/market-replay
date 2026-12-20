@@ -30,6 +30,15 @@ func loadSourceTrades(ctx context.Context, store storage.Store, sourceType, sour
 	if sess.Kind != wantKind {
 		return model.Session{}, nil, storage.ErrSessionNotFound
 	}
+	if sess.Kind == model.SessionKindReplay {
+		sealed, err := store.HoldoutSealed(ctx, sourceID)
+		if err != nil {
+			return model.Session{}, nil, err
+		}
+		if sealed {
+			return model.Session{}, nil, fmt.Errorf("%w: reveal the holdout in Strategy Lab before requesting reports", storage.ErrJournalConflict)
+		}
+	}
 	trades, err := store.ListTrades(ctx, sourceID)
 	if err != nil {
 		return model.Session{}, nil, err
@@ -63,19 +72,17 @@ func normalizeLiveTrades(sess model.Session, trades []model.Trade) []model.Trade
 // internal/httpapi/sessions.go's handleListSessions), so none is invented
 // here either.
 func (s *Server) handleAnalyticsSources(w http.ResponseWriter, r *http.Request) {
-	sessions, err := s.Store.ListSessions(r.Context())
+	sessions, err := listSessionSummaries(r.Context(), s.Store)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	items := make([]analytics.SourceListItem, 0, len(sessions))
 	for _, sess := range sessions {
-		trades, err := s.Store.ListTrades(r.Context(), sess.ID)
-		if err != nil {
-			writeError(w, err)
-			return
+		if sess.Sealed {
+			continue
 		}
-		items = append(items, analytics.BuildSourceListItem(sess, normalizeLiveTrades(sess, trades)))
+		items = append(items, analytics.BuildSourceListItem(sess))
 	}
 	// Depends on every session's current trade journal, which grows as
 	// replays/evaluations progress.
@@ -121,6 +128,10 @@ func (s *Server) handleAnalyticsPerformance(w http.ResponseWriter, r *http.Reque
 		writeError(w, err)
 		return
 	}
+	if math.IsInf(breakevenThreshold, 0) || math.IsNaN(breakevenThreshold) || breakevenThreshold < 0 || breakevenThreshold > 1e12 {
+		writeError(w, fmt.Errorf("%w: invalid breakeven threshold", errBadRequest))
+		return
+	}
 	loc, err := analytics.LoadLocation(query.Get("timezone"))
 	if err != nil {
 		writeError(w, analyticsRequestError(err))
@@ -140,7 +151,7 @@ func (s *Server) handleAnalyticsPerformance(w http.ResponseWriter, r *http.Reque
 		InitialBalanceCents:     analytics.ResolveInitialBalanceCents(sess, trades),
 		BreakevenThresholdCents: centsFromDollars(breakevenThreshold),
 		Location:                loc,
-		MarketData:              &barsMarketData{registry: s.Registry},
+		MarketData:              &barsMarketData{registry: s.Registry, session: sess},
 	})
 	if err != nil {
 		writeError(w, err)

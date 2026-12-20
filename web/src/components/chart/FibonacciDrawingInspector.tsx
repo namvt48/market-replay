@@ -12,6 +12,8 @@ import {
 } from '../../replay/drawing-appearance'
 import { defaultDrawingTemplateAppearance, type DrawingTemplate } from '../../replay/drawing-templates'
 import { DrawingCoordinatesPanel, DrawingVisibilityPanel } from './DrawingPropertySharedPanels'
+import { useDrawingCancel } from './useDrawingCancel'
+import { validCoordinates } from '../../replay/drawing-coordinates'
 
 interface FibonacciDrawingInspectorProps {
   drawing: DrawingAppearance
@@ -44,8 +46,8 @@ const TABS: readonly { id: FibonacciInspectorTab; label: string }[] = [
   { id: 'visibility', label: 'Visibility' },
 ]
 
-const PANEL_INPUT = 'h-9 rounded-control border border-[#4b4d52] bg-[#202020] px-2.5 text-ui-control text-[#d6d6d6] outline-none transition-[border-color,background-color] duration-100 hover:border-[#5a5c61] focus:border-active disabled:cursor-not-allowed disabled:border-[#414141] disabled:bg-[#292929] disabled:text-[#686868]'
-const CHECKBOX = 'size-[18px] shrink-0 accent-white disabled:cursor-not-allowed'
+const PANEL_INPUT = 'field-input disabled:cursor-not-allowed disabled:text-dim'
+const CHECKBOX = 'size-4.5 shrink-0 accent-active disabled:cursor-not-allowed'
 
 function parseHorizontalAlign(value: string): DrawingHorizontalAlign {
   if (value === 'left' || value === 'right') return value
@@ -77,15 +79,15 @@ function linePreview(style: DrawingBorderStyle, width = 1, compact = false): Rea
 
 function ColorSwatch({ label, value, disabled = false, onChange }: { label: string; value: string; disabled?: boolean; onChange: (value: string) => void }): ReactElement {
   return (
-    <label className={`relative grid size-9 shrink-0 place-items-center rounded-control border border-[#4b4d52] bg-[#202020] transition-[border-color,background-color] duration-100 focus-within:border-active focus-within:ring-1 focus-within:ring-active ${disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:border-[#62646a] hover:bg-[#262626]'}`}>
-      <span aria-hidden="true" className="size-6 rounded-[3px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]" style={{ backgroundColor: value }} />
+    <label className={`relative grid size-(--ui-icon) shrink-0 place-items-center rounded-control border border-line-strong bg-surface-0 transition-[border-color,background-color] duration-100 focus-within:border-active focus-within:ring-1 focus-within:ring-active ${disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:border-dim hover:bg-surface-3'}`}>
+      <span aria-hidden="true" className="size-6 rounded-[3px] ring-1 ring-line-strong" style={{ backgroundColor: value }} />
       <input aria-label={label} type="color" value={value} disabled={disabled} onChange={(event) => onChange(event.target.value.toLowerCase())} className="absolute inset-0 size-full cursor-pointer opacity-0 disabled:cursor-not-allowed" />
     </label>
   )
 }
 
 export function FibonacciDrawingInspector({ drawing, templates, templateError, onChange, onDeleteTemplate, onClose }: FibonacciDrawingInspectorProps): ReactElement {
-  const [draft, setDraft] = useState<DrawingAppearance>(() => structuredClone(drawing))
+  const [draft, setDraft] = useState<DrawingAppearance>(drawing)
   const [activeTab, setActiveTab] = useState<FibonacciInspectorTab>('style')
   const [openMenu, setOpenMenu] = useState<FibonacciMenu>(null)
   const [dragging, setDragging] = useState<boolean>(false)
@@ -94,11 +96,12 @@ export function FibonacciDrawingInspector({ drawing, templates, templateError, o
   const dialogRef = useRef<HTMLElement>(null)
   const lastFillOpacity = useRef<number>(drawing.fillOpacity > 0 ? drawing.fillOpacity : 0.12)
   const tabsId = useId()
+  const cancel = useDrawingCancel(drawing, draft, onChange, onClose)
   const matchingTemplates = templates.filter((template) => template.toolType === drawing.type)
 
   const updateDraft = (patch: DrawingAppearancePatch): void => {
     setDraft((current) => ({ ...current, ...patch }))
-    onChange(patch)
+    if (!patch.coordinates || validCoordinates({ ...draft, coordinates: patch.coordinates })) onChange(patch)
   }
 
   const updateLevel = (index: number, patch: Partial<DrawingAppearance['fibonacciLevels'][number]>): void => {
@@ -174,14 +177,14 @@ export function FibonacciDrawingInspector({ drawing, templates, templateError, o
   return (
     <section
       ref={dialogRef}
-      role="dialog"
+      data-drawing-inspector="" role="dialog"
       aria-modal="false"
       aria-label="Edit fib-retracement drawing"
       style={{ transform: `translate3d(${position.x}px, ${position.y}px, 0)` }}
-      onKeyDown={(event) => { if (event.key === 'Escape') onClose() }}
-      className="flex h-auto w-full max-h-[calc(100dvh-1rem)] flex-col overflow-hidden rounded-[6px] border border-[#3a3a3a] bg-[#1f1f1f] text-[#d6d6d6] shadow-[0_14px_36px_rgba(0,0,0,0.38)] sm:w-[28.5rem] sm:max-h-[min(47rem,calc(100dvh-1rem))]"
+      onKeyDown={(event) => { if (event.key === 'Escape') { if (openMenu) setOpenMenu(null); else cancel() } }}
+      className="flex h-auto w-full max-h-[calc(100dvh-1rem)] flex-col overflow-hidden rounded-panel border border-line-strong bg-surface-1 text-ink shadow-overlay sm:w-[28.5rem] sm:max-h-[min(47rem,calc(100dvh-1rem))]"
     >
-      <header className="flex h-[3.5rem] shrink-0 items-center justify-between px-4">
+      <header className="flex h-(--ui-panel) shrink-0 items-center justify-between px-4">
         <button
           type="button"
           aria-label="Move drawing properties"
@@ -194,27 +197,27 @@ export function FibonacciDrawingInspector({ drawing, templates, templateError, o
           onKeyDown={moveWithKeyboard}
           className={`flex h-full min-w-0 flex-1 touch-none items-center gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-active ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
         >
-          <span className="truncate text-[1.25rem] font-semibold leading-6 text-[#dcdcdc]">Fib Retracement</span>
-          <Pencil aria-hidden="true" size={16} strokeWidth={1.5} />
+          <span className="truncate text-ui-section font-semibold leading-6 text-ink">Fib Retracement</span>
+          <Pencil aria-hidden="true" size={20} strokeWidth={1.5} />
         </button>
-        <button type="button" onClick={onClose} className="grid size-9 place-items-center rounded-control text-[#c6c6c6] hover:bg-[#2b2b2b] focus-visible:ring-2 focus-visible:ring-active" aria-label="Close drawing properties"><X size={22} strokeWidth={1.35} /></button>
+        <button type="button" onClick={cancel} className="grid size-(--ui-icon) place-items-center rounded-control text-muted hover:bg-surface-3 focus-visible:ring-2 focus-visible:ring-active" aria-label="Close drawing properties"><X size={20} strokeWidth={1.35} /></button>
       </header>
 
-      <div role="tablist" aria-label="Drawing property sections" onKeyDown={moveTabFocus} className="mx-4 flex h-11 shrink-0 border-b-4 border-[#555]">
-        {TABS.map((tab) => <button key={tab.id} id={`${tabsId}-${tab.id}-tab`} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls={`${tabsId}-panel`} tabIndex={activeTab === tab.id ? 0 : -1} onClick={() => { setActiveTab(tab.id); setOpenMenu(null) }} className="relative h-10 px-3 text-[0.95rem] font-semibold text-[#d2d2d2] outline-none after:absolute after:-bottom-1 after:left-0 after:h-1 after:w-full after:rounded-sm after:bg-transparent hover:text-white focus-visible:ring-2 focus-visible:ring-active aria-selected:after:bg-[#dedede] first:pl-0">
+      <div role="tablist" aria-label="Drawing property sections" onKeyDown={moveTabFocus} className="drawing-property-tabs">
+        {TABS.map((tab) => <button key={tab.id} id={`${tabsId}-${tab.id}-tab`} type="button" role="tab" autoFocus={activeTab === tab.id} aria-selected={activeTab === tab.id} aria-controls={`${tabsId}-panel`} tabIndex={activeTab === tab.id ? 0 : -1} onClick={() => { setActiveTab(tab.id); setOpenMenu(null) }} className="drawing-property-tab">
           {tab.label}
         </button>)}
       </div>
 
-      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${activeTab}-tab`} className="relative min-h-[22rem] flex-1 overflow-y-auto px-4 py-6 [scrollbar-color:#454545_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#454545] [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar]:w-1.5">
+      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${activeTab}-tab`} className="relative min-h-0 basis-[22rem] grow overflow-y-auto px-4 py-4 [scrollbar-width:thin] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-line-strong [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar]:w-1.5">
         {activeTab === 'style' ? (
           <div className="space-y-4">
             <div className="grid grid-cols-[7rem_1fr] items-center gap-2">
               <label className="flex cursor-pointer items-center gap-2 text-ui-control"><input type="checkbox" checked={draft.fibonacciDiagonalLine} onChange={(event) => updateDraft({ fibonacciDiagonalLine: event.target.checked })} className={CHECKBOX} />Trend line</label>
-              <label className={`relative flex h-9 w-[4.7rem] items-center gap-2 rounded-control border border-[#4b4d52] bg-[#202020] px-1 transition-[border-color,background-color] duration-100 focus-within:border-active focus-within:ring-1 focus-within:ring-active ${draft.fibonacciDiagonalLine ? 'cursor-pointer hover:border-[#62646a] hover:bg-[#262626]' : 'cursor-not-allowed opacity-45'}`}>
+              <label className={`relative flex h-(--ui-input) w-[4.7rem] items-center gap-2 rounded-control border border-line-strong bg-surface-0 px-1 transition-[border-color,background-color] duration-100 focus-within:border-active focus-within:ring-1 focus-within:ring-active ${draft.fibonacciDiagonalLine ? 'cursor-pointer hover:border-dim hover:bg-surface-3' : 'cursor-not-allowed opacity-45'}`}>
                 <input aria-label="Trend line color" type="color" value={draft.fibonacciTrendLineColor} disabled={!draft.fibonacciDiagonalLine} onChange={(event) => updateDraft({ fibonacciTrendLineColor: event.target.value.toLowerCase() })} className="absolute inset-0 size-full cursor-pointer opacity-0 disabled:cursor-not-allowed" />
-                <span aria-hidden="true" className="size-6 shrink-0 rounded-[3px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]" style={{ backgroundColor: draft.fibonacciTrendLineColor }} />
-                <span className="text-[#7f9a80]">{linePreview(draft.fibonacciTrendLineStyle, draft.fibonacciTrendLineWidth, true)}</span>
+                <span aria-hidden="true" className="size-6 shrink-0 rounded-[3px] ring-1 ring-line-strong" style={{ backgroundColor: draft.fibonacciTrendLineColor }} />
+                <span className="text-active-bright">{linePreview(draft.fibonacciTrendLineStyle, draft.fibonacciTrendLineWidth, true)}</span>
               </label>
             </div>
 
@@ -222,12 +225,12 @@ export function FibonacciDrawingInspector({ drawing, templates, templateError, o
               <span className="text-ui-control">Levels line</span>
               <div className="flex gap-2">
                 <div className="relative">
-                  <button type="button" aria-label="Levels line style" aria-expanded={openMenu === 'levelStyle'} onClick={() => setOpenMenu((current) => current === 'levelStyle' ? null : 'levelStyle')} className="grid h-9 w-[4.7rem] place-items-center rounded-control border border-[#4b4d52] bg-[#202020] text-[#d6d6d6] outline-none transition-[border-color,background-color] duration-100 hover:border-[#62646a] hover:bg-[#292929] focus-visible:ring-2 focus-visible:ring-active">{linePreview(draft.borderStyle, 1)}</button>
-                  {openMenu === 'levelStyle' ? <div role="menu" aria-label="Levels line style menu" className="absolute left-0 top-[calc(100%+0.3rem)] z-30 w-[7rem] rounded-control border border-[#3f3f3f] bg-[#242424] p-1 shadow-overlay">{(['solid', 'dashed', 'dotted'] as const).map((style) => <button key={style} type="button" role="menuitemradio" aria-checked={draft.borderStyle === style} onClick={() => { updateDraft({ borderStyle: style }); setOpenMenu(null) }} className="grid h-8 w-full place-items-center rounded-control hover:bg-[#333]">{linePreview(style)}</button>)}</div> : null}
+                  <button type="button" aria-label="Levels line style" aria-expanded={openMenu === 'levelStyle'} onClick={() => setOpenMenu((current) => current === 'levelStyle' ? null : 'levelStyle')} className="grid h-(--ui-input) w-[4.7rem] place-items-center rounded-control border border-line-strong bg-surface-0 text-ink outline-none transition-[border-color,background-color] duration-100 hover:border-dim hover:bg-surface-3 focus-visible:ring-2 focus-visible:ring-active">{linePreview(draft.borderStyle, 1)}</button>
+                  {openMenu === 'levelStyle' ? <div role="menu" aria-label="Levels line style menu" className="absolute left-0 top-[calc(100%+0.3rem)] z-30 w-[7rem] rounded-control border border-line bg-surface-2 p-1 shadow-overlay">{(['solid', 'dashed', 'dotted'] as const).map((style) => <button key={style} type="button" role="menuitemradio" aria-checked={draft.borderStyle === style} onClick={() => { updateDraft({ borderStyle: style }); setOpenMenu(null) }} className="grid h-8 w-full place-items-center rounded-control hover:bg-surface-3">{linePreview(style)}</button>)}</div> : null}
                 </div>
                 <div className="relative">
-                  <button type="button" aria-label="Levels line thickness" aria-expanded={openMenu === 'levelWidth'} onClick={() => setOpenMenu((current) => current === 'levelWidth' ? null : 'levelWidth')} className="grid size-9 place-items-center rounded-control border border-[#4b4d52] bg-[#202020] text-[#d6d6d6] outline-none transition-[border-color,background-color] duration-100 hover:border-[#62646a] hover:bg-[#292929] focus-visible:ring-2 focus-visible:ring-active">{linePreview('solid', draft.lineWidth, true)}</button>
-                  {openMenu === 'levelWidth' ? <div role="menu" aria-label="Levels line thickness menu" className="absolute left-0 top-[calc(100%+0.3rem)] z-30 w-16 rounded-control border border-[#3f3f3f] bg-[#242424] p-1 shadow-overlay">{[1, 2, 3, 4].map((width) => <button key={width} type="button" role="menuitemradio" aria-checked={draft.lineWidth === width} onClick={() => { updateDraft({ lineWidth: width }); setOpenMenu(null) }} className="grid h-8 w-full place-items-center rounded-control hover:bg-[#333]">{linePreview('solid', width)}</button>)}</div> : null}
+                  <button type="button" aria-label="Levels line thickness" aria-expanded={openMenu === 'levelWidth'} onClick={() => setOpenMenu((current) => current === 'levelWidth' ? null : 'levelWidth')} className="grid size-(--ui-icon) place-items-center rounded-control border border-line-strong bg-surface-0 text-ink outline-none transition-[border-color,background-color] duration-100 hover:border-dim hover:bg-surface-3 focus-visible:ring-2 focus-visible:ring-active">{linePreview('solid', draft.lineWidth, true)}</button>
+                  {openMenu === 'levelWidth' ? <div role="menu" aria-label="Levels line thickness menu" className="absolute left-0 top-[calc(100%+0.3rem)] z-30 w-16 rounded-control border border-line bg-surface-2 p-1 shadow-overlay">{[1, 2, 3, 4].map((width) => <button key={width} type="button" role="menuitemradio" aria-checked={draft.lineWidth === width} onClick={() => { updateDraft({ lineWidth: width }); setOpenMenu(null) }} className="grid h-8 w-full place-items-center rounded-control hover:bg-surface-3">{linePreview('solid', width)}</button>)}</div> : null}
                 </div>
               </div>
             </div>
@@ -255,10 +258,10 @@ export function FibonacciDrawingInspector({ drawing, templates, templateError, o
               <input aria-label="Fibonacci background opacity" type="range" min="0" max="100" disabled={draft.fillOpacity === 0} value={Math.round(draft.fillOpacity * 100)} onChange={(event) => { const fillOpacity = Number(event.target.value) / 100; lastFillOpacity.current = fillOpacity; updateDraft({ fillOpacity }) }} className="fib-opacity-range w-36" />
             </div>
 
-            <label className="flex min-h-9 cursor-pointer items-center gap-2 text-ui-control"><input type="checkbox" checked={draft.fibonacciReverse} onChange={(event) => updateDraft({ fibonacciReverse: event.target.checked })} className={CHECKBOX} />Reverse</label>
-            <label className="flex min-h-9 cursor-pointer items-center gap-2 text-ui-control"><input type="checkbox" checked={draft.fibonacciPrices} onChange={(event) => updateDraft({ fibonacciPrices: event.target.checked })} className={CHECKBOX} />Prices</label>
+            <label className="flex min-h-(--ui-input) cursor-pointer items-center gap-2 text-ui-control"><input type="checkbox" checked={draft.fibonacciReverse} onChange={(event) => updateDraft({ fibonacciReverse: event.target.checked })} className={CHECKBOX} />Reverse</label>
+            <label className="flex min-h-(--ui-input) cursor-pointer items-center gap-2 text-ui-control"><input type="checkbox" checked={draft.fibonacciPrices} onChange={(event) => updateDraft({ fibonacciPrices: event.target.checked })} className={CHECKBOX} />Prices</label>
 
-            <label className="flex min-h-9 cursor-not-allowed items-center gap-2 text-ui-control text-[#686868]"><input type="checkbox" disabled className={CHECKBOX} />Fib levels based on log scale</label>
+            <label className="flex min-h-(--ui-input) cursor-not-allowed items-center gap-2 text-ui-control text-muted"><input type="checkbox" disabled className={CHECKBOX} />Fib levels based on log scale</label>
           </div>
         ) : null}
 
@@ -274,16 +277,16 @@ export function FibonacciDrawingInspector({ drawing, templates, templateError, o
         {activeTab === 'visibility' ? <DrawingVisibilityPanel drawing={draft} onChange={updateDraft} /> : null}
       </div>
 
-      <footer className="flex min-h-[4.1rem] shrink-0 items-center justify-between border-t border-[#3d3d3d] px-4 py-3">
+      <footer className="flex shrink-0 items-center justify-between border-t border-line px-4 py-3">
         <div className="relative">
-          <button type="button" aria-label="Drawing template" aria-expanded={openMenu === 'template'} onClick={() => setOpenMenu((current) => current === 'template' ? null : 'template')} className={`${PANEL_INPUT} flex min-w-[6.25rem] items-center justify-between gap-3`}>Template<ChevronDown size={14} /></button>
-          {openMenu === 'template' ? <div role="menu" aria-label="Drawing template menu" className="absolute bottom-[calc(100%+0.35rem)] left-0 z-30 w-56 rounded-panel border border-[#3f3f3f] bg-[#242424] p-1 shadow-overlay">
-            <button type="button" role="menuitem" onClick={() => applyTemplate()} className="flex h-9 w-full items-center gap-2 rounded-control px-2 text-left text-ui-control hover:bg-[#333]"><Check size={14} />Default</button>
-            {matchingTemplates.map((template) => <div key={template.id} role="none" className="flex items-center"><button type="button" role="menuitem" onClick={() => applyTemplate(template)} className="flex h-9 min-w-0 flex-1 items-center rounded-control px-2 text-left text-ui-control hover:bg-[#333]">{template.name}</button><button type="button" aria-label={`Delete ${template.name} template`} onClick={() => onDeleteTemplate(template.id)} className="grid size-9 place-items-center rounded-control text-[#aaa] hover:bg-loss/10 hover:text-loss-bright"><Trash2 size={14} /></button></div>)}
+          <button type="button" aria-label="Drawing template" aria-expanded={openMenu === 'template'} onClick={() => setOpenMenu((current) => current === 'template' ? null : 'template')} className={`${PANEL_INPUT} flex min-w-[6.25rem] items-center justify-between gap-3`}>Template<ChevronDown size={20} /></button>
+          {openMenu === 'template' ? <div role="menu" aria-label="Drawing template menu" className="absolute bottom-[calc(100%+0.35rem)] left-0 z-30 w-56 rounded-panel border border-line bg-surface-2 p-1 shadow-overlay">
+            <button type="button" role="menuitem" onClick={() => applyTemplate()} className="flex h-(--ui-input) w-full items-center gap-2 rounded-control px-2 text-left text-ui-control hover:bg-surface-3"><Check size={20} />Default</button>
+            {matchingTemplates.map((template) => <div key={template.id} role="none" className="flex items-center"><button type="button" role="menuitem" onClick={() => applyTemplate(template)} className="flex h-(--ui-input) min-w-0 flex-1 items-center rounded-control px-2 text-left text-ui-control hover:bg-surface-3">{template.name}</button><button type="button" aria-label={`Delete ${template.name} template`} onClick={() => onDeleteTemplate(template.id)} className="grid size-(--ui-icon) place-items-center rounded-control text-muted hover:bg-loss/10 hover:text-loss-bright"><Trash2 size={20} /></button></div>)}
             {templateError ? <p role="alert" className="px-2 py-1.5 text-ui-meta text-loss-bright">{templateError}</p> : null}
           </div> : null}
         </div>
-        <div className="flex items-center gap-3"><button type="button" onClick={onClose} className="h-9 rounded-[6px] border border-[#e0e0e0] px-3 text-ui-control text-[#ededed] hover:bg-[#2b2b2b]">Cancel</button><button type="button" onClick={onClose} className="h-9 rounded-[6px] bg-[#f0f0f0] px-3 text-ui-control text-[#171717] hover:bg-white">Ok</button></div>
+        <div className="flex items-center gap-3"><button type="button" onClick={cancel} className="secondary-button">Cancel</button><button type="button" onClick={onClose} disabled={!validCoordinates(draft)} className="primary-button disabled:opacity-40">Ok</button></div>
       </footer>
     </section>
   )

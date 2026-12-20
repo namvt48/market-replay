@@ -1,142 +1,304 @@
-/*
-THESIS: Edge is a statistical claim that must survive evidence, regimes, and sizing—not a brighter P&L number.
-OWN-WORLD: Replay Desk graphite sheets, mono measurements, one blue evidence band, and semantic verdict color.
-STORY: Read the verdict, inspect uncertainty, locate the edge source, test stability, then size only what survived.
-FIRST VIEWPORT: One wide evidence verdict with sample guardrails, followed by a confidence interval work surface.
-FORM: A vertical quantitative review that extends the incumbent Analytics operating surface.
-*/
-import { FlaskConical, Scale, ShieldCheck, TrendingUp } from 'lucide-react'
-import type { ReactElement } from 'react'
+import { EvidenceButton, type TradeGroup } from './TradeEvidence'
+import { Check, CircleAlert, FlaskConical, Scale, ShieldCheck, TrendingUp } from 'lucide-react'
 import type { AnalyticsEdge } from '../../api/analytics'
+import { uiText } from '../../locale/text'
 import { ConfidenceBand, StabilityChart } from './DecisionIntelligenceCharts'
 import { DecisionMetric, DecisionPanel, DecisionSectionTitle, SignalBadge } from './DecisionIntelligenceUi'
 
 interface EdgeTabProps { report: AnalyticsEdge }
+type Screen = NonNullable<AnalyticsEdge['decision']>
+type Sample = AnalyticsEdge['walkForward']['inSample']
 
-const verdictCopy: Record<AnalyticsEdge['edge']['verdict'], { title: string; description: string; tone: 'positive' | 'negative' | 'warning' | 'neutral' }> = {
-  edge: { title: 'Statistically supported edge', description: 'The observed win rate clears breakeven and the mean R is distinguishable from zero in this sample.', tone: 'positive' },
-  insufficient: { title: 'Sample still too small', description: 'Fewer than 50 eligible trades. Treat every estimate below as exploratory, not actionable.', tone: 'warning' },
-  'no-evidence': { title: 'Edge is not yet proven', description: 'The sample does not reject a zero-mean outcome at the 5% significance threshold.', tone: 'warning' },
-  'zero-edge': { title: 'Payoff does not clear breakeven', description: 'The current win rate is below the breakeven rate implied by the average payoff ratio.', tone: 'negative' },
+const verdictCopy = {
+  insufficient: { title: 'Insufficient sample', tone: 'warning' },
+  'no-evidence': { title: 'No evidence of a positive edge', tone: 'warning' },
+  'oos-failed': { title: 'OOS failed', tone: 'negative' },
+  unstable: { title: 'Unstable edge', tone: 'warning' },
+  candidate: { title: 'Candidate edge', tone: 'neutral' },
+} as const
+
+const fullSampleCopy = {
+  edge: 'Positive full-sample test', insufficient: 'Too few trades',
+  'no-evidence': 'No positive evidence', 'zero-edge': 'Below breakeven',
 }
 
 function percentage(value: number, digits = 1): string {
   return `${(value * 100).toFixed(digits)}%`
 }
 
-function sensitivityTone(value: number, minimum: number, maximum: number): string {
-  const span = Math.max(0.001, maximum - minimum)
-  const ratio = (value - minimum) / span
-  if (ratio >= 0.8) return 'border-profit/50 bg-profit/20 text-profit-bright'
-  if (ratio >= 0.55) return 'border-[#356b5e] bg-[#15312a] text-[#b8e3d8]'
-  if (ratio >= 0.3) return 'border-[#5b563d] bg-[#292618] text-[#d9c980]'
-  return 'border-loss/40 bg-loss/15 text-loss-bright'
-}
-
 function formatPValue(value: number | null): string {
   return value === null ? '—' : value < 0.001 ? '<0.001' : value.toFixed(3)
 }
 
-function KellyEligibilityStrip({ report }: { report: AnalyticsEdge }): ReactElement {
+function sampleValue(sample: Sample): string {
+  return sample.trades ? `${sample.expectancyR.toFixed(3)}R` : '—'
+}
+
+function sampleNote(sample: Sample): string {
+  if (!sample.trades) return 'No separate sample'
+  if (sample.startTs == null || sample.endTs == null) return `${sample.trades} trades`
+  const date = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 10)
+  return `${sample.trades} trades · ${sample.days ?? '—'} days · ${sample.blocks ?? '—'} blocks · ${date(sample.startTs)} – ${date(sample.endTs)}`
+}
+
+function edgeGroup(report: AnalyticsEdge, sample?: Sample): TradeGroup {
+  const eligible = report.edge.sampleSize
+  const start = sample && sample === report.walkForward.outOfSample ? eligible - sample.trades : 0
+  return { expected: sample?.trades ?? eligible, eligibleCount: eligible, eligibleSlice: [start, start + (sample?.trades ?? eligible)] }
+}
+
+function decisionCopy(report: AnalyticsEdge) {
+  const { decision, edge, walkForward: { inSample, outOfSample } } = report
+  if (!decision) {
+    // Older reports contain no day-block evidence. Never unlock sizing from the trade test alone.
+    if (edge.sampleSize < 50) return { ...verdictCopy.insufficient, description: 'At least 50 eligible trades are required.' }
+    if (inSample.expectancyR > 0 && outOfSample.trades && outOfSample.expectancyR <= 0) {
+      return { ...verdictCopy['oos-failed'], description: 'The latest trades did not retain positive expectancy.' }
+    }
+    if (edge.verdict !== 'edge' || report.bootstrap.expectancyR.lower <= 0) {
+      return { ...verdictCopy['no-evidence'], description: 'The historical test or expectancy interval did not clear zero.' }
+    }
+    if (report.walkForward.parameterSensitivity?.shape === 'knife-edge' || (report.walkForward.retentionRatio ?? 0) < 0.65) {
+      return { ...verdictCopy.unstable, description: 'Check holdout retention and parameter sensitivity before collecting new data.' }
+    }
+    return { ...verdictCopy.insufficient, description: 'This report lacks day-block evidence. Recompute before drawing conclusions.' }
+  }
+  const reasons: Record<Screen['reasons'][number], string> = {
+    sample: 'At least 50 trades with a finite R multiple are required.',
+    'nonpositive-oos': `Expectancy fell from ${sampleValue(inSample)} in sample to ${sampleValue(outOfSample)} in the holdout.`,
+    'full-sample': 'The full sample needs positive expectancy, p < 0.05 and a win rate above an estimable breakeven rate.',
+    'day-blocks': `The screen requires at least ${decision.minBlocks} separate day blocks. More exits on one day do not add blocks.`,
+    holdout: `The holdout needs at least ${decision.minOosTrades} trades across ${decision.minOosBlocks} blocks.`,
+    interval: 'The lower bound of the day-block expectancy interval is not above zero.',
+    retention: `The holdout must retain at least ${percentage(decision.minRetention, 0)} of a positive in-sample mean.`,
+    windows: 'Half or fewer of the chronological windows have positive expectancy.',
+    sensitivity: 'The OHLC proxy shows strong dependence on stop or target distance.',
+    concentration: `The largest ${report.decomposition.topN} wins account for at least half of gross winning R.`,
+  }
+  const description = decision.status === 'candidate'
+    ? 'The historical screen passed. Freeze the setup and test it on new, unseen data before acting on it.'
+    : decision.reasons.map((reason) => uiText(reasons[reason])).join(' ')
+  return { ...verdictCopy[decision.status], description }
+}
+
+function SampleAudit({ report }: EdgeTabProps) {
+  const { audit, decomposition } = report
+  const missing = audit.missingMarketDataTrades ?? audit.totalTrades - audit.excludedNoInitialRisk - audit.marketDataCoverageTrades
+  return (
+    <div className="border-t border-line px-5 py-4 text-ui-body leading-6 text-muted sm:px-7">
+      <h4 className="mb-1 font-semibold text-ink">Sample audit · {audit.totalTrades} closed trades</h4>
+      <p>R statistics: {audit.eligibleRTrades} included · {audit.excludedNoRMultiple} excluded without a finite R multiple.
+        {decomposition.timingTrades !== undefined && ` Timing: ${decomposition.timingTrades} with both R and initial risk.`}</p>
+      <p>OHLC proxy: {audit.eligibleExcursionTrades} covered · {audit.excludedNoInitialRisk} missing or invalid initial risk · {missing} missing market data.</p>
+      {audit.warnings?.map((warning) => <p key={warning} className="text-caution-bright">{warning === 'zeroVarianceSample'
+        ? 'No sample variation: the t-test is undefined.'
+        : warning.replace('smallSymbolGroup:', 'Fewer than 20 covered trades for ')}</p>)}
+    </div>
+  )
+}
+
+function EvidenceHeader({ report }: EdgeTabProps) {
+  const { edge, walkForward: wf } = report
+  const verdict = decisionCopy(report)
+  return (
+    <section>
+      <DecisionSectionTitle info="The verdict combines sample size, full-sample evidence, day-block uncertainty, chronological holdout and stability. These are screening rules, not proof of future performance.">Edge verdict</DecisionSectionTitle>
+      <DecisionPanel className="overflow-hidden">
+        <div className="grid gap-7 p-5 sm:p-5 lg:grid-cols-[1.2fr_1fr] lg:items-center">
+          <div className="max-w-2xl">
+            <SignalBadge label="Exploratory only" tone={verdict.tone} />
+            <h3 className="mt-4 text-ui-page font-semibold leading-8 tracking-[-0.025em] text-ink sm:text-ui-kpi">{verdict.title}</h3>
+            <p className="mt-3 max-w-[66ch] text-ui-body leading-6 text-ink">{verdict.description}</p>
+            <p className="mt-2 max-w-[66ch] text-ui-body leading-6 text-muted">This is a retrospective split, not a locked independent experiment. Repeated searches are not corrected for multiple testing.</p>
+          </div>
+          <dl className="grid grid-cols-2 gap-x-5 gap-y-4 border-t border-line pt-6 lg:border-l lg:border-t-0 lg:pl-7 lg:pt-0">
+            <DecisionMetric label="Eligible sample" help="Count of closed trades with finite recorded R, where 1R is the initial risk." group={edgeGroup(report)} value={`${edge.sampleSize} trades`} note={fullSampleCopy[edge.verdict]} />
+            <DecisionMetric label="Full-sample p-value" group={edgeGroup(report)} help="Two-sided t-test of mean R against zero. Unitless; not a probability that the strategy works." value={formatPValue(edge.pValue)} note={`Two-sided t = ${edge.tStatistic?.toFixed(2) ?? '—'} · assumes independent trades`} />
+            <DecisionMetric label="In-sample E[R]" group={edgeGroup(report, wf.inSample)} help="Mean realized R per eligible trade in the earlier sample." value={sampleValue(wf.inSample)} note={`${wf.inSample.trades} trades`} />
+            <DecisionMetric label="Out-of-sample E[R]" group={edgeGroup(report, wf.outOfSample)} help="Mean realized R per eligible trade in the later sample." value={sampleValue(wf.outOfSample)} note={`${wf.outOfSample.trades} trades`} tone={!wf.outOfSample.trades ? 'warning' : wf.outOfSample.expectancyR > 0 ? 'positive' : 'negative'} />
+          </dl>
+        </div>
+        <details><summary className="cursor-pointer border-t border-line px-5 py-3 text-ui-table font-medium text-active-bright">Sample audit · {report.audit.eligibleRTrades} of {report.audit.totalTrades} eligible</summary><SampleAudit report={report} /></details>
+      </DecisionPanel>
+    </section>
+  )
+}
+
+function Uncertainty({ report }: EdgeTabProps) {
+  const { bootstrap: b, edge } = report
+  const byDay = b.method === 'trading-day-block'
+  const showInterval = byDay ? (b.blocks ?? 0) > 1 : edge.sampleSize > 1
+  const interval = b.expectancyR
+  return (
+    <section>
+      <DecisionSectionTitle info="Seeded resampling with replacement estimates uncertainty in mean R per close. Day blocks preserve within-day dependence but assume separate blocks are independent.">Expectancy and validity</DecisionSectionTitle>
+      <DecisionPanel className="p-4 sm:p-4">
+        <div className="grid gap-4 lg:grid-cols-[260px_1fr] lg:items-center">
+          <div className="lg:border-r lg:border-line lg:pr-6">
+            <p className="text-ui-body text-muted">Observed expectancy</p>
+            <EvidenceButton group={edgeGroup(report)} label="Observed expectancy" className={`mt-1 text-ui-kpi font-semibold tabular-nums ${edge.expectancyR > 0 ? 'text-profit-bright' : edge.expectancyR < 0 ? 'text-loss-bright' : 'text-ink'}`}>{edge.sampleSize ? `${edge.expectancyR.toFixed(3)}R` : '—'}</EvidenceButton>
+            {showInterval && <p className="mt-2 text-ui-body text-muted">{percentage(b.confidence, 0)} interval: {interval.lower.toFixed(3)}R to {interval.upper.toFixed(3)}R</p>}
+          </div>
+          <div className="overflow-x-auto">
+            {!showInterval ? <p className="text-ui-body text-muted">Too few separate observations to estimate uncertainty.</p>
+              : b.confidence === 0.9 ? <ConfidenceBand lower={interval.lower} median={interval.median} upper={interval.upper} actual={edge.expectancyR} />
+                : <DecisionMetric label="Bootstrap median" value={`${interval.median.toFixed(3)}R`} />}
+          </div>
+        </div>
+        <p className="mt-4 border-t border-line pt-4 text-ui-body leading-6 text-muted">
+          {byDay ? `Day-block bootstrap · ${b.blocks} blocks of UTC close dates` : 'Individual-trade bootstrap · no day-block evidence'} · {b.iterations} resamples · seed {b.seed}.
+          {showInterval && ` Peak-to-trough drawdown interval: ${b.maxDrawdownR.lower.toFixed(2)}R to ${b.maxDrawdownR.upper.toFixed(2)}R.`}
+        </p>
+        {showInterval && <p className="mt-2 text-ui-table text-muted">Trade-R Sharpe · unannualized bootstrap interval: {b.tradeRSharpe ? b.tradeRSharpe.lower.toFixed(2) + ' to ' + b.tradeRSharpe.upper.toFixed(2) : 'N/A'}</p>}
+      </DecisionPanel>
+    </section>
+  )
+}
+
+function Decomposition({ report }: EdgeTabProps) {
+  const { edge, decomposition: d } = report
+  const timing = { 'exit-leak': 'Exit leak detected', 'entry-good': 'Entry quality leads', 'entry-risk': 'Entry heat elevated', balanced: 'Timing balanced' }
+  return (
+    <section>
+      <DecisionSectionTitle info="Hit rate, payoff asymmetry, execution timing and dependence on large wins use different eligible subsets. See the sample audit above.">Edge decomposition</DecisionSectionTitle>
+      <div className="grid gap-3 lg:grid-cols-3">
+        <DecisionPanel className="p-5">
+          <div className="flex items-center justify-between"><h3 className="font-semibold text-ink">Hit rate × payoff</h3><Scale size={17} className="text-active-bright" /></div>
+          <p className="mt-5 font-mono text-ui-section text-ink">{edge.sampleSize ? `${edge.winRate.toFixed(1)}%` : '—'} × {edge.averageRR === null ? '—' : `${edge.averageRR.toFixed(2)}R`}</p>
+          <p className="mt-2 text-ui-body leading-5 text-muted">Average win {edge.winRate ? `${edge.averageWinR.toFixed(2)}R` : '—'} versus average loss {edge.lossRate ? `${Math.abs(edge.averageLossR).toFixed(2)}R` : '—'}.</p>
+        </DecisionPanel>
+        <DecisionPanel className="p-5">
+          <div className="flex items-center justify-between"><h3 className="font-semibold text-ink">Timing edge</h3><TrendingUp size={17} className="text-active-bright" /></div>
+          <p className="mt-5 text-ui-section font-semibold text-ink">{d.timingTrades === 0 ? 'Unavailable' : timing[d.timingFlag]}</p>
+          <p className="mt-2 text-ui-body leading-5 text-muted">{d.timingTrades === 0 ? 'Requires both R and initial risk.' : `Average MFE ${d.averageMfeR.toFixed(2)}R · MAE ${d.averageMaeR.toFixed(2)}R · capture ${d.averageMfeR > 0 ? percentage(d.captureRatio) : '—'}.`}</p>
+        </DecisionPanel>
+        <DecisionPanel className="p-5">
+          <div className="flex items-center justify-between"><h3 className="font-semibold text-ink">Profit concentration</h3><FlaskConical size={17} className="text-active-bright" /></div>
+          <p className={`mt-5 font-mono text-ui-section ${d.concentrationFlag === 'diversified' ? 'text-ink' : 'text-caution-bright'}`}>{edge.winRate ? `${d.topNConcentrationPercent.toFixed(1)}%` : '—'}</p>
+          <p className="mt-2 text-ui-body leading-5 text-muted">{edge.winRate ? `Share of gross winning R from the top ${d.topN} wins · ${d.concentrationFlag}.` : 'No winning R to decompose.'}</p>
+        </DecisionPanel>
+      </div>
+    </section>
+  )
+}
+
+function Sensitivity({ report }: EdgeTabProps) {
+  const grid = report.walkForward.parameterSensitivity
+  if (!grid?.points.length) return <p className="mt-6 border-t border-line pt-4 text-ui-body text-muted">Sensitivity unavailable: requires initial risk and market data.</p>
+  const targets = grid.points.filter((p) => p.stopDeltaPercent === 0)
+  const stops = grid.points.filter((p) => p.targetDeltaPercent === 0)
+  return (
+    <div className="mt-6 border-t border-line pt-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-semibold text-ink">SL / TP sensitivity · OHLC proxy</h3>
+        <SignalBadge label={`${grid.shape === 'plateau' ? 'Plateau' : 'Knife-edge'} · ${grid.rangeR.toFixed(3)}R spread`} tone={grid.shape === 'plateau' ? 'neutral' : 'warning'} />
+      </div>
+      <p className="mb-4 text-ui-body leading-6 text-muted">Each cell is mean R per covered close, not a new backtest. Bars stop at the recorded exit; later opening gaps take precedence, then stop first for unresolved ties. Missing targets stay unset. No tick sequence or new fills are inferred.</p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[610px] border-separate border-spacing-1 text-right font-mono text-ui-table tabular-nums" aria-label="Mean R by change in stop and target distance">
+          <thead className="text-muted"><tr><th scope="col">SL / TP</th>{targets.map((p) => <th key={p.targetDeltaPercent} scope="col">{p.targetDeltaPercent}%</th>)}</tr></thead>
+          <tbody>{stops.map((stop) => (
+            <tr key={stop.stopDeltaPercent}>
+              <th scope="row" className="text-muted">{stop.stopDeltaPercent}%</th>
+              {grid.points.filter((p) => p.stopDeltaPercent === stop.stopDeltaPercent).map((p) => (
+                <td key={p.targetDeltaPercent} className={`h-[var(--ui-row)] rounded-control border px-3 ${!p.stopDeltaPercent && !p.targetDeltaPercent ? 'border-active-bright' : 'border-line'} ${p.expectancyR > 0 ? 'bg-profit/10 text-profit-bright' : p.expectancyR < 0 ? 'bg-loss/10 text-loss-bright' : 'text-ink'}`}>{p.expectancyR.toFixed(3)}R</td>
+              ))}
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function Robustness({ report }: EdgeTabProps) {
+  const { walkForward: wf, decision } = report
+  const byDay = wf.splitUnit === 'utc-close-day'
+  const hasSplit = wf.inSample.trades > 0 && wf.outOfSample.trades > 0
+  return (
+    <section>
+      <DecisionSectionTitle info="One chronological split and non-overlapping historical windows. This does not refit or optimize a strategy.">Walk-forward robustness</DecisionSectionTitle>
+      <DecisionPanel className="p-4 sm:p-4">
+        <p className="mb-5 text-ui-body leading-6 text-muted">{byDay
+          ? `Target: first ${percentage(wf.split, 0)} of distinct UTC close dates in sample. Dates linked by open positions stay together. Windows group whole blocks.`
+          : 'Trade-order split only. No usable date partition; results cannot support a candidate.'}</p>
+        <div className="grid gap-6 lg:grid-cols-[1fr_1.2fr]">
+          <div>
+            <dl className="grid grid-cols-2 gap-5">
+              <DecisionMetric label="IS · earlier" group={edgeGroup(report, wf.inSample)} help="Mean realized R per eligible trade in the earlier sample." value={sampleValue(wf.inSample)} note={sampleNote(wf.inSample)} />
+              <DecisionMetric label="OOS · latest" group={edgeGroup(report, wf.outOfSample)} help="Mean realized R per eligible trade in the later sample." value={sampleValue(wf.outOfSample)} note={sampleNote(wf.outOfSample)} />
+              <DecisionMetric label="OOS − IS" group={edgeGroup(report)} help="Later mean R minus earlier mean R." value={hasSplit ? `${wf.expectancyDeltaR.toFixed(3)}R` : '—'} />
+              <DecisionMetric label="OOS retention" group={edgeGroup(report)} help="Later mean R ÷ positive earlier mean R × 100." value={!hasSplit || wf.retentionRatio === null || wf.inSample.expectancyR <= 0 ? '—' : percentage(wf.retentionRatio)} note={decision && `Screen: ≥ ${percentage(decision.minRetention, 0)} of positive IS`} />
+            </dl>
+            {decision && wf.windows.length > 0 && <p className="mt-5 text-ui-body text-muted">{decision.positiveWindows} of {wf.windows.length} windows positive · a majority is required.</p>}
+          </div>
+          <div className="overflow-x-auto border-t border-line pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">{wf.windows.length > 1 ? <StabilityChart windows={wf.windows} /> : <p className="text-ui-body text-muted">Not enough windows for comparison.</p>}</div>
+        </div>
+        <Sensitivity report={report} />
+      </DecisionPanel>
+    </section>
+  )
+}
+
+function KellyEligibilityStrip({ report }: EdgeTabProps) {
+  const { edge, walkForward: { outOfSample }, decision } = report
+  const clears = edge.breakevenRate !== null && edge.winRate > edge.breakevenRate
   const checks = [
-    { label: 'Sample size', value: `${report.edge.sampleSize}/50`, passed: report.edge.sampleSize >= 50 },
-    { label: 'Statistical evidence', value: `p ${formatPValue(report.edge.pValue)}`, passed: report.edge.pValue !== null && report.edge.pValue < 0.05 },
-    { label: 'Breakeven', value: `${report.edge.winRate.toFixed(1)}% > ${report.edge.breakevenRate?.toFixed(1) ?? '—'}%`, passed: report.edge.breakevenRate !== null && report.edge.winRate > report.edge.breakevenRate },
-    { label: 'OOS expectancy', value: `${report.walkForward.outOfSample.expectancyR.toFixed(2)}R`, passed: report.walkForward.outOfSample.expectancyR >= 0 },
-    { label: 'Payoff ratio', value: `${report.edge.averageRR?.toFixed(2) ?? '—'}R`, passed: report.edge.averageRR !== null && report.edge.averageRR > 0 },
+    { label: 'Sample size', value: `${edge.sampleSize}/50`, passed: edge.sampleSize >= 50 },
+    { label: 'Statistical evidence', value: `p ${formatPValue(edge.pValue)}`, passed: edge.pValue !== null && edge.pValue < 0.05 && edge.expectancyR > 0 },
+    { label: 'Breakeven', value: edge.breakevenRate === null ? '—' : `${edge.winRate.toFixed(1)}% ${clears ? '>' : '≤'} ${edge.breakevenRate.toFixed(1)}%`, passed: clears },
+    { label: 'OOS expectancy', value: outOfSample.trades ? `${outOfSample.expectancyR.toFixed(2)}R` : '—', passed: outOfSample.trades > 0 && outOfSample.expectancyR > 0 },
+    { label: 'Payoff ratio', value: edge.averageRR === null ? '—' : `${edge.averageRR.toFixed(2)}R`, passed: edge.averageRR !== null && edge.averageRR > 0 },
+    { label: 'Decision', value: decision ? verdictCopy[decision.status].title : 'Missing day checks', passed: decision?.status === 'candidate' },
   ]
-  return <div role="status" aria-label="Kelly eligibility" className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-0 px-3 py-2"><span className="mr-1 text-ui-meta font-semibold text-muted">Kelly checks</span>{checks.map((check) => <span key={check.label} className={`inline-flex items-center gap-1 rounded-control border px-2 py-1 text-ui-meta ${check.passed ? 'border-profit/50 bg-profit/10 text-profit-bright' : 'border-caution/50 bg-caution/10 text-caution-bright'}`}><span aria-hidden="true">{check.passed ? '✓' : '!'}</span><span>{check.label}</span><span className="font-mono tabular-nums">{check.value}</span></span>)}</div>
+  return (
+    <div role="status" aria-label="Kelly eligibility" className="mb-5 flex flex-wrap items-center gap-2 rounded-control border border-line bg-surface-0 px-3 py-2">
+      <span className="mr-1 text-ui-meta font-semibold text-muted">Kelly checks</span>
+      {checks.map((check) => (
+        <span key={check.label} className={`inline-flex flex-wrap items-center gap-1 rounded-control border px-2 py-1 text-ui-meta ${check.passed ? 'border-profit/50 text-profit-bright' : 'border-caution/50 text-caution-bright'}`}>
+          {check.passed ? <Check size={13} aria-hidden="true" /> : <CircleAlert size={13} aria-hidden="true" />}
+          <span>{check.label}</span><span className="font-mono tabular-nums">{check.value}</span>
+        </span>
+      ))}
+    </div>
+  )
+}
+
+function Sizing({ report }: EdgeTabProps) {
+  const sizing = report.decision?.status === 'candidate' ? report.sizing : null
+  return (
+    <section>
+      <DecisionSectionTitle info="Binary Kelly uses conditional win and loss rates and average payoff magnitudes. It does not model the entire return distribution.">Position sizing</DecisionSectionTitle>
+      <DecisionPanel className="p-5 sm:p-5">
+        <KellyEligibilityStrip report={report} />
+        {sizing ? <div className="grid gap-7 lg:grid-cols-[1.2fr_1fr] lg:items-center">
+          <div>
+            <h3 className="text-ui-section font-semibold text-ink">Exploratory Kelly estimate</h3>
+            <p className="mt-3 max-w-[68ch] text-ui-body leading-6 text-muted">A binary approximation based on historical average payoffs, not a recommendation for live risk.</p>
+          </div>
+          <dl className="grid grid-cols-2 gap-5">
+            <DecisionMetric label="Full Kelly approximation" help="Conditional win probability minus conditional loss probability divided by the payoff ratio. Percent of capital." value={percentage(sizing.fullKelly)} />
+            <DecisionMetric label="Fractional Kelly" help="Full Kelly multiplied by the chosen fraction, as a percentage of capital." value={percentage(sizing.fractionalKelly)} />
+            <DecisionMetric label="Capped estimate / trade" help="Fractional estimate limited by the maximum risk cap. Percent of capital per trade." value={percentage(sizing.suggestedRiskPerTrade)} />
+            <DecisionMetric label="Risk cap" help="Maximum permissible percentage of capital at risk per trade." value={percentage(sizing.maxRiskCap)} note={sizing.capped ? 'Cap applied' : 'Cap not binding'} />
+          </dl>
+        </div> : <div className="flex items-start gap-4">
+          <ShieldCheck size={22} className="mt-0.5 text-caution-bright" />
+          <div><h3 className="text-ui-section font-semibold text-ink">Sizing remains locked</h3><p className="mt-2 text-ui-body leading-6 text-muted">Kelly requires a candidate and observed wins and losses.</p></div>
+        </div>}
+      </DecisionPanel>
+    </section>
+  )
 }
 
 export function EdgeTab({ report }: EdgeTabProps) {
-  const model = { edge: report.edge, bootstrap: report.bootstrap, decomposition: report.decomposition, robustness: report.walkForward, sizing: report.sizing }
-  const verdict = verdictCopy[model.edge.verdict]
-  const sensitivity = model.robustness.parameterSensitivity
-  const sensitivityValues = sensitivity?.points.map((point) => point.expectancyR) ?? []
-  const sensitivityMinimum = Math.min(...sensitivityValues)
-  const sensitivityMaximum = Math.max(...sensitivityValues)
-  const timingLabel = model.decomposition.timingFlag === 'exit-leak' ? 'Exit leak detected' : model.decomposition.timingFlag === 'entry-good' ? 'Entry quality leads' : model.decomposition.timingFlag === 'entry-risk' ? 'Entry heat elevated' : 'Timing balanced'
-
   return (
     <div className="space-y-11">
-      <section>
-        <DecisionSectionTitle info="The verdict combines sample size, a two-sided Student t-test, and win rate versus payoff-implied breakeven.">Edge verdict</DecisionSectionTitle>
-        <DecisionPanel className="overflow-hidden">
-          <div className="grid gap-8 p-5 sm:p-7 lg:grid-cols-[1.35fr_1fr] lg:items-center">
-            <div className="max-w-2xl">
-              <SignalBadge label={model.edge.verdict === 'edge' ? 'Evidence passed' : 'Guardrail active'} tone={verdict.tone} />
-              <h3 className="mt-4 text-[26px] font-semibold leading-8 tracking-[-0.025em] text-white sm:text-[30px]">{verdict.title}</h3>
-              <p className="mt-3 max-w-[66ch] text-[14px] leading-6 text-[#aeb5bf]">{verdict.description}</p>
-            </div>
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-5 border-t border-[#343940] pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
-              <DecisionMetric label="Eligible sample" value={`${model.edge.sampleSize} trades`} note={model.edge.sampleSize >= 50 ? 'Sample guardrail cleared' : 'Minimum 50 required'} tone={model.edge.sampleSize >= 50 ? 'positive' : 'warning'} />
-              <DecisionMetric label="p-value" value={formatPValue(model.edge.pValue)} note="Two-sided Student t-test" tone={model.edge.pValue !== null && model.edge.pValue < 0.05 ? 'positive' : 'warning'} />
-              <DecisionMetric label="t-statistic" value={model.edge.tStatistic?.toFixed(2) ?? '—'} note="Mean R scaled by uncertainty" />
-              <DecisionMetric label="Win rate / BE" value={`${model.edge.winRate.toFixed(1)}% / ${model.edge.breakevenRate?.toFixed(1) ?? '—'}%`} tone={model.edge.breakevenRate !== null && model.edge.winRate > model.edge.breakevenRate ? 'positive' : 'negative'} />
-            </dl>
-          </div>
-        </DecisionPanel>
-      </section>
-
-      <section>
-        <DecisionSectionTitle info="The 90% interval is generated by seeded bootstrap resampling of trade R multiples. It shows estimation uncertainty, not a guaranteed future range.">Expectancy and validity</DecisionSectionTitle>
-        <DecisionPanel className="grid gap-3 p-4 sm:p-6 lg:grid-cols-[260px_1fr] lg:items-center">
-          <div className="border-b border-[#343940] pb-5 lg:border-b-0 lg:border-r lg:pb-0 lg:pr-6">
-            <p className="text-[13px] text-[#aeb5bf]">Observed expectancy</p>
-            <p className={`mt-1 font-mono text-[34px] font-semibold tracking-[-0.03em] tabular-nums ${model.edge.expectancyR >= 0 ? 'text-profit-bright' : 'text-loss-bright'}`}>{model.edge.expectancyR.toFixed(3)}R</p>
-            <p className="mt-2 text-xs leading-5 text-[#8f97a3]">The bootstrap interval runs from <span className="font-mono text-[#cbd0d7]">{model.bootstrap.expectancyR.lower.toFixed(3)}R</span> to <span className="font-mono text-[#cbd0d7]">{model.bootstrap.expectancyR.upper.toFixed(3)}R</span>.</p>
-          </div>
-          <div className="overflow-x-auto"><ConfidenceBand lower={model.bootstrap.expectancyR.lower} median={model.bootstrap.expectancyR.median} upper={model.bootstrap.expectancyR.upper} actual={model.edge.expectancyR} /></div>
-        </DecisionPanel>
-      </section>
-
-      <section>
-        <DecisionSectionTitle info="Separates edge into hit rate, payoff asymmetry, execution timing, and dependence on the largest winning trades.">Edge decomposition</DecisionSectionTitle>
-        <div className="grid gap-3 lg:grid-cols-3">
-          <DecisionPanel className="p-5">
-            <div className="flex items-center justify-between"><h3 className="text-[16px] font-semibold text-white">Hit rate × payoff</h3><Scale size={17} className="text-active-bright" /></div>
-            <p className="mt-5 font-mono text-[28px] font-semibold text-active-bright">{model.decomposition.payoffAsymmetry.toFixed(2)}×</p>
-            <p className="mt-2 text-xs leading-5 text-[#99a1ab]">Average win <span className="font-mono text-profit-bright">{model.edge.averageWinR.toFixed(2)}R</span> versus average loss <span className="font-mono text-loss-bright">{model.edge.averageLossR.toFixed(2)}R</span>.</p>
-          </DecisionPanel>
-          <DecisionPanel className="p-5">
-            <div className="flex items-center justify-between"><h3 className="text-[16px] font-semibold text-white">Timing edge</h3><TrendingUp size={17} className="text-active-bright" /></div>
-            <p className="mt-5 text-[20px] font-semibold text-active-bright">{timingLabel}</p>
-            <p className="mt-2 text-xs leading-5 text-[#99a1ab]">Captures <span className="font-mono text-[#dce1e7]">{percentage(model.decomposition.captureRatio)}</span> of average MFE; average MAE is <span className="font-mono text-[#dce1e7]">{model.decomposition.averageMaeR.toFixed(2)}R</span>.</p>
-          </DecisionPanel>
-          <DecisionPanel className="p-5">
-            <div className="flex items-center justify-between"><h3 className="text-[16px] font-semibold text-white">Profit concentration</h3><FlaskConical size={17} className="text-active-bright" /></div>
-            <p className={`mt-5 font-mono text-[28px] font-semibold ${model.decomposition.concentrationFlag === 'diversified' ? 'text-profit-bright' : 'text-caution-bright'}`}>{model.decomposition.topNConcentrationPercent.toFixed(1)}%</p>
-            <p className="mt-2 text-xs leading-5 text-[#99a1ab]">Top {model.decomposition.topN} wins contribute this share of gross winning R. Status: <span className="font-medium text-[#dce1e7]">{model.decomposition.concentrationFlag}</span>.</p>
-          </DecisionPanel>
-        </div>
-      </section>
-
-      <section>
-        <DecisionSectionTitle info="Compares the first 80% of trades with the latest 20%, then checks rolling windows and a phase-one SL/TP sensitivity proxy.">Walk-forward robustness</DecisionSectionTitle>
-        <DecisionPanel className="p-4 sm:p-6">
-          <div className="grid gap-6 lg:grid-cols-[1fr_1.2fr]">
-            <div>
-              <dl className="grid grid-cols-2 gap-5">
-                <DecisionMetric label="In-sample E[R]" value={`${model.robustness.inSample.expectancyR.toFixed(3)}R`} note={`${model.robustness.inSample.trades} trades`} tone={model.robustness.inSample.expectancyR > 0 ? 'positive' : 'negative'} />
-                <DecisionMetric label="Out-of-sample E[R]" value={`${model.robustness.outOfSample.expectancyR.toFixed(3)}R`} note={`${model.robustness.outOfSample.trades} latest trades`} tone={model.robustness.outOfSample.expectancyR > 0 ? 'positive' : 'negative'} />
-                <DecisionMetric label="OOS retention" value={model.robustness.retentionRatio === null ? '—' : percentage(model.robustness.retentionRatio)} tone={model.robustness.retentionRatio === null ? 'warning' : model.robustness.retentionRatio >= 0.65 ? 'positive' : 'warning'} />
-                <DecisionMetric label="Sensitivity" value={sensitivity ? (sensitivity.shape === 'plateau' ? 'Broad plateau' : 'Knife-edge peak') : 'Unavailable'} tone={sensitivity?.shape === 'plateau' ? 'positive' : 'warning'} />
-              </dl>
-              <p className="mt-5 text-xs leading-5 text-[#858d98]">Parameter sensitivity replays trades over OHLC price bars under the configured intrabar policy.</p>
-            </div>
-            <div className="overflow-x-auto border-t border-[#343940] pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0"><StabilityChart windows={model.robustness.windows} /></div>
-          </div>
-          {sensitivity ? <div className="mt-6 border-t border-[#343940] pt-5"><div className="mb-3 flex items-center justify-between gap-3"><h3 className="text-[15px] font-semibold text-white">SL / TP sensitivity</h3><SignalBadge label={sensitivity.shape === 'plateau' ? 'Stable plateau' : 'Parameter-sensitive'} tone={sensitivity.shape === 'plateau' ? 'positive' : 'warning'} /></div><div className="overflow-x-auto"><div className="grid min-w-[650px] grid-cols-7 gap-1.5">{sensitivity.points.map((point) => <div key={`${point.stopDeltaPercent}-${point.targetDeltaPercent}`} aria-label={`Stop ${point.stopDeltaPercent}%, target ${point.targetDeltaPercent}%: ${point.expectancyR.toFixed(3)}R`} className={`grid h-11 place-items-center rounded-md border font-mono text-[11px] tabular-nums ${sensitivityTone(point.expectancyR, sensitivityMinimum, sensitivityMaximum)}`}>{point.expectancyR.toFixed(2)}R</div>)}</div></div></div> : <p className="mt-6 border-t border-[#343940] pt-4 text-xs text-[#858d98]">Sensitivity requires sufficient initial-risk and market-data coverage.</p>}
-        </DecisionPanel>
-      </section>
-
-      <section>
-        <DecisionSectionTitle info="Sizing uses a binary approximation based on conditional win/loss rates and average payoff magnitudes; it is not exact Kelly for an arbitrary return distribution. Sizing is hidden unless the edge verdict passes every guardrail.">Position sizing</DecisionSectionTitle>
-        <DecisionPanel className="p-5 sm:p-7">
-          <KellyEligibilityStrip report={report} />
-          {model.sizing ? <div className="grid gap-7 lg:grid-cols-[1.2fr_1fr] lg:items-center"><div><div className="flex items-center gap-3"><ShieldCheck size={22} className="text-profit-bright" /><h3 className="text-[20px] font-semibold text-ink">Sizing unlocked by evidence</h3></div><p className="mt-3 max-w-[68ch] text-ui-body leading-6 text-muted">Binary average-payoff Kelly approximation; it is not exact Kelly for arbitrary return distributions. The product cap remains the final guardrail.</p></div><dl className="grid grid-cols-2 gap-5"><DecisionMetric label="Full Kelly approximation" value={percentage(model.sizing.fullKelly)} /><DecisionMetric label="Fractional Kelly" value={percentage(model.sizing.fractionalKelly)} /><DecisionMetric label="Suggested risk / trade" value={percentage(model.sizing.suggestedRiskPerTrade)} tone="positive" /><DecisionMetric label="Risk cap" value={percentage(model.sizing.maxRiskCap)} note={model.sizing.capped ? 'Recommendation capped' : 'Cap not binding'} /></dl></div> : <div className="flex items-start gap-4"><ShieldCheck size={22} className="mt-0.5 text-caution-bright" /><div><h3 className="text-[18px] font-semibold text-ink">Sizing remains locked</h3><p className="mt-2 text-ui-body leading-6 text-muted">Kelly output is withheld until the checks above pass.</p></div></div>}
-        </DecisionPanel>
-      </section>
+      <EvidenceHeader report={report} />
+      <Uncertainty report={report} />
+      <Robustness report={report} />
+      <Decomposition report={report} />
+      <Sizing report={report} />
     </div>
   )
 }

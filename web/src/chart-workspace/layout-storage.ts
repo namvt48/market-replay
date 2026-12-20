@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { stylesSchema } from './drawing-styles'
 import { timeframeSchema } from '../replay/timeframe'
 import { chartPaneSettingsSchema } from '../replay/chart-settings-store'
 import { DEFAULT_MARKET_SESSION, marketSessionSchema } from '../replay/market-session'
@@ -13,7 +14,7 @@ const nodeSchema: z.ZodType<LayoutNode> = z.lazy(() => z.discriminatedUnion('kin
   z.object({ kind: z.literal('split'), id: z.string().min(1), orientation: z.enum(['horizontal', 'vertical']), ratio: z.number().min(0.1).max(0.9), first: nodeSchema, second: nodeSchema }),
 ]))
 const paneStateV4Schema = z.object({ id: z.string(), timeframe: timeframeSchema, settings: chartPaneSettingsSchema })
-const paneStateSchema = paneStateV4Schema.extend({ symbol: z.string().min(1).nullable() })
+const paneStateSchema = paneStateV4Schema.extend({ symbol: z.string().min(1).nullable(), drawingStyles: stylesSchema.optional() })
 
 const chartWorkspaceStateV2Schema = z.object({
   preset: z.enum(['single', '2v', '2h', '3', '4']),
@@ -26,7 +27,9 @@ const chartSyncFlagsV3Schema = z.object({
   crosshair: z.boolean(),
   dateRange: z.boolean(),
 })
-export const chartSyncFlagsSchema = chartSyncFlagsV3Schema.extend({ lockZoom: z.boolean() })
+export const chartSyncFlagsSchema = chartSyncFlagsV3Schema.extend({
+  lockZoom: z.boolean(), drawings: z.boolean().optional(), time: z.boolean().optional(),
+})
 const chartWorkspaceStateV3Schema = chartWorkspaceStateV2Schema.extend({ syncFlags: chartSyncFlagsV3Schema })
 const chartWorkspaceStateV4Schema = chartWorkspaceStateV2Schema.extend({ syncFlags: chartSyncFlagsSchema })
 const chartWorkspaceStateV5Schema = chartWorkspaceStateV4Schema.extend({
@@ -126,12 +129,30 @@ export function parseChartWorkspaceState(value: unknown): ChartWorkspaceState {
   return v2.success ? migrateChartWorkspaceStateV2(v2.data) : migrateLegacyChartWorkspaceState(legacyChartWorkspaceStateSchema.parse(value))
 }
 
+const DARK_THEME_MIGRATION_KEY = 'market-replay:dark-theme-v1'
+const DARK_APPEARANCE = {
+  chartType: 'candles' as const,
+  upColor: '#089981',
+  downColor: '#f23645',
+  wickUpColor: '#089981',
+  wickDownColor: '#f23645',
+  borderUpColor: '#089981',
+  borderDownColor: '#f23645',
+  borderVisible: true,
+  backgroundColor: '#131722',
+  textColor: '#d1d4dc',
+  showGrid: false,
+  verticalGridColor: '#1e222d',
+  horizontalGridColor: '#1e222d',
+  showVolume: false,
+}
+
 export function loadChartLayout(storage: Pick<Storage, 'getItem'> = preferenceStorage): ChartWorkspaceState {
   try {
     const raw = storage.getItem(STORAGE_KEY)
     if (!raw) return createLayoutPreset('single')
     const persisted = persistedChartWorkspaceStateSchema.parse(JSON.parse(raw))
-    const parsed = persisted.version === 1
+    let parsed = persisted.version === 1
       ? migrateLegacyChartWorkspaceState(persisted)
       : persisted.version === 2
         ? migrateChartWorkspaceStateV2(persisted)
@@ -144,6 +165,24 @@ export function loadChartLayout(storage: Pick<Storage, 'getItem'> = preferenceSt
               : parseChartWorkspaceState(persisted)
     const ids = paneIds(parsed.root)
     if (!ids.every((id) => parsed.panes[id]) || !parsed.panes[parsed.activePaneId]) return createLayoutPreset('single')
+    if (storage === preferenceStorage && typeof window !== 'undefined' && window.localStorage.getItem(DARK_THEME_MIGRATION_KEY) !== '1') {
+      const hasLegacyBeige = Object.values(parsed.panes).some((pane) => pane.settings.appearance.backgroundColor.toLowerCase() === '#d4cbbb')
+      if (hasLegacyBeige) {
+        parsed = {
+          ...parsed,
+          panes: Object.fromEntries(
+            Object.entries(parsed.panes).map(([id, pane]) => [
+              id,
+              pane.settings.appearance.backgroundColor.toLowerCase() === '#d4cbbb'
+                ? { ...pane, settings: { ...pane.settings, appearance: { ...pane.settings.appearance, ...DARK_APPEARANCE } } }
+                : pane,
+            ]),
+          ),
+        }
+        persistChartLayout(parsed)
+      }
+      window.localStorage.setItem(DARK_THEME_MIGRATION_KEY, '1')
+    }
     return parsed
   } catch {
     return createLayoutPreset('single')

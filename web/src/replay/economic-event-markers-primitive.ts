@@ -157,7 +157,7 @@ class EconomicEventMarkersRenderer implements IPrimitivePaneRenderer {
       context.save()
       context.textAlign = 'center'
       context.textBaseline = 'middle'
-      context.font = `700 ${7 * vy}px "Roboto Variable", -apple-system, sans-serif`
+      context.font = `700 ${7 * vy}px "Inter Variable", -apple-system, sans-serif`
 
       for (const item of layout) {
         const x = item.x * hx
@@ -221,7 +221,7 @@ class EconomicEventMarkersRenderer implements IPrimitivePaneRenderer {
           context.fillStyle = '#ffffff'
           context.font = `700 ${6 * vy}px "JetBrains Mono Variable", monospace`
           context.fillText(String(item.count), badgeX, badgeY + 0.25 * vy)
-          context.font = `700 ${7 * vy}px "Roboto Variable", -apple-system, sans-serif`
+          context.font = `700 ${7 * vy}px "Inter Variable", -apple-system, sans-serif`
         }
       }
       context.restore()

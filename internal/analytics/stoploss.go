@@ -101,14 +101,14 @@ func simulateStopLossTrade(t simTrade, reductionPercent float64) stopLossOutcome
 		return stopLossOutcome{trade: t, netPnlCents: t.actualNetPnlCents}
 	}
 
-	distanceTicks := int64(math.Round(float64(t.riskTicks) * (1 - reductionPercent/100)))
+	distanceTicks := max(int64(1), int64(math.Round(float64(t.riskTicks)*(1-reductionPercent/100))))
 	simulatedStopTicks := stopPriceTicks(t.side, t.entryPriceTicks, distanceTicks)
 
 	for _, bar := range t.bars {
-		if stopTouched(t.side, bar, simulatedStopTicks) {
+		if net, hit := barrierFill(t, bar, simulatedStopTicks, 0, false); hit {
 			return stopLossOutcome{
 				trade:       t,
-				netPnlCents: simulatedNetPnlCents(t, simulatedStopTicks),
+				netPnlCents: net,
 				stoppedOut:  true,
 			}
 		}

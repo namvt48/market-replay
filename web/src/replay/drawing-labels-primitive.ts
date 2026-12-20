@@ -21,6 +21,7 @@ const DRAWINGS_WITH_INLINE_TEXT = new Set<string>([
   'price-note',
   'callout',
   'comment',
+  'signpost',
 ])
 import { finiteMinMax } from './number-range'
 
@@ -82,6 +83,11 @@ export function drawingPriceLevels(drawing: IDrawing): DrawingPriceLevel[] {
   const appearance = getDrawingAppearance(drawing)
   const workbench = (drawing.options as DrawingWorkbenchOptions).workbench
   if (DRAWINGS_WITH_INLINE_TEXT.has(drawing.type) && workbench?.showPriceLabels === false) return []
+  if (drawing.type === 'long-position' || drawing.type === 'short-position') {
+    if (!appearance.positionPriceLabels) return []
+    const colors = [appearance.strokeColor, appearance.positionStopColor, appearance.positionTargetColor]
+    return uniqueLevels(drawing.anchors.map(({ price }, index) => ({ price, color: colors[index] })))
+  }
   if (drawing.type === 'fib-retracement' && drawing.anchors.length >= 2) {
     const [first, second] = drawing.anchors
     const priceRange = second.price - first.price
@@ -149,6 +155,10 @@ class DrawingLabelsRenderer implements IPrimitivePaneRenderer {
       const paneHeight = bitmapSize.height / verticalPixelRatio
       for (const drawing of this.primitive.drawings()) {
         if (drawing.options.visible === false) continue
+        // Ordinary lines render their own text and need no second pass.
+        const props = (drawing.options as DrawingWorkbenchOptions).workbench
+        if (!props || (!props.showMiddlePoint && props.lineStartStyle !== 'arrow' && props.lineEndStyle !== 'arrow' &&
+            (!props.text?.trim() || DRAWINGS_WITH_INLINE_TEXT.has(drawing.type)))) continue
         const appearance = getDrawingAppearance(drawing)
         const anchorPoints = this.primitive.anchorPoints(drawing)
         const primaryLine = this.primaryLine(drawing, anchorPoints, appearance.extendLeft, appearance.extendRight, paneWidth, paneHeight)
@@ -202,7 +212,7 @@ class DrawingLabelsRenderer implements IPrimitivePaneRenderer {
         const padding = 6 * ratio
 
         context.save()
-        context.font = `${fontStyle}${fontWeight}${fontSize}px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif`
+        context.font = `${fontStyle}${fontWeight}${fontSize}px "Inter Variable", system-ui, sans-serif`
         context.textBaseline = 'middle'
         const textRange = finiteMinMax(lines.map((line) => context.measureText(line).width))
         const textWidth = Math.max(textRange?.max ?? 0, 1)

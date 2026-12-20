@@ -58,13 +58,35 @@ export function chartTimezoneDisplayTimestamp(timestamp: number, timezone: Chart
   return timestamp + chartTimezoneIntlContext(timezone).offsetSeconds
 }
 
+const clockFormats = new Map<string, Intl.DateTimeFormat>()
+
+export function formatAxisDate(timestamp: number, timezone: ChartTimezone, weight: number): string {
+  const { timeZone, offsetSeconds } = chartTimezoneIntlContext(timezone)
+  const key = timeZone + '/axis/' + weight
+  let formatter = clockFormats.get(key)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone, month: 'short', day: 'numeric', year: weight === 0 ? '2-digit' : undefined,
+    })
+    clockFormats.set(key, formatter)
+  }
+  return formatter.format((timestamp + offsetSeconds) * 1000)
+}
+
 export function formatChartTime(timestamp: number, timezone: ChartTimezone, includeDate = true, includeSeconds = false): string {
   const context = chartTimezoneIntlContext(timezone)
   const date = new Date((timestamp + context.offsetSeconds) * 1000)
-  const options: Intl.DateTimeFormatOptions = includeDate
-    ? { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: includeSeconds ? '2-digit' : undefined, hourCycle: 'h23' }
-    : { hour: '2-digit', minute: '2-digit', second: includeSeconds ? '2-digit' : undefined, hourCycle: 'h23' }
-  return new Intl.DateTimeFormat('en-US', { ...options, timeZone: context.timeZone }).format(date)
+  const key = context.timeZone + (includeDate ? '/date' : '/time') + (includeSeconds ? '/s' : '/m')
+  let formatter = clockFormats.get(key)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: context.timeZone, year: includeDate ? 'numeric' : undefined, month: includeDate ? 'short' : undefined,
+      day: includeDate ? '2-digit' : undefined, hour: '2-digit', minute: '2-digit',
+      second: includeSeconds ? '2-digit' : undefined, hourCycle: 'h23',
+    })
+    clockFormats.set(key, formatter)
+  }
+  return formatter.format(date)
 }
 
 export function formatChartDate(timestamp: number, timezone: ChartTimezone): string {

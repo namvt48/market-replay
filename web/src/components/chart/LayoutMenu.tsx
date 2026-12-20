@@ -1,10 +1,12 @@
 import { LayoutDashboard, Minus, Plus, Save, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ChartSyncControls } from '../../chart-workspace/ChartSyncControls'
 import { useChartWorkspace } from '../../chart-workspace/use-chart-workspace'
 import { createPane, LAYOUT_TEMPLATES, paneIds, type LayoutTemplateNode } from '../../chart-workspace/layout-presets'
 import { deleteSavedLayout, loadSavedLayouts, saveNamedLayout, type SavedChartLayout } from '../../chart-workspace/saved-layouts'
 import { useDismissableLayer } from '../../hooks/use-dismissable-layer'
 import { DEFAULT_CHART_PANE_SETTINGS } from '../../replay/chart-settings-store'
+import { intervalLabel } from '../../replay/timeframe-preferences'
 
 interface PreviewRect { x: number; y: number; width: number; height: number }
 
@@ -102,8 +104,9 @@ export function LayoutMenu({ openRequest = 0 }: LayoutMenuProps) {
         <LayoutDashboard size={16} strokeWidth={1.7} />
       </button>
       {open ? (
-        <div role="dialog" aria-label="Chart layouts" className="fixed inset-x-2 top-12 z-[90] max-h-[calc(100dvh-3.5rem)] overflow-y-auto rounded-panel border border-line-strong bg-surface-1 shadow-overlay sm:absolute sm:inset-x-auto sm:right-0 sm:top-10 sm:w-[min(27rem,calc(100vw-1rem))]">
+        <div role="dialog" data-layout-menu="" aria-label="Chart layouts" className="fixed inset-x-2 top-12 z-[90] max-h-[calc(100dvh-3.5rem)] overflow-y-auto rounded-panel border border-line-strong bg-surface-1 shadow-overlay sm:absolute sm:inset-x-auto sm:right-0 sm:top-10 sm:w-[min(27rem,calc(100vw-1rem))]">
           <h2 className="sr-only">Chart layout</h2>
+          <div className="border-b border-line p-3"><ChartSyncControls /></div>
           <div aria-label="Layout presets" className="divide-y divide-line px-2">
             {PRESET_GROUPS.map(({ count, templates }) => (
               <div key={count} role="group" aria-label={`${count} chart layout${count === 1 ? '' : 's'}`} className="flex min-h-10 items-center gap-2 py-1.5">
@@ -139,7 +142,7 @@ export function LayoutMenu({ openRequest = 0 }: LayoutMenuProps) {
                   <li key={layout.id} className="group flex items-center gap-2 px-2 py-1.5 hover:bg-surface-2">
                     <button type="button" onClick={() => { loadLayout(layout.state); setOpen(false) }} className="min-w-0 flex-1 rounded-control px-1 py-1 text-left">
                       <span className="block truncate text-ui-body font-medium text-ink">{layout.name}</span>
-                      <span className="block truncate font-mono text-ui-meta text-dim">{paneIds(layout.state.root).length} charts · {Object.values(layout.state.panes).map((pane) => pane.timeframe).join(' / ')}</span>
+                      <span className="block truncate font-mono text-ui-meta text-dim">{paneIds(layout.state.root).length} charts · {Object.values(layout.state.panes).map((pane) => intervalLabel(pane.timeframe)).join(' / ')}</span>
                     </button>
                     <button type="button" onClick={() => setSaved(deleteSavedLayout(layout.id))} className="grid size-8 shrink-0 place-items-center rounded-control text-dim opacity-60 hover:bg-loss/10 hover:text-loss-bright group-hover:opacity-100" aria-label={`Delete ${layout.name}`}><Trash2 size={13} /></button>
                   </li>

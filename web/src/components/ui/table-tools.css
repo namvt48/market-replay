@@ -1,0 +1,118 @@
+/* Keep native sizing until the first edit. The existing table wrapper remains
+   the scroll container; large reports get the same local scroll as the ledger. */
+.overflow-x-auto:has(> table[data-columns]) {
+  max-block-size: 60dvh;
+  scroll-padding-block-start: var(--ui-panel);
+}
+
+table[data-columns] > thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--color-surface-2);
+}
+
+table[data-columns] > thead > tr > th {
+  position: relative;
+  min-block-size: var(--ui-row);
+  block-size: var(--ui-row);
+  padding-inline-end: max(12px, .75rem);
+  cursor: grab;
+  user-select: none;
+}
+
+table[data-columns] > thead[data-drag=move] th { cursor: grabbing }
+table[data-columns] > thead[data-drag=resize] th { cursor: col-resize }
+table[data-columns] > thead th[data-drop] { box-shadow: inset 0 -2px var(--color-active-bright) }
+
+table[data-columns] .table-tools .column-trigger {
+  position: absolute;
+  inset-inline-start: 4px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  inline-size: var(--ui-icon);
+  min-inline-size: 0;
+  min-block-size: 0;
+  block-size: var(--ui-icon);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-muted);
+}
+
+table[data-columns] .table-tools .column-trigger:is(:hover,:focus-visible,[data-custom=true]) {
+  background: var(--color-surface-3);
+  color: var(--color-active-bright);
+}
+
+.column-grip {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: 10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.column-grip::after {
+  content: '';
+  position: absolute;
+  inset-block: 24%;
+  inset-inline-end: 3px;
+  border-inline-end: 1px solid var(--color-line-strong);
+}
+
+.column-grip:is(:hover,:active)::after { inset-block: 0; border-color: var(--color-active-bright) }
+
+table[data-columns][data-arranged] {
+  display: grid;
+  min-inline-size: 100%;
+  inline-size: max-content;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+table[data-arranged] > colgroup { display: none }
+table[data-arranged] > :is(thead,tbody,tfoot),
+table[data-arranged] > :is(thead,tbody,tfoot) > tr {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  height: auto;
+}
+
+table[data-columns][data-arranged] > :is(thead,tbody,tfoot) > tr > :is(td,th) {
+  grid-row: 1;
+  box-sizing: border-box;
+  align-content: center;
+  min-height: var(--ui-row);
+  block-size: auto;
+  width: auto;
+}
+
+table[data-arranged] > tbody > tr > [colspan] { grid-column: 1 / -1 }
+
+table[data-columns].table-fixed:not([data-arranged]) colgroup col:first-child { width: calc(var(--ui-icon) + 2rem) }
+
+.table-dialog {
+  margin: auto;
+  width: min(30rem, calc(100vw - 2rem));
+  max-height: min(44rem, calc(100dvh - 2rem));
+  padding: 0;
+  border: 0;
+}
+
+.table-dialog[open] { display: flex; flex-direction: column }
+.table-dialog::backdrop { background: var(--ui-overlay) }
+.table-column-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.25rem calc(2 * var(--ui-icon) + 4px);
+  align-items: center;
+  gap: 12px;
+  padding: 6px 16px;
+  overflow-wrap: anywhere;
+}
+
+.table-column-row + .table-column-row { border-block-start: 1px solid var(--color-line) }
+.table-column-row:focus-within { background: var(--color-surface-2) }
+.table-column-row input:focus-visible { outline: 2px solid var(--color-active-bright); outline-offset: 1px }

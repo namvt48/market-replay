@@ -38,6 +38,9 @@ export interface ChartViewportSync {
 }
 
 export interface HistoryUpdateOptions {
+  timeframe?: Timeframe
+  /** Cursor candle when a historical window no longer includes it. */
+  replayTail?: DisplayBar
   preserveViewport?: boolean
   resetView?: boolean
 }
@@ -143,6 +146,8 @@ export interface ChartAdapter {
   setTradeMarkers(markers: TradeMarker[]): void // entry/exit
   setEconomicEventMarkers(markers: EconomicEventMarker[]): void
   setIndicators(results: IndicatorRenderResult[]): void
+  /** Blank stale study output without removing configured study panes. */
+  invalidateIndicatorData?(): void
   setTradeConnections(connections: TradeConnection[]): void
   setOrderLines(lines: OrderLine[]): void
   onOrderLineMove(handler: (id: string, price: number) => void): void

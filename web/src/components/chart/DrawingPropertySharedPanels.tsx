@@ -15,41 +15,54 @@ const VISIBILITY_ROWS: readonly { unit: DrawingVisibilityUnit; label: string; do
   { unit: 'months', label: 'Months', domainMax: 12 },
 ]
 
-const PANEL_INPUT = 'h-9 rounded-control border border-[#4b4d52] bg-[#202020] px-2.5 text-ui-control text-[#d6d6d6] outline-none transition-colors focus:border-active disabled:cursor-not-allowed disabled:text-[#686868]'
+const PANEL_INPUT = 'field-input disabled:cursor-not-allowed disabled:text-dim'
 
 export function DrawingCoordinatesPanel({ drawing, onChange }: DrawingPropertyPanelProps): ReactElement {
   const fieldId = useId()
   const coordinates = drawing.coordinates ?? []
   return (
-    <div className="space-y-4">
-      {coordinates.map((coordinate, index) => (
-        <div key={index} className="grid grid-cols-[6rem_1fr_6.25rem] items-center gap-2">
-          <label htmlFor={`${fieldId}-price-${index}`} className="text-ui-control">#{index + 1} (price, bar)</label>
-          <input
-            id={`${fieldId}-price-${index}`}
-            aria-label={`Point ${index + 1} price`}
-            type="number"
-            step="any"
-            value={coordinate.price}
-            onChange={(event) => onChange({
-              coordinates: coordinates.map((value, coordinateIndex) => coordinateIndex === index ? { ...value, price: Number(event.target.value) } : value),
-            })}
-            className={`${PANEL_INPUT} min-w-0 font-mono`}
-          />
-          <input
-            aria-label={`Point ${index + 1} bar`}
-            type="number"
-            min="0"
-            step="1"
-            value={coordinate.bar}
-            onChange={(event) => onChange({
-              coordinates: coordinates.map((value, coordinateIndex) => coordinateIndex === index ? { ...value, bar: Number(event.target.value) } : value),
-            })}
-            className={`${PANEL_INPUT} min-w-0 font-mono`}
-          />
-        </div>
-      ))}
-      {coordinates.length === 0 ? <p className="text-ui-body text-[#8e8e8e]">Coordinates become available after the drawing is placed.</p> : null}
+    <div className="space-y-3">
+      {coordinates.map((coordinate, index) => {
+        const priceError = !Number.isFinite(coordinate.price)
+        const barError = !Number.isSafeInteger(coordinate.bar) || coordinate.bar < 0 ||
+          (drawing.lastBarIndex !== undefined && coordinate.bar > drawing.lastBarIndex)
+        const change = (patch: Partial<typeof coordinate>) => onChange({
+          coordinates: coordinates.map((item, n) => n === index ? { ...item, ...patch } : item),
+        })
+        return (
+          <div key={index} className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-center gap-x-2 gap-y-1.5">
+            <label htmlFor={`${fieldId}-price-${index}`} className="col-span-2 text-ui-control text-muted">#{index + 1} (price, bar)</label>
+            <input
+              id={`${fieldId}-price-${index}`}
+              aria-label={`Point ${index + 1} price`}
+              aria-invalid={priceError}
+              type="number"
+              step="any"
+              value={priceError ? '' : coordinate.price}
+              onChange={(event) => change({ price: event.currentTarget.valueAsNumber })}
+              className={`${PANEL_INPUT} min-w-0 w-full px-2 font-mono tabular-nums aria-invalid:border-loss`}
+            />
+            <input
+              aria-label={`Point ${index + 1} bar`}
+              aria-invalid={barError}
+              type="number"
+              min="0"
+              max={drawing.lastBarIndex}
+              step="1"
+              value={Number.isFinite(coordinate.bar) ? coordinate.bar : ''}
+              onChange={(event) => change({ bar: event.currentTarget.valueAsNumber })}
+              className={`${PANEL_INPUT} min-w-0 w-full px-2 font-mono tabular-nums aria-invalid:border-loss`}
+            />
+            {priceError || barError ? (
+              <span role="alert" className="col-span-2 text-ui-meta text-loss-bright">
+                {priceError ? 'Enter a price.' : 'Enter a whole bar number starting at 0.'}
+                {barError && drawing.lastBarIndex !== undefined ? ` (0–${drawing.lastBarIndex})` : null}
+              </span>
+            ) : null}
+          </div>
+        )
+      })}
+      {coordinates.length === 0 ? <p className="text-ui-body text-muted">Coordinates become available after the drawing is placed.</p> : null}
     </div>
   )
 }
@@ -66,7 +79,7 @@ export function DrawingVisibilityPanel({ drawing, onChange }: DrawingPropertyPan
                 type="checkbox"
                 checked={rule.enabled}
                 onChange={(event) => onChange({ visibility: { ...drawing.visibility, [unit]: { ...rule, enabled: event.target.checked } } })}
-                className="size-[18px] accent-white"
+                className="size-[18px] accent-active"
               />
               {label}
             </label>

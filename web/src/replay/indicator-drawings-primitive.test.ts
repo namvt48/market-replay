@@ -239,4 +239,37 @@ describe('IndicatorDrawingsPrimitive', () => {
     expect(context.strokeRect).not.toHaveBeenCalled()
     expect(priceToCoordinate).not.toHaveBeenCalled()
   })
+
+  it('paints a source overlay in CSS pixels even when its placeholder anchors are outside history', () => {
+    const primitive = new IndicatorDrawingsPrimitive()
+    primitive.attached({
+      chart: { timeScale: () => ({ options: () => ({ barSpacing: 10 }),
+        getVisibleRange: () => ({ from: 100, to: 101 }), timeToCoordinate: (t: number) => 10 + 10 * (t - 100) }) },
+      series: { priceToCoordinate: (p: number) => 50 - p }, requestUpdate: vi.fn(),
+    } as never)
+    const range = { id: 'IXR_TIMEWIN', times: [100, 101], o: { lineWidth: 1, textSize: 11 },
+      state: [{ i0: 0, i1: 1, top: 20, off: 2, txt: '09:30-10:00' }] }
+    primitive.setDraws([{ id: 1, kind: 'screenText', t0: 0, y0: NaN, style: { tvRange: range } }])
+    const context = { save: vi.fn(), restore: vi.fn(), scale: vi.fn(), beginPath: vi.fn(),
+      stroke: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), fillText: vi.fn() }
+    primitive.paneViews()[1]!.renderer()!.draw({ useBitmapCoordinateSpace: (f: (scope: unknown) => void) => f({
+      context, horizontalPixelRatio: 2, verticalPixelRatio: 3, bitmapSize: { width: 200, height: 180 },
+    }) } as never)
+    expect(context.scale).toHaveBeenCalledWith(2, 3)
+    expect(context.moveTo).toHaveBeenCalledWith(5, 28.5)
+    expect(context.lineTo).toHaveBeenCalledWith(25, 28.5)
+    expect(context.fillText).toHaveBeenCalledWith('9:30 - 10:00', 25, 25.5)
+  })
+
+  it('keeps right-edge labels clear of both profile strips even if they paint after the label', () => {
+    const primitive = new IndicatorDrawingsPrimitive()
+    primitive.attached({ chart: { timeScale: () => ({ options: () => ({ barSpacing: 10 }), getVisibleRange: () => null }) }, requestUpdate: vi.fn() } as never)
+    primitive.setDraws([92, 132].map((width, id) => ({ id, kind: 'screenText', t0: 0, y0: 0, style: { tvGutter: { side: 'right', width } } })))
+    const canvas = primitive.canvas({} as CanvasRenderingContext2D, 800, 400)!
+    expect(canvas.reserveGutter('right', 0)).toBe(224)
+    expect(canvas.reserveGutter('right', 92)).toBe(0)
+    expect(canvas.reserveGutter('right', 132)).toBe(92)
+    expect(canvas.reserveGutter('right', 0)).toBe(224)
+    expect(canvas.reserveGutter('left', 0)).toBe(0)
+  })
 })

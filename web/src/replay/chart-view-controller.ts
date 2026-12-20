@@ -5,6 +5,7 @@ import type { ChartAdapter, ChartCrosshairSync, ChartViewportSync, DisplayBar, E
 import type { ChartPaneSettings } from './chart-settings-store'
 import type { HoverBarStore } from './hover-bar-store'
 import { isRegularTradingHours, marketSessionIncludes, nextRegularTradingTimestamp, type MarketSession } from './market-session'
+import { recordChartUpdate } from './performance-monitor'
 import { parseTimeframe, timeframeSeconds } from './timeframe'
 import { MAX_VIEWPORT_DISPLAY_BARS } from './viewport-data'
 
@@ -21,6 +22,11 @@ function rawBarsSupportTimeframe(raw: readonly Bar1m[], timeframe: Timeframe): b
     if (minimumSpacing <= timeframeSeconds(timeframe)) return true
   }
   return false
+}
+
+export interface CursorChartHistory {
+  bars: DisplayBar[]
+  throughTs: number
 }
 
 export interface ChartViewControllerOptions {
@@ -44,6 +50,10 @@ export class ChartViewController {
   private marketSession: MarketSession
   private aggregator: DisplayAggregator | null = null
   private displayHistory: DisplayBar[] = []
+  historyRevision = 0
+  private replayTail: DisplayBar | undefined
+  historyStart: number | undefined
+  private savedTail?: DisplayBar[]
   private spacerThroughTime = 0
   private spacerInterval = 0
   private initialized = false
@@ -83,37 +93,87 @@ export class ChartViewController {
 
   isInitialized(): boolean { return this.initialized }
 
-  rebuild(raw: Bar1m[], symbol: SymbolMeta, preserveViewport = false, displayBars?: DisplayBar[]): void {
+  markHistoryStart(time: number): void {
+    this.historyStart = time
+    this.element.dataset.historyStart = String(time)
+    if (this.adapter.visibleRange().from <= time) this.element.dataset.boundary = 'Start of available history'
+  }
+
+  atReplayEdge(anchor: number): boolean {
+    return this.replayTail !== undefined && anchor >= this.replayTail.time
+  }
+
+  rebuild(raw: Bar1m[], symbol: SymbolMeta, preserveViewport = false, page?: CursorChartHistory): void {
+    const previous = preserveViewport && !page && this.currentSymbol === symbol ? this.displayHistory : undefined
+    this.historyStart = undefined
+    this.savedTail = undefined
+    delete this.element.dataset.historyStart
     this.pendingRawBars = []
-    const history = buildDisplayHistory(raw, this.timeframe, symbol, symbol.tickSize, this.marketSession)
-    const remoteHistory = this.sessionSafeDisplayBars(displayBars, symbol)
-    const rawSupported = rawBarsSupportTimeframe(raw, this.timeframe)
-    if (remoteHistory && remoteHistory.length > 0) {
-      this.displayHistory = remoteHistory
+    const remote = this.sessionSafeDisplayBars(page?.bars, symbol)
+    const rawSupported = Boolean(symbol.ranges['5s'] && raw.length) || rawBarsSupportTimeframe(raw, this.timeframe)
+    if (page && remote?.length) {
+      // The first local bar may be halfway through this display candle. Keep
+      // the server's OHLCV prefix; append only raw bars past its inclusive cut.
+      const aggregator = new DisplayAggregator(this.timeframe, symbol, symbol.tickSize, this.marketSession, remote.at(-1))
+      this.displayHistory = [...remote]
+      this.aggregator = rawSupported ? aggregator : null
+      let index = raw.length
+      while (index && raw[index - 1].ts > page.throughTs) index--
+      for (; rawSupported && index < raw.length; index++) {
+        if (!marketSessionIncludes(raw[index].ts, this.marketSession, symbol)) continue
+        const { forming } = aggregator.push(raw[index])
+        if (this.displayHistory.at(-1)?.time === forming.time) this.displayHistory[this.displayHistory.length - 1] = forming
+        else this.displayHistory.push(forming)
+      }
     } else if (rawSupported) {
+      const history = buildDisplayHistory(raw, this.timeframe, symbol, symbol.tickSize, this.marketSession)
       this.displayHistory = history.bars
+      this.aggregator = history.aggregator
+      // A local rewind can discard days of closed candles. Retain only a
+      // contiguous prefix strictly before the newly aggregated window.
+      if (previous && history.bars.length) {
+        const overlap = previous.findIndex(bar => bar.time === history.bars[0].time)
+        if (overlap > 0) {
+          const start = Math.max(0, overlap + history.bars.length - MAX_VIEWPORT_DISPLAY_BARS)
+          // Only a later bucket proves that the first one was closed.
+          const end = history.bars.length > 1 ? overlap + 1 : overlap
+          this.displayHistory = previous.slice(start, end).concat(history.bars.slice(end - overlap))
+        }
+      }
+    } else {
+      this.aggregator = null
     }
     // Otherwise the raw feed is coarser than this seconds pane. Keep the
     // existing remote history rather than mislabel a whole minute as 5s.
+    this.replayTail = this.displayHistory.at(-1)
     this.publishHistory({ preserveViewport, resetView: !preserveViewport })
     this.syncSpacerTimes(true)
-    // A 5s canonical replay source can drive 5s/15s/30s panes directly.
-    // A 1m source leaves this null and relies on the bounded server page.
-    this.aggregator = rawSupported ? history.aggregator : null
   }
 
   mergeViewportPage(page: DisplayBar[], direction: ViewportDirection): void {
     const symbol = this.currentSymbol
     const safePage = symbol ? this.sessionSafeDisplayBars(page, symbol) ?? [] : page
-    const byTime = new Map(this.displayHistory.map((bar) => [bar.time, bar]))
-    for (const bar of safePage) if (!byTime.has(bar.time)) byTime.set(bar.time, bar)
-    const merged = [...byTime.values()].sort((left, right) => left.time - right.time)
-    if (merged.length <= MAX_VIEWPORT_DISPLAY_BARS) this.displayHistory = merged
-    else if (direction === 'after') this.displayHistory = merged.slice(-MAX_VIEWPORT_DISPLAY_BARS)
-    else this.displayHistory = merged.slice(0, MAX_VIEWPORT_DISPLAY_BARS)
-    this.publishHistory({ preserveViewport: true })
-    this.syncSpacerTimes()
-    this.publishEconomicEventMarkers()
+    const first = this.displayHistory[0]?.time ?? Infinity
+    const last = this.displayHistory.at(-1)?.time ?? -Infinity
+    // The endpoint includes the anchor. Keep local forming candles and never
+    // sort/copy the entire window into a Map for a contiguous prepend.
+    if (direction === 'before') {
+      const prefix = safePage.filter(bar => bar.time < first)
+      if (!this.savedTail && this.displayHistory.length + prefix.length > MAX_VIEWPORT_DISPLAY_BARS) {
+        this.savedTail = this.displayHistory
+      }
+      this.displayHistory = prefix.concat(this.displayHistory).slice(0, MAX_VIEWPORT_DISPLAY_BARS)
+    } else {
+      const suffix = safePage.filter(bar => bar.time > last)
+      const tail = this.replayTail
+      if (tail && suffix.at(-1)?.time === tail.time) {
+        suffix[suffix.length - 1] = tail
+        this.savedTail = undefined
+      }
+      this.displayHistory = this.displayHistory.concat(suffix).slice(-MAX_VIEWPORT_DISPLAY_BARS)
+    }
+    this.publishHistory(this.savedTail ? { preserveViewport: true, replayTail: this.replayTail } : { preserveViewport: true })
+    this.syncSpacerTimes(true)
   }
 
   /**
@@ -124,11 +184,29 @@ export class ChartViewController {
    * seek, timeframe switch, viewport page — never per frame.
    */
   private publishHistory(options: HistoryUpdateOptions): void {
-    this.adapter.setHistory([...this.displayHistory], options)
+    this.historyRevision++
+    const start = performance.now()
+    this.adapter.setHistory([...this.displayHistory], { ...options, timeframe: this.timeframe })
+    recordChartUpdate(performance.now() - start)
+  }
+
+  needsCursorHistory(pageSize: number): boolean {
+    return this.displayHistory.length < pageSize || timeframeSeconds(this.timeframe) >= 3600
+  }
+
+  private restoreTail(): void {
+    if (!this.savedTail) return
+    this.displayHistory = this.savedTail
+    this.savedTail = undefined
+    this.publishHistory({ resetView: true })
+    this.syncSpacerTimes(true)
   }
 
   pushRawBars(rawBars: Bar1m[]): void {
     if (!this.aggregator) return
+    // Republish only after folding the first resumed batch. Otherwise LWC
+    // would scroll an old logical range before its deferred reset is applied.
+    const restoring = Boolean(this.savedTail)
     const previousTailTime = this.displayHistory.at(-1)?.time
     const batch = this.pendingRawBars.length > 0 ? [...this.pendingRawBars, ...rawBars] : rawBars
     this.pendingRawBars = []
@@ -149,7 +227,12 @@ export class ChartViewController {
       else displayBars.push(result.forming)
     }
     if (displayBars.length === 0) return
+    if (this.savedTail) {
+      this.displayHistory = this.savedTail
+      this.savedTail = undefined
+    }
 
+    this.replayTail = displayBars.at(-1)
     // Replay only ever advances forward in time, so displayBars is always
     // at-or-after the current tail (either updating the still-forming
     // bucket or appending new ones after it) — a plain array copy +
@@ -186,7 +269,14 @@ export class ChartViewController {
       for (const bar of displayBars) byTime.set(bar.time, bar)
       this.displayHistory = [...byTime.values()].sort((left, right) => left.time - right.time).slice(-MAX_VIEWPORT_DISPLAY_BARS)
     }
+    if (restoring) {
+      this.publishHistory({ resetView: true })
+      this.syncSpacerTimes(true)
+      return
+    }
+    const start = performance.now()
     this.adapter.pushBars(displayBars)
+    recordChartUpdate(performance.now() - start)
     // A replay jump can consume reserved blanks; rebase them so only right-side whitespace remains.
     if (this.displayHistory.at(-1)?.time !== previousTailTime) this.syncSpacerTimes(crossedDisplayGap)
   }
@@ -194,16 +284,16 @@ export class ChartViewController {
   queueRawBars(rawBars: Bar1m[]): void { this.pendingRawBars.push(...rawBars) }
   flushRawBars(): void { if (this.pendingRawBars.length > 0) this.pushRawBars([]) }
 
-  async changeTimeframe(timeframe: Timeframe, symbol: SymbolMeta, raw: Bar1m[], displayBars?: DisplayBar[]): Promise<void> {
+  async changeTimeframe(timeframe: Timeframe, symbol: SymbolMeta, raw: Bar1m[], page?: CursorChartHistory): Promise<void> {
     this.timeframe = timeframe
     if (!this.initialized) await this.initialize(symbol)
-    this.rebuild(raw, symbol, false, displayBars)
+    this.rebuild(raw, symbol, false, page)
   }
 
-  changeSymbol(symbol: SymbolMeta, raw: Bar1m[], displayBars?: DisplayBar[], followsReplaySymbol = false): void {
+  changeSymbol(symbol: SymbolMeta, raw: Bar1m[], page?: CursorChartHistory, followsReplaySymbol = false): void {
     this.followsReplay = followsReplaySymbol
     this.adapter.setSymbol(symbol)
-    this.rebuild(raw, symbol, false, displayBars)
+    this.rebuild(raw, symbol, false, page)
   }
 
   symbol(): SymbolMeta | null { return this.currentSymbol }
@@ -261,6 +351,11 @@ export class ChartViewController {
 
   syncIndicators(results: IndicatorRenderResult[]): void { this.adapter.setIndicators(results) }
 
+  invalidateIndicatorData(): void {
+    if (this.adapter.invalidateIndicatorData) this.adapter.invalidateIndicatorData()
+    else this.adapter.setIndicators([])
+  }
+
   private publishSpacerTimes(): void {
     const historyTail = this.displayHistory.at(-1)?.time ?? 0
     const distantEvents = this.economicEventMarkers
@@ -317,8 +412,14 @@ export class ChartViewController {
     return this.displayHistory[Math.max(0, low - 1)]?.time ?? timestamp
   }
 
-  resetView(): void { this.adapter.resetView() }
-  focusTime(timestamp: number): void { this.adapter.focusTime(timestamp) }
+  resetView(): void {
+    if (this.savedTail) this.restoreTail()
+    else this.adapter.resetView()
+  }
+  focusTime(timestamp: number): void {
+    if (this.savedTail && timestamp > (this.displayHistory.at(-1)?.time ?? 0)) this.restoreTail()
+    this.adapter.focusTime(timestamp)
+  }
   setCrosshairSync(state: ChartCrosshairSync | null): void {
     if (!state || this.displayHistory.length === 0) {
       this.adapter.setCrosshairSync(state)

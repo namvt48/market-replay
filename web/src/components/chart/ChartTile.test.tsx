@@ -67,9 +67,11 @@ describe('ChartTile chart shell', () => {
 
     const activeChart = screen.getByRole('region', { name: '1m market chart, active' })
     expect(activeChart).toHaveAttribute('data-active-chart', 'true')
+    expect(activeChart.querySelector('[data-active-chart-outline]')).toBeNull()
+    rerender(<ChartTile {...props} removable active />)
     expect(activeChart.querySelector('[data-active-chart-outline]')).toHaveClass('border-active/80')
 
-    rerender(<ChartTile {...props} active={false} />)
+    rerender(<ChartTile {...props} removable active={false} />)
 
     const inactiveChart = screen.getByRole('region', { name: '1m market chart' })
     expect(inactiveChart).toHaveAttribute('data-active-chart', 'false')
@@ -122,22 +124,20 @@ describe('ChartTile chart shell', () => {
     expect(onPopOut).toHaveBeenCalledOnce()
   })
 
-  it('emphasizes chart identity while keeping pane actions compact', () => {
+  it('emphasizes chart identity while keeping pane actions compact', async () => {
     render(<ChartTile pane={pane} active removable maximized={false} onActivate={() => undefined} onToggleMaximize={() => undefined} onRemove={() => undefined} onSymbolChange={() => undefined} onTimeframeChange={() => undefined} onSettingsChange={() => undefined} onPopOut={() => undefined} />)
 
     const identity = screen.getByRole('button', { name: 'NQ 1m chart symbol and timeframe' })
-    expect(identity.querySelectorAll('svg')).toHaveLength(1)
-    expect(identity.querySelector('svg')).toHaveAttribute('width', '12')
+    expect(identity).toHaveTextContent('NQ')
+    expect(identity).toHaveTextContent('1m')
+    expect(identity).toHaveAttribute('aria-haspopup', 'dialog')
 
-    const actions = [
-      screen.getByRole('button', { name: 'Open 1m chart in new window' }),
-      screen.getByRole('button', { name: 'Maximize 1m chart' }),
-      screen.getByRole('button', { name: 'Chart settings for 1m' }),
-      screen.getByRole('button', { name: 'Remove 1m chart' }),
-    ]
-    for (const action of actions) {
-      expect(action).toHaveClass('chart-action-button')
-      expect(action.querySelector('svg')).toHaveAttribute('width', '14')
+    const more = screen.getByRole('button', { name: 'More chart actions' })
+    expect(screen.getByRole('button', { name: 'Maximize 1m chart' })).toHaveClass('chart-action-button')
+    expect(screen.queryByRole('button', { name: 'Chart settings for 1m' })).not.toBeInTheDocument()
+    await userEvent.click(more)
+    for (const name of ['Chart settings for 1m', 'Open 1m chart in new window', 'Remove 1m chart']) {
+      expect(screen.getByRole('button', { name })).toBeVisible()
     }
   })
 

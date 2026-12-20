@@ -118,8 +118,8 @@ function FibonacciProperties({ drawing, activeTab, onChange }: FibonacciProperti
       {activeTab === 'line' ? <section aria-labelledby="fibonacci-lines-heading">
         <h3 id="fibonacci-lines-heading" className="mb-2 text-ui-meta font-semibold text-muted">LINE</h3>
         <div className="grid grid-cols-2 gap-2">
-          <label className="field-label">Line style<select value={drawing.borderStyle} onChange={(event) => onChange({ borderStyle: parseBorderStyle(event.target.value) })} className="field-input h-9"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
-          <label className="field-label">Thickness (px)<input type="number" min="1" max="8" value={drawing.lineWidth} onChange={(event) => onChange({ lineWidth: Number(event.target.value) })} className="field-input h-9" /></label>
+          <label className="field-label">Line style<select value={drawing.borderStyle} onChange={(event) => onChange({ borderStyle: parseBorderStyle(event.target.value) })} className="field-input"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
+          <label className="field-label">Thickness (px)<input type="number" min="1" max="8" value={drawing.lineWidth} onChange={(event) => onChange({ lineWidth: Number(event.target.value) })} className="field-input" /></label>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 rounded-control border border-line bg-surface-0 px-3 py-2.5" role="group" aria-label="Fibonacci line options">
           <label className="flex min-h-7 cursor-pointer items-center gap-2 text-ui-body text-ink"><input type="checkbox" checked={drawing.fibonacciExtend} onChange={(event) => onChange({ fibonacciExtend: event.target.checked })} className="size-4 accent-active" />Extend lines</label>
@@ -136,7 +136,7 @@ function FibonacciProperties({ drawing, activeTab, onChange }: FibonacciProperti
         <div className="divide-y divide-line rounded-control border border-line bg-surface-0">
           {drawing.fibonacciLevels.map((level, index) => (
             <div key={index} className="grid min-h-10 grid-cols-[2.25rem_1fr_3rem] items-center gap-2 px-1.5">
-              <label className="grid h-9 place-items-center" title={`Show level ${index + 1}`}>
+              <label className="grid h-(--ui-input) place-items-center" title={`Show level ${index + 1}`}>
                 <input type="checkbox" checked={level.visible} onChange={(event) => updateLevel(index, { visible: event.target.checked })} className="size-4 accent-active" aria-label={`Show level ${index + 1}`} />
               </label>
               <input type="number" step="any" value={level.value} onChange={(event) => updateLevel(index, { value: Number(event.target.value) })} className="field-input h-8 min-h-8 w-full px-2" aria-label={`Level ${index + 1} value`} />
@@ -152,7 +152,7 @@ function FibonacciProperties({ drawing, activeTab, onChange }: FibonacciProperti
           <div className="grid grid-cols-[7rem_1fr] items-center gap-2 py-2.5">
             <span className="text-ui-body text-muted">Background</span>
             <div className="grid min-w-0 grid-cols-[2.75rem_1fr_2.5rem] items-center gap-2">
-              <input type="color" value={drawing.fillColor} onChange={(event) => onChange({ fillColor: event.target.value.toLowerCase() })} className="h-9 w-11 cursor-pointer rounded-control border border-line bg-surface-2 p-1" aria-label="Fibonacci background color" />
+              <input type="color" value={drawing.fillColor} onChange={(event) => onChange({ fillColor: event.target.value.toLowerCase() })} className="h-(--ui-input) w-11 cursor-pointer rounded-control border border-line bg-surface-2 p-1" aria-label="Fibonacci background color" />
               <input type="range" min="0" max="100" value={Math.round(drawing.fillOpacity * 100)} onChange={(event) => onChange({ fillOpacity: Number(event.target.value) / 100 })} className="h-4 min-w-0 accent-active" aria-label="Fibonacci background opacity" />
               <span className="text-right font-mono text-ui-meta text-ink">{Math.round(drawing.fillOpacity * 100)}%</span>
             </div>
@@ -163,30 +163,30 @@ function FibonacciProperties({ drawing, activeTab, onChange }: FibonacciProperti
 
           <div className="grid min-h-12 grid-cols-[7rem_1fr] items-center gap-2 py-2">
             <label className="flex cursor-pointer items-center gap-2 text-ui-body text-ink"><input type="checkbox" checked={drawing.fibonacciLevelLabels} onChange={(event) => onChange({ fibonacciLevelLabels: event.target.checked })} className="size-4 accent-active" />Levels</label>
-            <select aria-label="Level label format" value={drawing.fibonacciLevelFormat} onChange={(event) => onChange({ fibonacciLevelFormat: parseFibonacciLevelFormat(event.target.value) })} className="field-input h-9"><option value="values">Values</option><option value="percents">Percents</option></select>
+            <select aria-label="Level label format" value={drawing.fibonacciLevelFormat} onChange={(event) => onChange({ fibonacciLevelFormat: parseFibonacciLevelFormat(event.target.value) })} className="field-input"><option value="values">Values</option><option value="percents">Percents</option></select>
           </div>
 
           <div className="grid min-h-12 grid-cols-[7rem_1fr] items-center gap-2 py-2">
             <span className="text-ui-body text-muted">Labels</span>
             <div className="grid grid-cols-2 gap-2">
-              <select aria-label="Label horizontal position" value={drawing.fibonacciLabelPosition} onChange={(event) => onChange({ fibonacciLabelPosition: parseFibonacciLabelPosition(event.target.value) })} className="field-input h-9"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select>
-              <select aria-label="Label vertical position" value={drawing.fibonacciLabelVerticalPosition} onChange={(event) => onChange({ fibonacciLabelVerticalPosition: parseFibonacciLabelVerticalPosition(event.target.value) })} className="field-input h-9"><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select>
+              <select aria-label="Label horizontal position" value={drawing.fibonacciLabelPosition} onChange={(event) => onChange({ fibonacciLabelPosition: parseFibonacciLabelPosition(event.target.value) })} className="field-input"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select>
+              <select aria-label="Label vertical position" value={drawing.fibonacciLabelVerticalPosition} onChange={(event) => onChange({ fibonacciLabelVerticalPosition: parseFibonacciLabelVerticalPosition(event.target.value) })} className="field-input"><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select>
             </div>
           </div>
 
           <div className="grid min-h-12 grid-cols-[7rem_1fr] items-center gap-2 py-2">
             <label className="flex cursor-pointer items-center gap-2 text-ui-body text-ink"><input type="checkbox" checked={drawing.fibonacciTextVisible} onChange={(event) => onChange({ fibonacciTextVisible: event.target.checked })} className="size-4 accent-active" />Text</label>
             <div className="grid grid-cols-2 gap-2">
-              <select aria-label="Text horizontal position" value={drawing.horizontalAlign} onChange={(event) => onChange({ horizontalAlign: parseHorizontalAlign(event.target.value) })} className="field-input h-9"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select>
-              <select aria-label="Text vertical position" value={drawing.verticalAlign} onChange={(event) => onChange({ verticalAlign: parseVerticalAlign(event.target.value) })} className="field-input h-9"><option value="top">Top</option><option value="inside">Middle</option><option value="bottom">Bottom</option></select>
+              <select aria-label="Text horizontal position" value={drawing.horizontalAlign} onChange={(event) => onChange({ horizontalAlign: parseHorizontalAlign(event.target.value) })} className="field-input"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select>
+              <select aria-label="Text vertical position" value={drawing.verticalAlign} onChange={(event) => onChange({ verticalAlign: parseVerticalAlign(event.target.value) })} className="field-input"><option value="top">Top</option><option value="inside">Middle</option><option value="bottom">Bottom</option></select>
             </div>
           </div>
 
           {drawing.fibonacciTextVisible ? <label className="field-label py-2">Text content<textarea rows={2} value={drawing.text} onChange={(event) => onChange({ text: event.target.value })} placeholder="Add text to this Fibonacci drawing" className="field-input min-h-16 resize-y py-2 leading-relaxed" /></label> : null}
 
           <div className="grid min-h-12 grid-cols-2 gap-2 py-2">
-            <label className="field-label">Font size<input aria-label="Fibonacci font size" type="number" min="9" max="32" value={drawing.fontSize} onChange={(event) => onChange({ fontSize: Number(event.target.value) })} className="field-input h-9" /></label>
-            <label className="field-label">Decimals<input aria-label="Fibonacci decimals" type="number" min="0" max="8" value={drawing.fibonacciLevelDecimals} onChange={(event) => onChange({ fibonacciLevelDecimals: Number(event.target.value) })} className="field-input h-9" /></label>
+            <label className="field-label">Font size<input aria-label="Fibonacci font size" type="number" min="9" max="32" value={drawing.fontSize} onChange={(event) => onChange({ fontSize: Number(event.target.value) })} className="field-input" /></label>
+            <label className="field-label">Decimals<input aria-label="Fibonacci decimals" type="number" min="0" max="8" value={drawing.fibonacciLevelDecimals} onChange={(event) => onChange({ fibonacciLevelDecimals: Number(event.target.value) })} className="field-input" /></label>
           </div>
         </div>
       </section> : null}
@@ -247,7 +247,7 @@ export function DrawingInspector({
   }
 
   return (
-    <aside className="flex h-full max-h-full flex-col overflow-hidden rounded-panel border border-line-strong bg-surface-1 shadow-overlay sm:h-auto sm:max-h-[min(34rem,calc(100dvh-1rem))]" aria-label={`Edit ${drawing.type} drawing`}>
+    <aside data-drawing-inspector="" onKeyDown={event => { if (event.key === 'Escape') onClose() }} className="flex h-full max-h-full flex-col overflow-hidden rounded-panel border border-line-strong bg-surface-1 shadow-overlay sm:h-auto sm:max-h-[min(34rem,calc(100dvh-1rem))]" aria-label={`Edit ${drawing.type} drawing`}>
       <header className="flex h-11 shrink-0 items-center justify-between border-b border-line bg-surface-1 pl-1 pr-2">
         {onMovePointerDown ? (
           <button
@@ -264,12 +264,12 @@ export function DrawingInspector({
             className={`flex h-full min-w-0 flex-1 touch-none items-center gap-1.5 px-2 text-left ${moving ? 'cursor-grabbing' : 'cursor-grab'}`}
             title="Drag to move · arrow keys move by 1px · Shift + arrow moves by 10px"
           >
-            <GripVertical aria-hidden="true" className="shrink-0 text-dim" size={14} strokeWidth={1.75} />
-            <span className="min-w-0"><strong className="block truncate text-ui-body text-ink">Drawing properties</strong><span className="block truncate font-mono text-ui-meta text-dim">{drawing.type}</span></span>
+            <GripVertical aria-hidden="true" className="shrink-0 text-dim" size={20} strokeWidth={1.75} />
+            <span className="min-w-0"><strong className="block truncate text-ui-body text-ink">Drawing properties</strong><span className="block truncate text-ui-meta text-dim">{drawing.type}</span></span>
           </button>
-        ) : <div className="min-w-0 px-2"><strong className="block truncate text-ui-body text-ink">Drawing properties</strong><span className="block font-mono text-ui-meta text-dim">{drawing.type}</span></div>}
+        ) : <div className="min-w-0 px-2"><strong className="block truncate text-ui-body text-ink">Drawing properties</strong><span className="block text-ui-meta text-dim">{drawing.type}</span></div>}
         <span id={`${tabsetId}-move-help`} className="sr-only">Drag to move this panel within the chart workspace. Use arrow keys for precise movement; hold Shift to move faster.</span>
-        <button type="button" onClick={onClose} className="tool-button" aria-label="Close drawing properties"><X size={15} /></button>
+        <button type="button" onClick={onClose} className="tool-button" aria-label="Close drawing properties"><X size={20} /></button>
       </header>
 
       <div role="tablist" aria-label="Drawing property sections" onKeyDown={moveTabFocus} className="grid shrink-0 grid-flow-col auto-cols-fr overflow-x-auto border-b border-line bg-surface-0 px-1.5 pt-1.5">
@@ -281,6 +281,7 @@ export function DrawingInspector({
               id={`${tabsetId}-${tab.id}-tab`}
               type="button"
               role="tab"
+              autoFocus={selected}
               aria-selected={selected}
               aria-controls={`${tabsetId}-panel`}
               tabIndex={selected ? 0 : -1}
@@ -297,16 +298,16 @@ export function DrawingInspector({
         {resolvedActiveTab === 'templates' ? <section aria-labelledby="drawing-template-heading">
           <h3 id="drawing-template-heading" className="mb-2 text-ui-meta font-semibold text-muted">TEMPLATES · {drawing.type}</h3>
           <div className="grid grid-cols-[1fr_auto_auto] gap-1.5">
-            <select value={selectedTemplateId} onChange={(event) => setSelectedTemplateId(event.target.value)} className="field-input h-9 min-w-0" aria-label="Drawing template">
+            <select value={selectedTemplateId} onChange={(event) => setSelectedTemplateId(event.target.value)} className="field-input min-w-0" aria-label="Drawing template">
               <option value="">Select template</option>
               {matchingTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
             </select>
             <button type="button" disabled={!selectedTemplate} onClick={() => { if (selectedTemplate) onApplyTemplate(selectedTemplate) }} className="secondary-button px-2 disabled:opacity-35">Apply</button>
-            <button type="button" disabled={!selectedTemplate} onClick={() => { if (selectedTemplate) onDeleteTemplate(selectedTemplate.id) }} className="secondary-button px-2 text-loss-bright disabled:opacity-35" aria-label="Delete selected template"><Trash2 size={13} /></button>
+            <button type="button" disabled={!selectedTemplate} onClick={() => { if (selectedTemplate) onDeleteTemplate(selectedTemplate.id) }} className="secondary-button px-2 text-loss-bright disabled:opacity-35" aria-label="Delete selected template"><Trash2 size={20} /></button>
           </div>
           <div className="mt-2 grid grid-cols-[1fr_auto] gap-1.5">
-            <input value={templateName} maxLength={80} onChange={(event) => setTemplateName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') saveTemplate() }} className="field-input h-9" placeholder="Name this setup" aria-label="Template name" />
-            <button type="button" disabled={!templateName.trim()} onClick={saveTemplate} className="secondary-button gap-1.5 px-3 disabled:opacity-35"><Save size={13} />Save</button>
+            <input value={templateName} maxLength={80} onChange={(event) => setTemplateName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') saveTemplate() }} className="field-input" placeholder="Name this setup" aria-label="Template name" />
+            <button type="button" disabled={!templateName.trim()} onClick={saveTemplate} className="secondary-button gap-1.5 px-3 disabled:opacity-35"><Save size={20} />Save</button>
           </div>
           {templateError ? <p className="mt-2 text-ui-meta text-loss-bright" role="alert">{templateError}</p> : null}
         </section> : null}
@@ -317,10 +318,10 @@ export function DrawingInspector({
           <h3 id="drawing-line-heading" className="mb-2 text-ui-meta font-semibold text-muted">LINE &amp; BORDER</h3>
           <div className="grid grid-cols-2 gap-2">
             <HexColorField label="Stroke" value={drawing.strokeColor} onChange={(strokeColor) => onChange({ strokeColor })} />
-            <label className="field-label">Thickness (px)<input type="number" min="1" max="8" value={drawing.lineWidth} onChange={(event) => onChange({ lineWidth: Number(event.target.value) })} className="field-input h-9" /></label>
+            <label className="field-label">Thickness (px)<input type="number" min="1" max="8" value={drawing.lineWidth} onChange={(event) => onChange({ lineWidth: Number(event.target.value) })} className="field-input" /></label>
           </div>
           <div className="mt-2 grid grid-cols-2 gap-2">
-            <label className="field-label">Border style<select value={drawing.borderStyle} onChange={(event) => onChange({ borderStyle: parseBorderStyle(event.target.value) })} className="field-input h-9"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
+            <label className="field-label">Border style<select value={drawing.borderStyle} onChange={(event) => onChange({ borderStyle: parseBorderStyle(event.target.value) })} className="field-input"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
             <OpacityField label="Stroke opacity" value={drawing.strokeOpacity} onChange={(strokeOpacity) => onChange({ strokeOpacity })} />
           </div>
           {drawing.supportsExtend ? (
@@ -335,8 +336,8 @@ export function DrawingInspector({
               {drawing.rectangleMiddleLine ? (
                 <div className="mt-2 grid grid-cols-2 gap-2 border-t border-line pt-2.5">
                   <HexColorField label="Mid line color" value={drawing.rectangleMiddleLineColor} onChange={(rectangleMiddleLineColor) => onChange({ rectangleMiddleLineColor })} />
-                  <label className="field-label">Thickness (px)<input aria-label="Mid line thickness" type="number" min="1" max="8" value={drawing.rectangleMiddleLineWidth} onChange={(event) => onChange({ rectangleMiddleLineWidth: Number(event.target.value) })} className="field-input h-9" /></label>
-                  <label className="field-label">Style<select aria-label="Mid line style" value={drawing.rectangleMiddleLineStyle} onChange={(event) => onChange({ rectangleMiddleLineStyle: parseBorderStyle(event.target.value) })} className="field-input h-9"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
+                  <label className="field-label">Thickness (px)<input aria-label="Mid line thickness" type="number" min="1" max="8" value={drawing.rectangleMiddleLineWidth} onChange={(event) => onChange({ rectangleMiddleLineWidth: Number(event.target.value) })} className="field-input" /></label>
+                  <label className="field-label">Style<select aria-label="Mid line style" value={drawing.rectangleMiddleLineStyle} onChange={(event) => onChange({ rectangleMiddleLineStyle: parseBorderStyle(event.target.value) })} className="field-input"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
                   <OpacityField label="Mid line opacity" value={drawing.rectangleMiddleLineOpacity} onChange={(rectangleMiddleLineOpacity) => onChange({ rectangleMiddleLineOpacity })} />
                 </div>
               ) : null}
@@ -366,19 +367,19 @@ export function DrawingInspector({
 
           <div className="mt-3 grid grid-cols-[1fr_auto] gap-2">
             <div className="grid grid-cols-3 rounded-control border border-line bg-surface-0 p-1" role="group" aria-label="Horizontal text alignment">
-              <button type="button" onClick={() => onChange({ horizontalAlign: 'left' })} aria-pressed={drawing.horizontalAlign === 'left'} className="tool-button !w-full" aria-label="Align text left"><AlignLeft size={14} /></button>
-              <button type="button" onClick={() => onChange({ horizontalAlign: 'center' })} aria-pressed={drawing.horizontalAlign === 'center'} className="tool-button !w-full" aria-label="Align text center"><AlignCenter size={14} /></button>
-              <button type="button" onClick={() => onChange({ horizontalAlign: 'right' })} aria-pressed={drawing.horizontalAlign === 'right'} className="tool-button !w-full" aria-label="Align text right"><AlignRight size={14} /></button>
+              <button type="button" onClick={() => onChange({ horizontalAlign: 'left' })} aria-pressed={drawing.horizontalAlign === 'left'} className="tool-button !w-full" aria-label="Align text left"><AlignLeft size={20} /></button>
+              <button type="button" onClick={() => onChange({ horizontalAlign: 'center' })} aria-pressed={drawing.horizontalAlign === 'center'} className="tool-button !w-full" aria-label="Align text center"><AlignCenter size={20} /></button>
+              <button type="button" onClick={() => onChange({ horizontalAlign: 'right' })} aria-pressed={drawing.horizontalAlign === 'right'} className="tool-button !w-full" aria-label="Align text right"><AlignRight size={20} /></button>
             </div>
             <div className="flex gap-1">
-              <button type="button" onClick={() => onChange({ bold: !drawing.bold })} aria-pressed={drawing.bold} className="tool-button border border-line bg-surface-0" aria-label="Bold text"><Bold size={14} /></button>
-              <button type="button" onClick={() => onChange({ italic: !drawing.italic })} aria-pressed={drawing.italic} className="tool-button border border-line bg-surface-0" aria-label="Italic text"><Italic size={14} /></button>
+              <button type="button" onClick={() => onChange({ bold: !drawing.bold })} aria-pressed={drawing.bold} className="tool-button border border-line bg-surface-0" aria-label="Bold text"><Bold size={20} /></button>
+              <button type="button" onClick={() => onChange({ italic: !drawing.italic })} aria-pressed={drawing.italic} className="tool-button border border-line bg-surface-0" aria-label="Italic text"><Italic size={20} /></button>
             </div>
           </div>
 
           <div className="mt-2 grid grid-cols-2 gap-2">
-            <label className="field-label">Vertical position<select value={drawing.verticalAlign} onChange={(event) => onChange({ verticalAlign: parseVerticalAlign(event.target.value) })} className="field-input h-9"><option value="top">Top</option><option value="inside">Inside</option><option value="bottom">Bottom</option></select></label>
-            <label className="field-label">Font size (px)<input type="number" min="9" max="32" value={drawing.fontSize} onChange={(event) => onChange({ fontSize: Number(event.target.value) })} className="field-input h-9" /></label>
+            <label className="field-label">Vertical position<select value={drawing.verticalAlign} onChange={(event) => onChange({ verticalAlign: parseVerticalAlign(event.target.value) })} className="field-input"><option value="top">Top</option><option value="inside">Inside</option><option value="bottom">Bottom</option></select></label>
+            <label className="field-label">Font size (px)<input type="number" min="9" max="32" value={drawing.fontSize} onChange={(event) => onChange({ fontSize: Number(event.target.value) })} className="field-input" /></label>
           </div>
         </section> : null}
 

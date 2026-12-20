@@ -155,7 +155,7 @@ describe('AnalyticsScreen', () => {
     await user.click(screen.getByRole('button', { name: 'Day' }))
     const chart = screen.getByRole('img', { name: /Evaluation profit and loss curve for Day period/ })
     expect(chart).toBeVisible()
-    expect(chart).toHaveAttribute('viewBox', '0 0 1120 310')
+    expect(chart).toHaveAttribute('viewBox', '0 0 1100 320')
   })
 
   it('loads drawdown only when its tab is selected', async () => {

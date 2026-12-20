@@ -48,7 +48,7 @@ func (s *Server) handleAnalyticsExecution(w http.ResponseWriter, r *http.Request
 	}
 
 	report, err := analytics.BuildExecutionReport(r.Context(), analytics.ExecutionReportRequest{
-		Session: sess, Trades: trades, MarketData: &barsMarketData{registry: s.Registry},
+		Session: sess, Trades: trades, MarketData: &barsMarketData{registry: s.Registry, session: sess},
 		CostModel: analytics.ExecutionCostModel{
 			SpreadTicks:   defaultSpreadTicks,
 			SlippageTicks: defaultSlippageTicks,

@@ -30,7 +30,7 @@ describe('local indicator cancellation', () => {
     const next = localIndicatorCatalog()
     worker.complete(worker.sent[0].id, [{ id: 'obsolete' }])
     expect(TestWorker.instances).toHaveLength(1)
-    const catalog = [{ id: 'ema', name: 'EMA', version: 1, meta: { onMainPanel: true }, inputs: [] }]
+    const catalog = [{ id: 'EMA', name: 'EMA', version: 1, meta: { onMainPanel: true }, inputs: [] }]
     worker.complete(worker.sent[1].id, catalog)
     await expect(next).resolves.toEqual(catalog)
   })
@@ -48,7 +48,7 @@ describe('local indicator cancellation', () => {
     await rejected
     expect(worker.sent).toHaveLength(1)
     expect(worker.terminated).toBe(false)
-    const catalog = [{ id: 'ema', name: 'EMA', version: 1, meta: { onMainPanel: true }, inputs: [] }]
+    const catalog = [{ id: 'EMA', name: 'EMA', version: 1, meta: { onMainPanel: true }, inputs: [] }]
     worker.complete(worker.sent[0].id, catalog)
     await expect(active).resolves.toEqual(catalog)
     expect(TestWorker.instances).toHaveLength(1)

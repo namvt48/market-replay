@@ -1,0 +1,82 @@
+{
+  "hashes": {
+    "app.js": "9fd22be3855255b6d35680ae25cf47318a7b3f7e62f2fb543ba2092a61b87544",
+    "vendor/klinecharts.min.js": "6d9ac37f79585d9b36d8c9d47e36594629e4e015c957a4a483ea88dc235f0408",
+    "app.js.L776-818.js": "23c630766333a5fa30f6da08a78dc795b8b939c78ccbe3baef2334fb86b9c200",
+    "deep.js": "9cf63899a8d18ae124b6efe955b1fa39e390871b9ce608369e9b77891f5597e7",
+    "atas.js": "18920b8cf18e43b9e2e742235f75adb4892187f0bdabda14306f79830efa0362",
+    "pine.js": "0330b21cb5f31c5192cfa81d879493a844b764639f0c03ec3a37ce2148083f14",
+    "ixr.js": "82ac7292bf93208979c897f2c6bf71c2c07675b7a8f746251aff07b86168eef9",
+    "studies.js": "c7729e7ab57064e833ee26aba5cddf292e8e51d042a82e2534548c393d48636a",
+    "qt.js": "f0152e9d2bb30b3fc70f7d55ccb7d49faf28ad5ccde51601525d0fcba57c1620",
+    "scripts.js.L21-21.js": "a6b6d7b3d16dd47f2cc7625a7bcbe08730febe6721c1a7c246bdc0f20160cd37",
+    "scripts.js.L10-13.js": "b9316e025900a020fa3774e3f7b7c0a7feb62797faa6e312cf14b1ed1f1dd492"
+  },
+  "spans": {
+    "EMA": {
+      "line": 7,
+      "first": 34644,
+      "last": 35229
+    },
+    "MA": {
+      "line": 7,
+      "first": 35234,
+      "last": 35879
+    },
+    "BOLL": {
+      "line": 7,
+      "first": 30620,
+      "last": 31183
+    },
+    "SAR": {
+      "line": 7,
+      "first": 38689,
+      "last": 39628
+    },
+    "MACD": {
+      "line": 7,
+      "first": 35884,
+      "last": 36961
+    },
+    "RSI": {
+      "line": 7,
+      "first": 36966,
+      "last": 37755
+    },
+    "KDJ": {
+      "line": 7,
+      "first": 38099,
+      "last": 38684
+    },
+    "OBV": {
+      "line": 7,
+      "first": 43260,
+      "last": 43748
+    },
+    "CCI": {
+      "line": 7,
+      "first": 31673,
+      "last": 32091
+    },
+    "DMI": {
+      "line": 7,
+      "first": 33771,
+      "last": 34639
+    },
+    "WR": {
+      "line": 7,
+      "first": 40710,
+      "last": 41257
+    },
+    "AO": {
+      "line": 7,
+      "first": 29768,
+      "last": 30611
+    },
+    "ROC": {
+      "line": 7,
+      "first": 44508,
+      "last": 44956
+    }
+  }
+}

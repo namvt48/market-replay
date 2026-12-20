@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Market Replay — 6 Ouroboros Icon Concepts</title>
+  <style>
+    :root {
+      --bg: #07090d;
+      --panel: #0f131c;
+      --border: #1e2534;
+      --ink: #e2e8f0;
+      --muted: #8b95a7;
+      --accent: #d98a5c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px 56px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    header {
+      max-width: 1480px;
+      margin: 0 auto 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.015em; }
+    .sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn {
+      background: var(--panel);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 12px;
+      font-size: 12.5px;
+      cursor: pointer;
+      transition: all .14s;
+    }
+    .btn:hover { border-color: #364156; background: #161c2a; }
+    .btn.active { border-color: var(--accent); background: rgba(217,138,92,.14); color: #f8fafc; font-weight: 600; }
+
+    .grid {
+      max-width: 1480px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: border-color .15s;
+    }
+    .card:hover { border-color: #334155; }
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: #0c1018;
+    }
+    .title-wrap { display: flex; align-items: center; gap: 10px; }
+    .num {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 5px;
+      background: #171e2d;
+      border: 1px solid #28334a;
+      color: #e2e8f0;
+    }
+    .card-top h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    .style-tag { font-size: 11.5px; color: var(--muted); }
+
+    .stage {
+      display: grid;
+      grid-template-columns: 164px 1fr;
+      gap: 16px;
+      padding: 18px 16px;
+      align-items: center;
+      background: radial-gradient(circle at 22% 50%, rgba(217,138,92,.06), transparent 62%), #090c12;
+    }
+    .hero-box {
+      width: 148px;
+      height: 148px;
+      border-radius: 16px;
+      background: #05070b;
+      border: 1px solid #1b2231;
+      display: grid;
+      place-items: center;
+      margin: 0 auto;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.05);
+    }
+    .hero-box svg { width: 118px; height: 118px; }
+
+    .context-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .ctx-label {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: #64748b;
+      margin-bottom: 5px;
+    }
+    .mock-topbar {
+      height: 40px;
+      border-radius: 8px;
+      background: #0e121b;
+      border: 1px solid #1f2738;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      overflow: hidden;
+    }
+    .mock-topbar svg { width: 28px; height: 28px; flex-shrink: 0; }
+    .mock-brand { font-size: 12.5px; font-weight: 650; letter-spacing: -0.01em; color: #e2e8f0; white-space: nowrap; }
+    .mock-chip { font-size: 11px; font-weight: 600; padding: 3px 7px; border-radius: 5px; background: #1a2130; color: #cbd5e1; margin-left: 4px; }
+    .mock-tf { font-size: 11px; color: #64748b; font-family: "JetBrains Mono", ui-monospace, monospace; }
+
+    .mock-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #161b26;
+      border: 1px solid #263044;
+      border-radius: 8px 8px 0 0;
+      padding: 6px 12px;
+      width: fit-content;
+    }
+    .mock-tab svg { width: 16px; height: 16px; flex-shrink: 0; }
+    .mock-tab span { font-size: 11.5px; color: #cbd5e1; white-space: nowrap; }
+    .mock-tab .x { color: #64748b; font-size: 11px; margin-left: 8px; }
+
+    .card-foot {
+      padding: 11px 16px;
+      border-top: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.45;
+      background: #0c1018;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Market Replay — 6 Mẫu Biểu Tượng Ouroboros</h1>
+      <p class="sub">Rắn ngậm đuôi tượng trưng cho vòng lặp chu kỳ thị trường &amp; luyện edge vô tận · Xem ở đủ 3 size (118px / TopBar 28px / Favicon 16px).</p>
+    </div>
+    <div class="controls" id="paletteControls">
+      <button class="btn active" data-palette="platinumCopper" type="button">● Platinum &amp; Copper</button>
+      <button class="btn" data-palette="goldObsidian" type="button">○ Champagne Gold</button>
+      <button class="btn" data-palette="cobaltIce" type="button">○ Cobalt &amp; Ice</button>
+      <button class="btn" data-palette="monoSilver" type="button">○ Pure Silver</button>
+    </div>
+  </header>
+
+  <main class="grid" id="grid"></main>
+
+  <script>
+    const PALETTES = {
+      platinumCopper: {
+        bg: '#0b0e14',
+        stroke: '#2a3140',
+        primary: '#e2e8f0',
+        accent: '#d98a5c',
+        accentDark: '#b86b3f',
+        muted: '#64748b',
+      },
+      goldObsidian: {
+        bg: '#0a0b0e',
+        stroke: '#2c261c',
+        primary: '#f1e5cc',
+        accent: '#e5b869',
+        accentDark: '#b9893d',
+        muted: '#78716c',
+      },
+      cobaltIce: {
+        bg: '#0b0e14',
+        stroke: '#23314a',
+        primary: '#e2e8f0',
+        accent: '#38bdf8',
+        accentDark: '#0284c7',
+        muted: '#64748b',
+      },
+      monoSilver: {
+        bg: '#0c0d10',
+        stroke: '#27272a',
+        primary: '#f4f4f5',
+        accent: '#a1a1aa',
+        accentDark: '#71717a',
+        muted: '#52525b',
+      },
+    };
+
+    let currentPalette = 'platinumCopper';
+
+    const CONCEPTS = [
+      {
+        id: 'O1',
+        name: 'Pure Minimal Ouroboros',
+        style: 'Minimalist / Geometric Emblem',
+        desc: 'Vòng rắn tròn tối giản tuyệt đối: đầu rắn sắc cạnh màu đồng ngậm lấy phần đuôi thuôn nhọn màu bạch kim. Cực kỳ sạch và sắc ở cả 16px lẫn 118px.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <!-- Serpent body ring -->
+            <path d="M36 14.5A18 18 0 1 1 21.8 17.2" stroke="${p.primary}" stroke-width="5.6" stroke-linecap="round"/>
+            <!-- Tapered tail entering mouth -->
+            <path d="M21.8 17.2C24.5 15.2 27.6 14.2 30.8 14.1" stroke="${p.muted}" stroke-width="3" stroke-linecap="round"/>
+            <!-- Geometric serpent head biting tail -->
+            <path d="M37 10.5L27.5 14.3L36.2 19.5L40.5 15.2L37 10.5Z" fill="${p.accent}"/>
+            <circle cx="35.3" cy="14.2" r="1.4" fill="${p.bg}"/>
+            <!-- Subtle dorsal notch -->
+            <path d="M49.5 32h3M32 49.5v3M14.5 32h-3" stroke="${p.accentDark}" stroke-width="1.8" stroke-linecap="round" opacity="0.65"/>
+          </svg>`,
+      },
+      {
+        id: 'O2',
+        name: 'Ouroboros × Candlestick Core',
+        style: 'Signature Trading Emblem',
+        desc: 'Vòng rắn Ouroboros ôm trọn cặp nến bạch kim & đồng ở tâm — kết hợp hoàn hảo triết lý chu kỳ vĩnh cửu với nhận diện Market Replay.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <!-- Outer ouroboros ring -->
+            <path d="M37 13.2A19.4 19.4 0 1 1 20.5 16.4" stroke="${p.accent}" stroke-width="4.4" stroke-linecap="round"/>
+            <path d="M20.5 16.4C23.5 14.3 26.8 13.2 30.2 13" stroke="${p.accentDark}" stroke-width="2.4" stroke-linecap="round"/>
+            <!-- Head -->
+            <path d="M38 9.2L28.5 13.1L36.8 17.8L40.8 13.6L38 9.2Z" fill="${p.primary}"/>
+            <circle cx="36.2" cy="12.9" r="1.3" fill="${p.bg}"/>
+            <!-- Twin candles inside -->
+            <path d="M27 25v15" stroke="${p.accentDark}" stroke-width="2" stroke-linecap="round"/>
+            <rect x="24" y="28.5" width="6" height="8" rx="1.4" fill="${p.accent}"/>
+            <path d="M37 22v19" stroke="${p.primary}" stroke-width="2" stroke-linecap="round"/>
+            <rect x="34" y="25" width="6" height="12" rx="1.4" fill="${p.primary}"/>
+          </svg>`,
+      },
+      {
+        id: 'O3',
+        name: 'Octagonal Cyber-Ouroboros',
+        style: 'Angular Prop-Firm / Swiss Watch',
+        desc: 'Ouroboros bát giác cắt cạnh sắc lẹm (không cong mềm) — mang khí chất đồng hồ cơ cao cấp & quỹ định lượng, cực kỳ mạnh mẽ.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <!-- Angular octagonal serpent body -->
+            <path d="M38 14L48 20L50 38L40 49L24 49L14 38L16 20L24 15" stroke="${p.primary}" stroke-width="5" stroke-linejoin="miter" stroke-linecap="square"/>
+            <!-- Tapered angular tail -->
+            <path d="M24 15L30 14" stroke="${p.muted}" stroke-width="2.8" stroke-linecap="round"/>
+            <!-- Sharp faceted head -->
+            <polygon points="39,9.5 27,14 37,19.5 42,14.5" fill="${p.accent}"/>
+            <rect x="35.2" y="13.2" width="2.2" height="2.2" transform="rotate(45 35.2 13.2)" fill="${p.bg}"/>
+            <!-- Center diamond -->
+            <polygon points="32,27 37,32 32,37 27,32" fill="${p.accent}" opacity="0.85"/>
+          </svg>`,
+      },
+      {
+        id: 'O4',
+        name: 'Dual Ouroboros (Bull × Bear Cycle)',
+        style: 'Yin-Yang Market Equilibrium',
+        desc: 'Hai con rắn Bạch Kim (Bull) & Đồng (Bear) rượt cắn đuôi nhau tạo thành vòng tròn hoàn hảo — biểu tượng tối thượng của cân bằng cung-cầu.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <!-- Upper-right Platinum serpent -->
+            <path d="M20.5 18.2A18 18 0 0 1 48.2 39.8" stroke="${p.primary}" stroke-width="5.2" stroke-linecap="round"/>
+            <path d="M48.2 39.8C46.8 42.6 44.8 45 42.2 46.8" stroke="${p.primary}" stroke-width="2.6" stroke-linecap="round" opacity="0.6"/>
+            <polygon points="16.5,21.5 22.8,13.5 24.8,21.8" fill="${p.primary}"/>
+            <circle cx="21.5" cy="18.3" r="1.2" fill="${p.bg}"/>
+            <!-- Lower-left Copper serpent -->
+            <path d="M43.5 45.8A18 18 0 0 1 15.8 24.2" stroke="${p.accent}" stroke-width="5.2" stroke-linecap="round"/>
+            <path d="M15.8 24.2C17.2 21.4 19.2 19 21.8 17.2" stroke="${p.accentDark}" stroke-width="2.6" stroke-linecap="round" opacity="0.7"/>
+            <polygon points="47.5,42.5 41.2,50.5 39.2,42.2" fill="${p.accent}"/>
+            <circle cx="42.5" cy="45.7" r="1.2" fill="${p.bg}"/>
+          </svg>`,
+      },
+      {
+        id: 'O5',
+        name: 'Infinity Ouroboros (∞)',
+        style: 'Eternal Replay Loop',
+        desc: 'Rắn Ouroboros uốn thành hình vô cực ∞ sắc nét — đầu rắn đồng giao điểm với đuôi bạch kim ngay tâm. Ý nghĩa "replay vô tận để mài giũa edge".',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <!-- Left loop -->
+            <path d="M32 32C26.5 23.5 14 22.5 14 32C14 41.5 26.5 40.5 32 32Z" stroke="${p.primary}" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <!-- Right loop -->
+            <path d="M32 32C37.5 23.5 50 22.5 50 32C50 41.5 37.5 40.5 32 32" stroke="${p.accent}" stroke-width="4.6" stroke-linecap="round"/>
+            <!-- Serpent head at center crossing -->
+            <polygon points="36.8,26.8 27.6,31.8 34.4,37.2 38.2,32.2" fill="${p.accent}"/>
+            <circle cx="34.2" cy="31.5" r="1.35" fill="${p.bg}"/>
+          </svg>`,
+      },
+      {
+        id: 'O6',
+        name: 'Imperial Spine Ouroboros',
+        style: 'Engraved Seal / Mythic Crest',
+        desc: 'Phiên bản có đường sống lưng vảy đồng nhịp điệu bao quanh vòng rắn + mắt sắc + hạt kim cương ở tâm — cảm giác như ấn triện cao cấp.',
+        svg: (p) => `
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="60" height="60" rx="15" fill="${p.bg}" stroke="${p.stroke}" stroke-width="2.2"/>
+            <!-- Outer dashed dorsal scales -->
+            <circle cx="32" cy="32" r="22" stroke="${p.accentDark}" stroke-width="1.8" stroke-dasharray="2.5 4.2" opacity="0.8"/>
+            <!-- Main inner ring -->
+            <path d="M36.5 15.2A17.4 17.4 0 1 1 22.5 17.8" stroke="${p.primary}" stroke-width="5.2" stroke-linecap="round"/>
+            <path d="M22.5 17.8C25 16 28 15 31 14.9" stroke="${p.muted}" stroke-width="2.6" stroke-linecap="round"/>
+            <!-- Horned serpent head -->
+            <path d="M37.5 10L28 14.8L37 20L42 15L37.5 10Z" fill="${p.accent}"/>
+            <path d="M39 10.5L43 9" stroke="${p.accent}" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="35.6" cy="14.7" r="1.35" fill="${p.bg}"/>
+            <!-- Inner compass star -->
+            <path d="M32 25L34 30L39 32L34 34L32 39L30 34L25 32L30 30L32 25Z" fill="${p.accent}" opacity="0.9"/>
+          </svg>`,
+      },
+    ];
+
+    const gridEl = document.getElementById('grid');
+
+    function render() {
+      const p = PALETTES[currentPalette];
+      gridEl.innerHTML = '';
+      for (const c of CONCEPTS) {
+        const iconMarkup = c.svg(p);
+        const card = document.createElement('section');
+        card.className = 'card';
+        card.innerHTML = `
+          <div class="card-top">
+            <div class="title-wrap">
+              <span class="num">${c.id}</span>
+              <div>
+                <h2>${c.name}</h2>
+                <span class="style-tag">${c.style}</span>
+              </div>
+            </div>
+          </div>
+          <div class="stage">
+            <div class="hero-box">${iconMarkup}</div>
+            <div class="context-col">
+              <div>
+                <div class="ctx-label">TopBar thực tế (28px)</div>
+                <div class="mock-topbar">
+                  ${iconMarkup}
+                  <span class="mock-brand">MARKET REPLAY</span>
+                  <span class="mock-chip">NQ</span>
+                  <span class="mock-tf">1m</span>
+                </div>
+              </div>
+              <div>
+                <div class="ctx-label">Tab trình duyệt (16px favicon)</div>
+                <div class="mock-tab">
+                  ${iconMarkup}
+                  <span>Market Replay · NQ 1m</span>
+                  <span class="x">×</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card-foot">${c.desc}</div>
+        `;
+        gridEl.appendChild(card);
+      }
+    }
+
+    document.getElementById('paletteControls').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-palette]');
+      if (!btn) return;
+      currentPalette = btn.dataset.palette;
+      document.querySelectorAll('#paletteControls .btn').forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.textContent = (active ? '● ' : '○ ') + b.textContent.slice(2);
+      });
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>

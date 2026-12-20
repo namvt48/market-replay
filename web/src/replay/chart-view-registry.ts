@@ -1,4 +1,5 @@
 import type { SymbolMeta } from '../api/types'
+import type { ChartSyncFlags } from '../chart-workspace/types'
 import type { Bar1m } from '../fill-engine/types'
 import type { ChartAdapter, ChartCrosshairSync, ChartViewportSync, DisplayBar, EconomicEventMarker, IndicatorRenderResult, OrderLine, ReplaySelectionState, TradeConnection, TradeMarker, ViewportDirection } from './chart-adapter'
 import { ChartViewController } from './chart-view-controller'
@@ -16,6 +17,7 @@ export class ChartViewRegistry {
   private activeId: string | null = null
   private requestedActiveId: string | null = null
   private flushCursor = 0
+  private syncTime = true
 
   register(view: ChartViewController): void {
     this.views.get(view.id)?.destroy()
@@ -76,7 +78,11 @@ export class ChartViewRegistry {
   }
   syncEconomicEventMarkers(markers: EconomicEventMarker[]): void { this.views.forEach((view) => view.syncEconomicEventMarkers(markers)) }
   syncIndicators(id: string, results: IndicatorRenderResult[]): void { this.views.get(id)?.syncIndicators(results) }
-  focusTime(timestamp: number): void { this.views.forEach((view) => view.focusTime(timestamp)) }
+  setSyncFlags(flags: ChartSyncFlags): void { this.syncTime = flags.time !== false }
+  focusTime(timestamp: number): void {
+    if (this.syncTime) this.views.forEach(view => view.focusTime(timestamp))
+    else this.active()?.focusTime(timestamp)
+  }
   resetView(id: string): void { this.views.get(id)?.resetView() }
   syncCrosshair(sourceId: string, state: ChartCrosshairSync | null): void {
     this.views.forEach((view, id) => { if (id !== sourceId) view.setCrosshairSync(state) })

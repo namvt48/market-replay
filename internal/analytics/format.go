@@ -96,9 +96,7 @@ func ResolveInitialBalanceCents(sess model.Session, trades []model.Trade) int64 
 	return fallback
 }
 
-// BuildSourceIdentity, BuildSourceListItem and BuildSourceSummary each sort
-// trades themselves (sortClosedTrades) — callers pass raw ListTrades
-// results, the same as they'd pass to BuildReport.
+// Source identities and summaries use the same chronological boundaries.
 
 func BuildSourceIdentity(sess model.Session, trades []model.Trade) SourceIdentity {
 	sorted := sortClosedTrades(trades)
@@ -111,14 +109,14 @@ func BuildSourceIdentity(sess model.Session, trades []model.Trade) SourceIdentit
 	}
 }
 
-func BuildSourceListItem(sess model.Session, trades []model.Trade) SourceListItem {
-	sorted := sortClosedTrades(trades)
-	return SourceListItem{
-		SourceIdentity: BuildSourceIdentity(sess, sorted),
-		TradeCount:     len(sorted),
-		StartedAt:      firstEntryTimestamp(sorted),
-		EndedAt:        lastExitTimestamp(sorted),
+func BuildSourceListItem(row model.SessionSummary) SourceListItem {
+	item := SourceListItem{SourceIdentity: BuildSourceIdentity(row.Session, nil), TradeCount: row.TradeCount}
+	if row.TradeCount > 0 {
+		item.StartedAt = formatTimestamp(row.FirstEntryTs)
+		item.EndedAt = formatTimestamp(row.LastExitTs)
+		item.Subtitle = sourceRange(row.FirstEntryTs, row.LastExitTs, row.TradeCount)
 	}
+	return item
 }
 
 func BuildSourceSummary(sess model.Session, trades []model.Trade) SourceSummary {
@@ -127,20 +125,6 @@ func BuildSourceSummary(sess model.Session, trades []model.Trade) SourceSummary 
 		SourceIdentity: BuildSourceIdentity(sess, sorted),
 		InitialBalance: centsToDollars(ResolveInitialBalanceCents(sess, sorted)),
 	}
-}
-
-func firstEntryTimestamp(sorted []model.Trade) *string {
-	if len(sorted) == 0 {
-		return nil
-	}
-	return formatTimestamp(sorted[0].EntryTs)
-}
-
-func lastExitTimestamp(sorted []model.Trade) *string {
-	if len(sorted) == 0 {
-		return nil
-	}
-	return formatTimestamp(sorted[len(sorted)-1].ExitTs)
 }
 
 // formatSourceTitle/formatSourceSubtitle/formatAccountSize/formatDateRange
@@ -179,9 +163,13 @@ func formatSourceSubtitle(sorted []model.Trade) string {
 	if len(sorted) == 0 {
 		return "No closed trades yet"
 	}
-	start := time.Unix(sorted[0].EntryTs, 0).UTC()
-	end := time.Unix(sorted[len(sorted)-1].ExitTs, 0).UTC()
-	return fmt.Sprintf("%s · %d closed trades", formatDateRange(start, end), len(sorted))
+	return sourceRange(sorted[0].EntryTs, sorted[len(sorted)-1].ExitTs, len(sorted))
+}
+
+func sourceRange(first, last int64, count int) string {
+	start := time.Unix(first, 0).UTC()
+	end := time.Unix(last, 0).UTC()
+	return fmt.Sprintf("%s · %d closed trades", formatDateRange(start, end), count)
 }
 
 func formatDateRange(start, end time.Time) string {

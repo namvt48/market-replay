@@ -1,46 +1,86 @@
-import { ArchiveRestore, MoreHorizontal, RefreshCw, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useState, type ReactElement } from 'react'
+import { ArchiveRestore, RefreshCw, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
 import { fetchDeletedSessions, permanentlyDeleteSession, restoreSession } from '../../api/client'
 import type { ReplaySession } from '../../api/types'
+import { intervalLabel } from '../../replay/timeframe-preferences'
 import { replaySessionDisplayName } from '../../sources/source-name'
+import { money } from '../sessions/session-library'
 
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const dateTime = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' })
 
-export function DeletedSessionsSettings(): ReactElement {
+interface SessionRowProps {
+  session: ReplaySession
+  locked: boolean
+  confirm: boolean
+  ask: (id: string | null) => void
+  act: (action: () => Promise<void>) => void
+}
+
+function SessionRow({ session, locked, confirm, ask, act }: SessionRowProps) {
+  const name = replaySessionDisplayName(session)
+  return <tr className="hover:bg-surface-2">
+    <td className="py-3 pr-3"><p className="max-w-48 truncate font-semibold" title={name}>{name}</p><span className="text-ui-meta text-muted">{session.id.slice(0, 10)}</span></td>
+    <td className="px-2 py-3 text-muted">{dateTime.format(session.startTs * 1000)}<br />{dateTime.format(session.cursorTs * 1000)}</td>
+    <td className="px-2 py-3">{session.symbol} <span className="text-muted">{intervalLabel(session.tf)}</span></td>
+    <td className="px-2 py-3 text-right font-mono">{session.sealed ? 'Sealed' : money.format(session.equityCents / 100)}</td>
+    <td className="px-2 py-3 text-muted">{session.deletedAt ? dateTime.format(session.deletedAt * 1000) : '—'}</td>
+    <td className="py-3 pl-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {confirm ? <>
+          <span className="w-full text-right text-ui-meta text-loss-bright">Delete permanently?</span>
+          <button type="button" disabled={locked} onClick={() => ask(null)} className="secondary-button">Cancel</button>
+          <button type="button" disabled={locked} className="secondary-button text-loss-bright" aria-label={'Confirm permanent deletion of ' + name}
+            onClick={() => act(() => permanentlyDeleteSession(session.id))}>Confirm</button>
+        </> : <>
+          <button type="button" disabled={locked} onClick={() => act(() => restoreSession(session.id))} className="secondary-button"><ArchiveRestore size={14} />Restore</button>
+          <button type="button" disabled={locked || session.sealed || !!session.studyPhase} onClick={() => ask(session.id)}
+            className="tool-button hover:text-loss-bright" aria-label={'Permanently delete ' + name} title="Delete permanently"><Trash2 size={16} /></button>
+        </>}
+      </div>
+    </td>
+  </tr>
+}
+
+export function DeletedSessionsSettings() {
   const [sessions, setSessions] = useState<ReplaySession[]>([])
   const [loading, setLoading] = useState(true)
-  const [busyId, setBusyId] = useState<string | null>(null)
-  const [confirmId, setConfirmId] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [confirm, ask] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback(async () => {
     setLoading(true)
+    ask(null)
     setError(null)
-    try { setSessions(await fetchDeletedSessions()) } catch { setError('Deleted sessions could not be loaded. Check persistence and try again.') } finally { setLoading(false) }
+    try { setSessions(await fetchDeletedSessions()) }
+    catch { setError('Deleted sessions could not be loaded. Check storage and refresh.') }
+    finally { setLoading(false) }
   }, [])
   useEffect(() => { void refresh() }, [refresh])
-
-  const act = async (id: string, action: () => Promise<void>): Promise<void> => {
-    setBusyId(id)
-    setError(null)
-    try { await action(); setConfirmId(null); await refresh() } catch { setError('The session action failed. No data was changed.') } finally { setBusyId(null) }
+  async function act(action: () => Promise<void>) {
+    setBusy(true)
+    ask(null)
+    try { await action(); await refresh() }
+    catch { setError('The session action failed. Refresh the archive to check its status.') }
+    finally { setBusy(false) }
   }
-
-  return (
-    <section aria-labelledby="deleted-sessions-title" className="mx-auto w-full max-w-6xl p-4 sm:p-6 lg:p-8">
-      <div className="flex items-end justify-between gap-4"><div><p className="text-ui-meta font-semibold uppercase tracking-[0.08em] text-active-bright">Session archive</p><h2 id="deleted-sessions-title" className="mt-1 text-xl font-semibold tracking-tight text-ink">Deleted sessions</h2><p className="mt-2 max-w-2xl text-ui-body text-muted">Deleted replay sessions stay here with their full trade history until you remove them permanently.</p></div><button type="button" onClick={() => void refresh()} disabled={loading} className="secondary-button shrink-0"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh</button></div>
-      {error ? <p role="alert" className="mt-5 rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-ui-body text-loss-bright">{error}</p> : null}
-      <div className="mt-6 overflow-x-auto rounded-panel border border-line-strong">
-        <table className="w-full min-w-[760px] border-collapse text-left text-ui-body">
-          <thead className="bg-surface-2/70 text-ui-meta font-semibold uppercase tracking-[0.05em] text-dim"><tr><th className="px-4 py-3">Session</th><th className="px-4 py-3">Period</th><th className="px-4 py-3">Market</th><th className="px-4 py-3 text-right">Balance</th><th className="px-4 py-3">Deleted</th><th className="w-44 px-4 py-3"><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody className="divide-y divide-line bg-surface-0/35">
-            {sessions.map((session) => <tr key={session.id} className="hover:bg-surface-2/50"><td className="px-4 py-3"><p className="font-semibold text-ink">{replaySessionDisplayName(session)}</p><p className="mt-0.5 font-mono text-ui-meta text-dim">{session.id.slice(0, 10)}</p></td><td className="px-4 py-3 text-muted">{dateTime.format(session.startTs * 1000)}<span className="mx-1 text-dim">→</span>{dateTime.format(session.cursorTs * 1000)}</td><td className="px-4 py-3"><strong className="font-mono text-ink">{session.symbol}</strong><span className="ml-2 text-dim">{session.tf}</span></td><td className="px-4 py-3 text-right font-mono text-ink">{money.format(session.equityCents / 100)}</td><td className="px-4 py-3 text-muted">{session.deletedAt ? dateTime.format(session.deletedAt * 1000) : '—'}</td><td className="px-4 py-3"><div className="flex justify-end gap-2"><button type="button" disabled={busyId !== null} onClick={() => void act(session.id, () => restoreSession(session.id))} className="secondary-button h-8 min-h-8 px-2.5"><ArchiveRestore size={14} />Restore</button><button type="button" disabled={busyId !== null} onClick={() => { if (confirmId === session.id) void act(session.id, () => permanentlyDeleteSession(session.id)); else setConfirmId(session.id) }} className={`tool-button ${confirmId === session.id ? 'w-auto border border-loss/40 px-2 text-loss-bright' : 'text-dim hover:text-loss-bright'}`} aria-label={confirmId === session.id ? `Confirm permanent deletion of ${replaySessionDisplayName(session)}` : `Permanently delete ${replaySessionDisplayName(session)}`}>{confirmId === session.id ? <><Trash2 size={13} /><span className="ml-1">Confirm</span></> : <MoreHorizontal size={16} />}</button></div></td></tr>)}
-            {!loading && sessions.length === 0 ? <tr><td colSpan={6} className="px-4 py-16 text-center"><Trash2 size={22} className="mx-auto text-dim" /><p className="mt-3 text-ui-title font-semibold text-ink">Archive is empty</p><p className="mt-1 text-ui-body text-dim">Sessions you delete from the Sessions tab will appear here.</p></td></tr> : null}
-            {loading ? <tr><td colSpan={6} className="px-4 py-16 text-center text-muted">Loading deleted sessions…</td></tr> : null}
-          </tbody>
+  return <section className="p-4 sm:p-6">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 id="deleted-sessions-title" className="text-ui-section font-semibold">Deleted sessions</h2>
+      <button type="button" onClick={() => void refresh()} disabled={loading || busy} className="secondary-button"><RefreshCw size={14} />Refresh</button>
+    </div>
+    <p className="mt-1 text-ui-body text-muted">Restore archived sessions with their history. Permanent deletion cannot be undone.</p>
+    {error ? <p role="alert" className="mt-6 text-ui-body text-loss-bright">{error}</p>
+      : loading ? <p role="status" className="mt-6 text-ui-body text-muted">Loading deleted sessions…</p>
+      : !sessions.length ? <div className="mt-6 border-t border-line py-12 text-center"><h3 className="text-ui-title font-medium">Archive is empty</h3>
+        <p className="mt-1 text-ui-body text-muted">Sessions you delete will appear here.</p></div>
+      : <div className="mt-5 overflow-x-auto">
+        <table className="w-full min-w-[46rem] text-left text-ui-table" aria-busy={busy}>
+          <thead className="h-(--ui-row) border-y border-line text-ui-meta text-muted"><tr>
+            <th>Session</th><th className="px-2">Period</th><th className="px-2">Market</th><th className="px-2 text-right">Balance</th><th className="px-2">Deleted</th><th className="text-right">Actions</th>
+          </tr></thead>
+          <tbody className="divide-y divide-line">{sessions.map(session => <SessionRow key={session.id} session={session}
+            locked={busy} confirm={confirm === session.id} ask={ask} act={act} />)}</tbody>
         </table>
-      </div>
-    </section>
-  )
+      </div>}
+  </section>
 }

@@ -26,10 +26,9 @@ type DecisionSourceSummary struct {
 
 // BuildDecisionSourceSummary builds the shared "source" field.
 func BuildDecisionSourceSummary(sess model.Session, trades []model.Trade) DecisionSourceSummary {
-	sorted := sortClosedTrades(trades)
 	return DecisionSourceSummary{
 		ID: sess.ID, Type: string(SourceTypeForKind(sess.Kind)),
-		Title: formatSourceTitle(sess), TradeCount: len(sorted),
+		Title: formatSourceTitle(sess), TradeCount: len(trades),
 	}
 }
 
@@ -46,6 +45,7 @@ type EdgeAudit struct {
 	ExcludedNoRMultiple      int      `json:"excludedNoRMultiple"`
 	EligibleExcursionTrades  int      `json:"eligibleExcursionTrades"`
 	ExcludedNoInitialRisk    int      `json:"excludedNoInitialRisk"`
+	MissingMarketDataTrades  int      `json:"missingMarketDataTrades"`
 	MarketDataCoverageTrades int      `json:"marketDataCoverageTrades"`
 	Warnings                 []string `json:"warnings,omitempty"`
 }
@@ -64,16 +64,14 @@ type EdgeReportRequest struct {
 	DecompositionTopN int
 }
 
-// EdgeReport is BuildEdgeReport's result — the full GET
-// /api/v1/analytics/edge payload. Sizing is nil until EdgeStats' verdict is
-// "edge" AND the walk-forward out-of-sample expectancy is non-negative
-// (CalculateKellySizing enforces the first guardrail; this function
-// enforces the second, since Kelly itself has no walk-forward knowledge).
+// EdgeReport separates the historical full-sample test from the decision
+// screen. Any sizing output is an exploratory estimate, not an approval.
 type EdgeReport struct {
 	Source             DecisionSourceSummary `json:"source"`
 	CalculationVersion string                `json:"calculationVersion"`
 	Audit              EdgeAudit             `json:"audit"`
 	Edge               EdgeStats             `json:"edge"`
+	Decision           EdgeDecision          `json:"decision"`
 	Bootstrap          BootstrapResult       `json:"bootstrap"`
 	Decomposition      EdgeDecomposition     `json:"decomposition"`
 	WalkForward        WalkForwardResult     `json:"walkForward"`
@@ -83,21 +81,20 @@ type EdgeReport struct {
 const defaultDecompositionTopN = 5
 
 // BuildEdgeReport computes every "Edge" tab module for one source's closed
-// trades. Trades need not be pre-sorted or pre-filtered — TradeRValues
-// derives the (r, exitTs) pair every R-based module needs, in stable
-// closed-trade order.
+// trades. All modules share one stable close ordering and day partition.
 func BuildEdgeReport(ctx context.Context, req EdgeReportRequest) (EdgeReport, error) {
 	if err := ctx.Err(); err != nil {
 		return EdgeReport{}, err
 	}
 
 	sorted := sortClosedTrades(req.Trades)
-	r, exitTs := TradeRValues(req.Trades)
+	r, exitTs := sortedTradeRValues(sorted)
+	blocks := edgeBlocks(exitTs, sorted)
 	edge := CalculateEdgeStats(r, EdgeStatsOverrides{})
 
 	bootstrapOptions := req.BootstrapOptions
 	bootstrapOptions.Seed = req.Seed
-	bootstrap, err := BootstrapAnalytics(ctx, r, bootstrapOptions)
+	bootstrap, err := bootstrapBlocks(ctx, r, blocks, bootstrapOptions)
 	if err != nil {
 		return EdgeReport{}, err
 	}
@@ -106,19 +103,20 @@ func BuildEdgeReport(ctx context.Context, req EdgeReportRequest) (EdgeReport, er
 	if topN <= 0 {
 		topN = defaultDecompositionTopN
 	}
-	decomposition := DecomposeEdge(req.Trades, topN)
+	decomposition := DecomposeEdge(sorted, topN)
 
-	walkForward, wfAudit, err := AnalyzeWalkForward(ctx, WalkForwardRequest{
-		R: r, ExitTs: exitTs, Trades: req.Trades, Timeframe: req.Session.Tf,
+	walkForward, wfAudit, err := analyzeSortedWalkForward(ctx, WalkForwardRequest{
+		R: r, ExitTs: exitTs, Trades: sorted, Timeframe: req.Session.Tf,
 		MarketData: req.MarketData, Config: req.WalkForwardConfig,
-	})
+	}, blocks)
 	if err != nil {
 		return EdgeReport{}, err
 	}
 
-	sizing := CalculateKellySizing(edge, req.KellyOptions)
-	if sizing != nil && walkForward.OutOfSample.ExpectancyR < 0 {
-		sizing = nil
+	decision := screenEdge(edge, bootstrap, walkForward, decomposition)
+	var sizing *KellySizing
+	if decision.Status == "candidate" {
+		sizing = CalculateKellySizing(edge, req.KellyOptions)
 	}
 
 	totalTrades := len(sorted)
@@ -142,6 +140,7 @@ func BuildEdgeReport(ctx context.Context, req EdgeReportRequest) (EdgeReport, er
 		ExcludedNoRMultiple:      totalTrades - eligibleRTrades,
 		EligibleExcursionTrades:  eligibleExcursionTrades,
 		ExcludedNoInitialRisk:    wfAudit.NoInitialStop + wfAudit.InvalidRisk,
+		MissingMarketDataTrades:  wfAudit.MissingMarketData,
 		MarketDataCoverageTrades: eligibleExcursionTrades,
 		Warnings:                 warnings,
 	}
@@ -151,6 +150,7 @@ func BuildEdgeReport(ctx context.Context, req EdgeReportRequest) (EdgeReport, er
 		CalculationVersion: DecisionIntelligenceCalculationVersion,
 		Audit:              audit,
 		Edge:               edge,
+		Decision:           decision,
 		Bootstrap:          bootstrap,
 		Decomposition:      decomposition,
 		WalkForward:        walkForward,

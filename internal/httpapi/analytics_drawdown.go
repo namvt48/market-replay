@@ -44,7 +44,7 @@ func (s *Server) handleAnalyticsDrawdown(w http.ResponseWriter, r *http.Request)
 		Symbol:              sess.Symbol,
 		Timeframe:           sess.Tf,
 		InitialBalanceCents: analytics.ResolveInitialBalanceCents(sess, trades),
-		MarketData:          &barsMarketData{registry: s.Registry},
+		MarketData:          &barsMarketData{registry: s.Registry, session: sess},
 	})
 	if err != nil {
 		writeErrorRespectingCancellation(w, err)

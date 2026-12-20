@@ -74,7 +74,7 @@ export function SymbolBrowserDialog({ symbols, activeSymbol, initialQuery = '', 
 
   return createPortal(
     <div className="fixed inset-0 z-[120] flex items-stretch justify-center bg-black/70 p-0 sm:items-center sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="symbol-browser-title" onKeyDown={handleKeyDown} className="flex h-full w-full flex-col overflow-hidden bg-[#171819] shadow-overlay sm:h-[min(43rem,82dvh)] sm:w-[min(52rem,calc(100vw-2rem))] sm:rounded-panel sm:border sm:border-line-strong">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="symbol-browser-title" onKeyDown={handleKeyDown} className="flex h-full w-full flex-col overflow-hidden bg-surface-2 shadow-overlay sm:h-[min(43rem,82dvh)] sm:w-[min(52rem,calc(100vw-2rem))] sm:rounded-panel sm:border sm:border-line-strong">
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-3 sm:px-4">
           <Search size={17} className="shrink-0 text-muted" aria-hidden="true" />
           <h2 id="symbol-browser-title" className="sr-only">Symbol search</h2>
@@ -92,7 +92,7 @@ export function SymbolBrowserDialog({ symbols, activeSymbol, initialQuery = '', 
           {matches.map((symbol, index) => (
             <li key={symbol.symbol} className="border-b border-line last:border-0">
               <button type="button" aria-label={`Select ${symbol.symbol}, ${symbol.name}`} tabIndex={index === focusedIndex ? 0 : -1} onMouseMove={() => setFocusedIndex(index)} onClick={() => onSelect(symbol)} className={`grid min-h-10 w-full grid-cols-[minmax(5rem,0.8fr)_minmax(0,1.5fr)] items-center gap-2 px-3 text-left transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none sm:grid-cols-[minmax(7rem,0.8fr)_minmax(12rem,1.7fr)_minmax(7rem,0.8fr)] sm:px-4 ${index === focusedIndex ? 'bg-surface-2/70' : ''}`}>
-                <span className="flex min-w-0 items-center gap-2"><span className={`grid size-5 shrink-0 place-items-center rounded-full text-[9px] font-bold ${symbolAccent(symbol.kind)}`} aria-hidden="true">{symbol.symbol.slice(0, 1)}</span><strong className="truncate text-ui-body font-medium text-ink">{symbol.symbol}</strong></span>
+                <span className="flex min-w-0 items-center gap-2"><span className={`grid size-5 shrink-0 place-items-center rounded-full text-ui-meta font-bold ${symbolAccent(symbol.kind)}`} aria-hidden="true">{symbol.symbol.slice(0, 1)}</span><strong className="truncate text-ui-body font-medium text-ink">{symbol.symbol}</strong></span>
                 <span className="truncate text-ui-body text-ink">{symbol.name}</span>
                 <span className="hidden min-w-0 items-center justify-end gap-2 sm:flex"><span className="truncate text-ui-meta text-dim">{symbol.kind} · {symbol.currency}</span>{symbol.symbol === activeSymbol ? <Check size={13} className="shrink-0 text-active-bright" aria-label="Current symbol" /> : null}</span>
               </button>

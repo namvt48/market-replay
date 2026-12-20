@@ -53,6 +53,12 @@ deploy:
 	rsync -az --exclude '.archcore/' --exclude '.claude/' --exclude '.codegraph/' --exclude '.impeccable/' --exclude '.omo/' --exclude '.git/' --exclude 'bin/' --exclude 'data/' --exclude 'web/node_modules/' --exclude 'web/dist/' --exclude 'web/vendor/lightweight-charts-drawing/' ./ $(DEPLOY_HOST):$(DEPLOY_DIR)/
 	ssh $(DEPLOY_HOST) 'cd $(DEPLOY_DIR) && docker compose up -d --build && docker compose ps'
 
+# Binary deployment is separate from Compose. Seed only a new server;
+# subsequent releases never synchronize the writable database or market data.
+.PHONY: deploy-seed deploy-bin deploy-site deploy-chart-preload
+deploy-seed deploy-bin deploy-site deploy-chart-preload:
+	@DEPLOY_HOST="$(DEPLOY_HOST)" bash deploy/deploy-bin.sh $@ "$(BINARY)"
+
 # Use this only when the current machine itself is the deployment host.
 deploy-local:
 	docker compose up -d --build

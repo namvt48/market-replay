@@ -1,0 +1,205 @@
+.trading-dock {
+  container: trading / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-surface-1);
+  color: var(--color-ink);
+  font-size: var(--text-ui-table);
+}
+.trading-dock[data-dock=bottom] {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--color-line-strong);
+}
+.trading-dock[data-dock=bottom]:has(#execution-body) {
+  height: var(--ticket-size, var(--height, 16rem));
+  max-height: max(calc(var(--ui-row) + 5rem), 65%);
+}
+.trading-dock:not([data-dock=bottom]) { width: 100%; height: 100%; overflow-y: auto; }
+.ticket-toolbar, .ticket-toolbar [role=tablist], .ticket-toolbar [role=tab], .dock-action,
+.dock-progress, .dock-controls, .live-exposure, .dock-context {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.ticket-toolbar {
+  padding-inline: .25rem;
+  gap: .25rem;
+  min-height: var(--ui-row);
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.ticket-toolbar [role=tablist] { align-self: stretch; }
+.ticket-toolbar [role=tab], .dock-action, .dock-progress {
+  flex-shrink: 0;
+  min-height: var(--ui-row);
+  padding-inline: .625rem;
+  gap: .375rem;
+  color: var(--color-muted);
+  font-weight: 550;
+}
+.ticket-toolbar :is([role=tab], .dock-action, .dock-progress):hover:not(:disabled) { color: var(--color-ink); background: var(--color-surface-2); }
+.ticket-toolbar [role=tab][aria-selected=true], .dock-action[data-masked=true], .dock-progress[aria-expanded=true] {
+  color: var(--color-active-bright);
+  background: var(--ui-selection);
+}
+.ticket-toolbar [role=tab][aria-selected=true] { box-shadow: inset 0 2px var(--color-active); }
+.ticket-toolbar button:focus-visible { outline-offset: -2px; }
+.ticket-toolbar [role=tab] span, .ticket-status, .live-exposure, .dock-equity, .dock-net {
+  font-size: var(--text-ui-meta);
+  font-weight: 450;
+}
+.ticket-status, .live-exposure { color: var(--color-muted); }
+.dock-context { margin-inline-start: auto; padding-inline: .5rem; }
+.dock-action:disabled { color: var(--color-dim); cursor: not-allowed; }
+.dock-progress { gap: .5rem; }
+.dock-progress b, .live-exposure b { font-weight: 550; }
+.dock-net, .dock-equity { margin-inline-end: .5rem; }
+.live-exposure { gap: .75rem; }
+.live-exposure strong, .live-exposure span:not(.text-caution-bright) > b:not(.text-profit-bright, .text-loss-bright, .text-muted) { color: var(--color-ink); }
+#execution-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--color-line); }
+@container trading (width < 95rem) {
+  .trading-dock[data-open=true] .dock-caption { display: none; }
+  .trading-dock[data-open=true] .dock-net, .trading-dock[data-open=true] .dock-equity { display: none; }
+}
+@container trading (width < 78rem) {
+  .ticket-toolbar [role=tab], .dock-action, .dock-progress { padding-inline: .5rem; }
+  .dock-caption { display: none; }
+  .trading-dock[data-open=true] .dock-journal { display: none; }
+  .live-exposure { gap: .5rem; }
+}
+@container trading (width < 65rem) {
+  .ticket-toolbar, .dock-progress { gap: 0; }
+  .dock-journal, .ticket-status { display: none; }
+  .dock-context { padding-inline: .25rem; }
+  .ticket-toolbar [role=tab] span:not(.text-caution-bright) { display: none; }
+}
+@container trading (width < 56rem) {
+  .dock-net { display: none; }
+  .trading-dock[data-open=true] .dock-context { order: -1; margin-inline: 0 auto; }
+}
+@container trading (width < 43rem) {
+  .dock-equity { display: none; }
+}
+.trading-dock:not([data-dock=bottom]) .ticket-toolbar {
+  display: grid;
+  padding-right: .25rem;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.trading-dock:not([data-dock=bottom]) .ticket-toolbar [role=tablist] {
+  grid-column: 1 / -1;
+  border-bottom: 1px solid var(--color-line);
+}
+.trading-dock:not([data-dock=bottom]) .ticket-toolbar [role=tab] {
+  flex: 1 1 auto;
+  justify-content: center;
+  padding-inline: .25rem;
+  white-space: normal;
+  flex-wrap: wrap;
+  gap: .25rem;
+}
+.trading-dock:not([data-dock=bottom]) .dock-context {
+  grid-column: 1 / -1;
+  margin: 0;
+  order: -1;
+  padding: .5rem;
+  border-bottom: 1px solid var(--color-line);
+}
+.trading-dock:not([data-dock=bottom]) .ticket-status { display: inline; }
+.trading-dock:not([data-dock=bottom]) .live-exposure { flex-wrap: wrap; gap: .25rem .75rem; }
+.trading-dock:not([data-dock=bottom]) .dock-controls { justify-content: flex-end; }
+.trading-dock:not([data-dock=bottom]) .dock-progress .dock-equity { display: inline; margin-right: .25rem; }
+.trading-dock:not([data-dock=bottom]) .dock-action, .trading-dock:not([data-dock=bottom]) .dock-progress { padding-inline: .375rem; gap: .25rem; }
+.trading-dock:not([data-dock=bottom]) [role=tab] span.font-mono { display: inline; }
+@container trading (width < 46rem) {
+  .execution-ledger, .execution-ledger tbody { display: block; }
+  .execution-ledger thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .execution-ledger tr { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; padding: .75rem; border-bottom: 1px solid var(--color-line); }
+  .execution-ledger tr td { display: block; height: auto; min-width: 0; padding: 0; text-align: left; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .execution-ledger td::before { display: block; content: attr(data-label); font: 450 var(--text-ui-meta) var(--font-sans); color: var(--color-muted); }
+  .execution-ledger tr td[data-label=Actions] { grid-column: 1 / -1; text-align: right; }
+  .execution-ledger tr td[data-label=Actions]::before { display: none; }
+}
+.order-ticket {
+  display: grid;
+  grid-template-columns: minmax(28rem, 2fr) minmax(14rem, 1fr) minmax(13rem, 1fr);
+  padding-block: .75rem;
+}
+.order-ticket > * { padding-inline: var(--ui-gutter); min-width: 0; }
+.order-ticket > * + * { border-inline-start: 1px solid var(--color-line); }
+.ticket-inputs {
+  display: grid;
+  grid-template-columns: 1.25fr 1.1fr 1fr 1fr;
+  align-items: center;
+  gap: .5rem;
+}
+.ticket-inputs > :nth-child(-n+2) { grid-column: span 2; }
+.ticket-inputs > strong { display: flex; align-items: center; min-height: var(--ui-button); }
+.ticket-segments { display: flex; align-items: stretch; gap: .25rem; }
+.ticket-segments button, .ticket-side {
+  flex: 1;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  font-size: var(--text-ui-control);
+  min-height: var(--ui-button);
+  font-weight: 600;
+}
+.ticket-segments button { background: var(--color-surface-2); color: var(--color-muted); }
+.ticket-segments button:hover { background: var(--color-surface-3); color: var(--color-ink); }
+.ticket-segments [aria-pressed=true] { background: var(--ui-selection); color: var(--color-active-bright); border-color: var(--color-focus); }
+.ticket-field { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: .25rem; font-size: var(--text-ui-meta); }
+.ticket-field #ticket-quantity { width: 0; min-width: 0; flex: 1 1 0%; }
+.ticket-field > :first-child { min-height: var(--text-ui-meta--line-height); }
+.ticket-field > div:first-child { flex-wrap: wrap; row-gap: 0; }
+.ticket-field input.field-input { min-width: 0; padding-inline: .5rem; }
+.ticket-field input[aria-invalid=true] { border-color: var(--color-loss-bright); }
+.ticket-field label:has(input) { cursor: pointer; }
+.ticket-summary { display: grid; align-content: start; gap: .25rem; color: var(--color-muted); }
+.ticket-summary div { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.ticket-summary strong, .ticket-summary details div span + span { font-family: var(--font-mono); font-weight: 550; overflow-wrap: anywhere; }
+.ticket-summary details { border-top: 1px solid var(--color-line); padding-top: .25rem; }
+.ticket-summary details[open] { display: grid; gap: .25rem; }
+.ticket-submit { display: flex; flex-direction: column; justify-content: space-between; gap: .75rem; }
+.ticket-side {
+  color: var(--side-ink);
+  border-color: color-mix(in srgb, var(--side-color) 65%, var(--color-line));
+  background: color-mix(in srgb, var(--side-color) 12%, var(--color-surface-1));
+  min-height: var(--ui-input);
+  overflow-wrap: anywhere;
+}
+.ticket-side[data-side=buy] { --side-ink: var(--color-profit-bright); --side-color: var(--color-profit); }
+.ticket-side[data-side=sell] { --side-ink: var(--color-loss-bright); --side-color: var(--color-loss); }
+.ticket-side:hover:not(:disabled) { border-color: var(--side-color); background: color-mix(in srgb, var(--side-color) 19%, var(--color-surface-1)); }
+.ledger-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; padding: var(--ui-gutter); }
+.ledger-empty:not([role=alert]) { color: var(--color-muted); }
+.execution-ledger { width: 100%; white-space: nowrap; }
+.execution-ledger :is(th, td) { padding-inline: .75rem; text-align: right; border-bottom: 1px solid var(--color-line); }
+.execution-ledger :is(th, td):nth-child(-n+2) { text-align: left; }
+.execution-ledger th { height: var(--ui-row); position: sticky; top: 0; background: var(--color-surface-2); }
+.execution-ledger button { min-height: var(--ui-button); padding-inline: .5rem; border-radius: var(--radius-control); font-weight: 550; }
+.execution-ledger button:not(.text-loss-bright) { color: var(--color-active-bright); }
+.execution-ledger button:hover:not(:disabled) { background: var(--color-surface-3); }
+@container trading (width < 68rem) {
+  .order-ticket > * { padding-inline: .5rem; }
+  .ticket-inputs { grid-template-columns: 1.4fr 1.25fr 1fr 1fr; }
+  .ticket-inputs .ticket-field button.tool-button { width: 1.5rem; }
+  .ticket-field input.field-input { padding-inline: .25rem; }
+  .ticket-summary div { gap: .25rem; }
+  .ticket-toolbar [role=tab] { padding-inline: .5rem; }
+}
+@container trading (width < 55rem) {
+  .order-ticket { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .75rem 0; }
+  .ticket-inputs { grid-column: 1 / -1; }
+  .ticket-summary { border-inline-start: 0; }
+
+}
+@container trading (width < 34rem) {
+
+  .ticket-inputs { grid-template-columns: 1fr 1fr; }
+  .ticket-inputs > :nth-child(2) { grid-row: 3; }
+  .order-ticket { grid-template-columns: minmax(0, 1fr); }
+  .ticket-submit { border-inline-start: 0; }
+  .order-ticket .ticket-summary, .order-ticket .ticket-submit { border-inline-start: 0; border-top: 1px solid var(--color-line); padding-block-start: .75rem; }
+}

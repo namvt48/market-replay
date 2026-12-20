@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -105,7 +106,19 @@ func (s *Server) handleUploadJournalImage(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	caption := r.PostFormValue("timeline")
+	if caption != "" {
+		var frame struct {
+			Format, Symbol, Stage, Tf string
+			At                        int64
+		}
+		if len(caption) > 256<<10 || json.Unmarshal([]byte(caption), &frame) != nil || frame.Format != "timeline/1" || frame.At <= 0 || frame.Symbol == "" || frame.Stage == "" || !validTimeframe(frame.Tf) {
+			writeError(w, fmt.Errorf("%w: invalid timeline metadata", errBadRequest))
+			return
+		}
+	}
 	img := model.JournalImage{
+		Caption:   caption,
 		ID:        "img_" + uuid.NewString(),
 		SessionID: sessionID,
 		Mime:      contentType,

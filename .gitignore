@@ -1,6 +1,7 @@
 # Go
 /bin/
 /server
+/market-replay.log
 
 # Deploy secrets — DuckDNS token & compose .env must NEVER be committed.
 # deploy/duckdns-update.sh reads /etc/duckdns/duckdns.conf on the server

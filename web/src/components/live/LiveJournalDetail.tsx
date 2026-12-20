@@ -1,5 +1,5 @@
 import { Download, ImagePlus, Trash2, Upload } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type RefObject } from 'react'
 import { deleteJournalImage, fetchSymbols, fetchTrades, listJournalImages, putTrades, uploadJournalImage } from '../../api/client'
 import type { JournalImageMeta } from '../../api/client'
 import type { ClosedTrade, SymbolMeta } from '../../api/types'
@@ -9,13 +9,9 @@ import type { AccountStage } from './live-calendar'
 import { DetailDialog } from '../ui/DetailDialog'
 import { MarkdownPreview } from '../review/MarkdownPreview'
 import { TradeHistoryTable } from '../trades/TradeHistoryTable'
-import { buildTradeFromForm } from './live-trade-form'
-import type { TradeForm } from './live-trade-form'
 import { liveTradesToCsv, parseLiveTradesCsv } from './live-csv'
 import { LiveTradeReviewDialog } from './LiveTradeReviewDialog'
 import { useUiStore } from '../../store/ui-store'
-
-const emptyForm: TradeForm = { symbol: '', side: 'long', qty: '1', entryPrice: '', exitPrice: '', stopLoss: '', takeProfit: '', entryTime: '', exitTime: '' }
 
 const tradeMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 })
 
@@ -27,6 +23,8 @@ function pnlLabel(cents: number): string {
 }
 
 interface Props {
+  returnFocusRef?: RefObject<HTMLButtonElement | null>
+  actionError?: string
   sessionId: string
   title: string
   stage: AccountStage
@@ -38,13 +36,14 @@ interface Props {
   onCompose: (templateId: string) => void
 }
 
-export function LiveJournalDetail({ sessionId, title, stage, onClose, onChanged, onDelete, onToggleStage, templates, onCompose }: Props) {
+export function LiveJournalDetail({ returnFocusRef, actionError, sessionId, title, stage, onClose, onChanged, onDelete, onToggleStage, templates, onCompose }: Props) {
   const openReview = useUiStore((state) => state.openReview)
   const [images, setImages] = useState<JournalImageMeta[]>([])
   const [symbols, setSymbols] = useState<SymbolMeta[]>([])
   const [trades, setTrades] = useState<ClosedTrade[]>([])
-  const [form, setForm] = useState<TradeForm>(emptyForm)
-  const [saving, setSaving] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [composeTemplate, setComposeTemplate] = useState('')
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [importFeedback, setImportFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
@@ -52,21 +51,30 @@ export function LiveJournalDetail({ sessionId, title, stage, onClose, onChanged,
   const [note, setNote] = useState(() => loadLiveNote(sessionId))
   const [noteMode, setNoteMode] = useState<'write' | 'preview'>('write')
   const [imageFeedback, setImageFeedback] = useState<string | null>(null)
-  const [detailView] = useState<'account' | 'legacy'>('account')
   const [tradeReviewOpen, setTradeReviewOpen] = useState(false)
 
   const totalPnlCents = useMemo(() => trades.reduce((sum, trade) => sum + trade.realizedCents, 0), [trades])
 
   const reload = useCallback(async () => {
-    const [imgs, trs] = await Promise.all([
-      listJournalImages(sessionId),
-      fetchTrades(sessionId),
-    ])
-    setImages(imgs)
-    setTrades(trs)
+    setLoading(true)
+    setLoadError(false)
+    try {
+      setTrades(await fetchTrades(sessionId))
+    } catch {
+      setLoadError(true)
+    } finally {
+      setLoading(false)
+    }
+  }, [sessionId])
+
+  const reloadImages = useCallback(async () => {
+    setImages(await listJournalImages(sessionId))
   }, [sessionId])
 
   useEffect(() => { void reload() }, [reload])
+  useEffect(() => {
+    void reloadImages().catch(() => setImageFeedback('Could not load screenshots. Reopen the journal to try again.'))
+  }, [reloadImages])
 
   useEffect(() => {
     let current = true
@@ -78,7 +86,7 @@ export function LiveJournalDetail({ sessionId, title, stage, onClose, onChanged,
     setImageFeedback(null)
     try {
       await uploadJournalImage(sessionId, file)
-      await reload()
+      await reloadImages()
       setImageFeedback(`${file.name} attached.`)
     } catch {
       setImageFeedback(`Couldn't attach ${file.name}. Try again.`)
@@ -93,20 +101,12 @@ export function LiveJournalDetail({ sessionId, title, stage, onClose, onChanged,
   }
 
   const handleDeleteImage = async (id: string) => {
-    await deleteJournalImage(id)
-    await reload()
-  }
-
-  const handleAddTrade = async () => {
-    setSaving(true)
     try {
-      const next = buildTradeFromForm(form)
-      await putTrades(sessionId, [...trades, { ...next, sessionId, createdAt: next.exitTs }])
-      onChanged()
-      setForm(emptyForm)
-      await reload()
-    } finally {
-      setSaving(false)
+      await deleteJournalImage(id)
+      await reloadImages()
+      setImageFeedback(null)
+    } catch {
+      setImageFeedback('Could not remove this image. Reopen the journal to check.')
     }
   }
 
@@ -131,6 +131,7 @@ export function LiveJournalDetail({ sessionId, title, stage, onClose, onChanged,
   }
 
   const handleImportCsv = async (file: File) => {
+    setImporting(true)
     setImportFeedback(null)
     try {
       const imported = parseLiveTradesCsv(await file.text())
@@ -138,132 +139,127 @@ export function LiveJournalDetail({ sessionId, title, stage, onClose, onChanged,
         setImportFeedback({ tone: 'error', text: 'No valid trades found in the file.' })
         return
       }
-      const rows: ClosedTrade[] = imported.map((row) => ({ ...row, sessionId, createdAt: row.exitTs }))
-      await putTrades(sessionId, [...trades, ...rows])
+      const tradeFingerprint = (t: { symbol: string; side: string; entryTs: number; exitTs: number; entryPriceTicks: number; exitPriceTicks: number }) =>
+        `${t.symbol}|${t.side}|${t.entryTs}|${t.exitTs}|${t.entryPriceTicks}|${t.exitPriceTicks}`
+      const existing = new Set(trades.map(tradeFingerprint))
+      const uniqueRows: ClosedTrade[] = []
+      let skipped = 0
+      for (const row of imported) {
+        const fp = tradeFingerprint(row)
+        if (existing.has(fp)) {
+          skipped += 1
+          continue
+        }
+        existing.add(fp)
+        uniqueRows.push({ ...row, sessionId, createdAt: row.exitTs })
+      }
+      if (uniqueRows.length === 0) {
+        setImportFeedback({ tone: 'ok', text: `All ${skipped} trade${skipped === 1 ? '' : 's'} already exist (0 duplicates imported).` })
+        return
+      }
+      await putTrades(sessionId, [...trades, ...uniqueRows])
       onChanged()
-      setImportFeedback({ tone: 'ok', text: `Imported ${imported.length} trade${imported.length === 1 ? '' : 's'}.` })
+      const dupNote = skipped > 0 ? ` (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped)` : ''
+      setImportFeedback({ tone: 'ok', text: `Imported ${uniqueRows.length} trade${uniqueRows.length === 1 ? '' : 's'}${dupNote}.` })
       await reload()
+    } catch {
+      setImportFeedback({ tone: 'error', text: 'Could not import trades. Check the CSV and try again.' })
     } finally {
+      setImporting(false)
       if (importInputRef.current) importInputRef.current.value = ''
     }
   }
 
-  if (detailView === 'account') return (
-    <>
-      <LiveAccountDetailSurface
-        sessionId={sessionId}
-        title={title}
-        stage={stage}
-        trades={trades}
-        confirmingDelete={confirmingDelete}
-        onClose={onClose}
-        onDelete={onDelete}
-        onToggleStage={onToggleStage}
-        onConfirmDelete={() => setConfirmingDelete(true)}
-        onOpenTradeReview={() => setTradeReviewOpen(true)}
-        onOpenExistingTradeReview={(tradeId) => openReview({ id: sessionId, type: 'live', title }, tradeId)}
-      />
-      {tradeReviewOpen ? <LiveTradeReviewDialog sessionId={sessionId} accountName={title} symbols={symbols} onClose={() => setTradeReviewOpen(false)} onSave={handleReviewedTrade} /> : null}
-    </>
-  )
-
+  const winners = trades.filter((trade) => trade.realizedCents > 0).length
+  const losers = trades.filter((trade) => trade.realizedCents < 0).length
+  const winRate = trades.length ? (winners / trades.length) * 100 : 0
+  const addButton = useRef<HTMLButtonElement>(null)
   return (
-    <DetailDialog
-      titleId="live-journal-detail-heading"
-      title={
-        <div className="flex min-w-0 items-center gap-2">
-          <h2 id="live-journal-detail-heading" className="truncate text-ui-title font-semibold text-ink">{title}</h2>
-          <span
-            className={`shrink-0 rounded-[12px] px-2.5 py-1 font-mono text-ui-meta font-semibold ${
-              totalPnlCents > 0 ? 'bg-profit/25 text-profit-bright' : totalPnlCents < 0 ? 'bg-loss/20 text-loss-bright' : 'bg-surface-2 text-muted'
-            }`}
-          >
-            {pnlLabel(totalPnlCents)}
-          </span>
-        </div>
-      }
-      status={
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onToggleStage}
-            aria-label={`Mark ${title} ${stage === 'eval' ? 'funded' : 'eval'}`}
-            className={`flex w-[4.5rem] items-center justify-center rounded-control px-2 py-1 font-mono text-ui-meta font-semibold transition-colors ${stage === 'eval' ? 'bg-[#f59e0b]/15 text-[#fbbf24] hover:bg-[#f59e0b]/25' : 'bg-[#10b981]/15 text-[#34d399] hover:bg-[#10b981]/25'}`}
-          >
+    <>
+      <DetailDialog
+        contentClassName="sm:w-[min(65rem,calc(100vw-2rem))]!"
+        titleId="live-account-detail-heading"
+        returnFocusRef={returnFocusRef}
+        title={
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="shrink-0 rounded-control bg-profit/10 px-2 py-1 text-ui-meta font-semibold text-profit-bright">LIVE</span>
+            <h2 id="live-account-detail-heading" className="min-w-0 truncate text-ui-section font-semibold text-ink" title={title}>{title}</h2>
+          </div>
+        }
+        status={<>
+          <button type="button" onClick={onToggleStage} aria-label={`Mark ${title} ${stage === 'eval' ? 'funded' : 'eval'}`}
+            title={stage === 'eval' ? 'Mark as funded' : 'Mark as evaluation'} className={`inline-flex min-h-(--ui-button) min-w-20 shrink-0 items-center justify-center gap-1 rounded-control border border-transparent px-2 text-ui-meta font-semibold hover:border-current ${stage === 'eval' ? 'bg-evaluation/10 text-evaluation' : 'bg-profit/10 text-profit-bright'}`}>
             {stage === 'eval' ? 'EVAL' : 'FUNDED'}
           </button>
-          <button
-            type="button"
-            onClick={() => { if (confirmingDelete) onDelete(); else setConfirmingDelete(true) }}
+          <button type="button" onClick={() => { if (confirmingDelete) onDelete(); else setConfirmingDelete(true) }}
             aria-label={confirmingDelete ? 'Confirm delete account' : 'Delete account'}
-            className={`flex h-8 items-center gap-1.5 rounded-control px-2 font-mono text-ui-meta font-semibold transition-colors ${confirmingDelete ? 'bg-loss/20 text-loss-bright' : 'text-muted hover:bg-loss/10 hover:text-loss-bright'}`}
-          >
-            <Trash2 size={14} />
-            {confirmingDelete ? 'Confirm?' : 'Delete'}
+            className={`flex min-h-(--ui-button) items-center gap-2 rounded-control px-2 text-ui-control ${confirmingDelete ? 'bg-loss/15 text-loss-bright' : 'text-muted hover:bg-loss/10 hover:text-loss-bright'}`}>
+            <Trash2 size={16} /><span className={confirmingDelete ? '' : 'max-sm:hidden'}>{confirmingDelete ? 'Confirm?' : 'Delete'}</span>
           </button>
-        </div>
-      }
-      onClose={onClose}
-    >
-      <div className="sticky top-0 z-10 border-b border-line bg-[#101114] px-4 py-4 sm:px-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        </>}
+        onClose={onClose}
+      >
+        {actionError && <p role="alert" className="p-3 text-ui-body text-loss-bright">{actionError}</p>}
+        {loadError && <p role="alert" className="flex flex-wrap items-center gap-2 p-3 text-ui-body text-loss-bright">
+          Trade history is unavailable. <button type="button" className="secondary-button" onClick={() => void reload()}>Retry</button>
+        </p>}
+        {loading ? <p className="ui-loading" role="status">Loading trade history…</p> : !loadError && (
+          <dl className="grid grid-cols-2 gap-px border-b border-line bg-line sm:grid-cols-4">
+            <StatCard label="Net P&L" value={pnlLabel(totalPnlCents)} tone={totalPnlCents > 0 ? 'text-profit-bright' : totalPnlCents < 0 ? 'text-loss-bright' : 'text-ink'} />
+            <StatCard label="Closed trades" value={String(trades.length)} />
+            <StatCard label="Win rate" value={trades.length ? `${winRate.toFixed(1)}%` : '—'} />
+            <StatCard label="Winners / losers" value={`${winners} / ${losers}`} />
+          </dl>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-surface-0 p-4">
           <div>
-            <h4 className="text-ui-control font-semibold text-ink">Add trade</h4>
-            <p className="mt-0.5 text-ui-meta text-muted">Record a closed position for this account.</p>
+            <h3 className="text-ui-title font-semibold text-ink">Trade history</h3>
+            <p className="text-ui-table text-muted">Record a closed trade or select one to review it.</p>
           </div>
-          <div className="flex items-center gap-1.5">
-            <button type="button" className="tool-button gap-1.5" aria-label="Export trades CSV" onClick={handleExportCsv} disabled={trades.length === 0}>
-              <Download size={14} /> Export CSV
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="secondary-button" aria-label="Export trades CSV" disabled={loading || loadError || !trades.length} onClick={handleExportCsv}>
+              <Download size={16} />Export CSV
             </button>
-            <label className="tool-button gap-1.5">
-              <Upload size={14} /> Import CSV
-              <input ref={importInputRef} type="file" accept=".csv,text/csv" className="sr-only" aria-label="Import trades CSV" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImportCsv(f) }} />
+            <label className="secondary-button cursor-pointer focus-within:outline-2 focus-within:outline-focus has-disabled:cursor-not-allowed has-disabled:opacity-50">
+              <Upload size={16} />Import CSV
+              <input ref={importInputRef} type="file" accept=".csv,text/csv" className="sr-only" aria-label="Import trades CSV"
+                disabled={loading || loadError || importing} onChange={(e) => { const file = e.target.files?.[0]; if (file) void handleImportCsv(file) }} />
             </label>
+            <button type="button" ref={addButton} className="primary-button" disabled={loading || loadError || importing} onClick={() => setTradeReviewOpen(true)}>+ Trade</button>
           </div>
+          {importFeedback && <p role="status" className={`w-full text-ui-table ${importFeedback.tone === 'ok' ? 'text-profit-bright' : 'text-loss-bright'}`}>{importFeedback.text}</p>}
         </div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <select className="field-input h-10" value={form.symbol} onChange={(e) => setForm({ ...form, symbol: e.target.value })} aria-label="Trade symbol">
-            <option value="" disabled>Select symbol</option>
-            {symbols.map((symbol) => <option key={symbol.symbol} value={symbol.symbol}>{symbol.symbol} · {symbol.name}</option>)}
-          </select>
-          <select className="field-input h-10" value={form.side} onChange={(e) => setForm({ ...form, side: e.target.value as 'long' | 'short' })} aria-label="Side">
-            <option value="long">Long</option>
-            <option value="short">Short</option>
-          </select>
-          <input className="field-input h-10" type="number" min={1} placeholder="Quantity" value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} aria-label="Quantity" />
-          <input className="field-input h-10" type="number" step="any" placeholder="Entry price ($)" value={form.entryPrice} onChange={(e) => setForm({ ...form, entryPrice: e.target.value })} aria-label="Entry price" />
-          <input className="field-input h-10" type="number" step="any" placeholder="Exit price ($)" value={form.exitPrice} onChange={(e) => setForm({ ...form, exitPrice: e.target.value })} aria-label="Exit price" />
-        </div>
-        <div className="mt-3 flex items-center gap-3">
-          <button type="button" className="primary-button h-9" disabled={saving || !form.symbol || !form.entryPrice || !form.exitPrice} onClick={() => void handleAddTrade()}>
-            {saving ? 'Saving…' : 'Add trade'}
-          </button>
-          {importFeedback && (
-            <p role="status" className={`text-ui-meta ${importFeedback.tone === 'ok' ? 'text-profit-bright' : 'text-loss-bright'}`}>{importFeedback.text}</p>
-          )}
-        </div>
-      </div>
-
-      <section className="p-4 sm:p-5">
-        <div className="space-y-4">
-          <div className="overflow-hidden rounded-control border border-line bg-surface-0">
-            <div className="flex h-10 items-center justify-between gap-2 border-b border-line px-3">
-              <h4 className="min-w-0 truncate text-ui-meta font-semibold uppercase tracking-[0.08em] text-muted">Journal note</h4>
+        {!loadError && !loading && !!trades.length && (
+          <TradeHistoryTable
+            headingId={`live-trade-history-${sessionId}`}
+            onTradeClick={(trade) => openReview({ id: sessionId, type: 'live', title }, trade.id)}
+            trades={trades.map((trade) => ({
+              id: trade.id, symbol: trade.symbol, side: trade.side, qty: trade.qty,
+              // Live timestamps are in milliseconds; the shared table expects seconds.
+              entryTime: trade.entryTs / 1000, exitTime: trade.exitTs / 1000,
+              realizedCents: trade.realizedCents, mfeTicks: trade.mfeTicks, maeTicks: trade.maeTicks, rMultiple: trade.rMultiple,
+            }))}
+          />
+        )}
+        {!loading && !loadError && !trades.length && <p className="border-t border-line px-4 py-6 text-center text-ui-body text-muted">No closed trades yet.</p>}
+        <section className="grid gap-4 border-t border-line bg-surface-1 p-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" aria-label="Account journal">
+          <div className="min-w-0 overflow-hidden rounded-control border border-line bg-surface-0">
+            <div className="flex min-h-(--ui-panel) flex-wrap items-center justify-between gap-2 border-b border-line px-3">
+              <h4 className="min-w-0 truncate text-ui-title font-semibold text-ink">Journal note</h4>
               <div className="flex shrink-0 rounded-control bg-surface-2 p-0.5">
-                <button type="button" onClick={() => setNoteMode('write')} aria-pressed={noteMode === 'write'} className="rounded-control px-2.5 py-1 text-ui-meta text-muted aria-pressed:bg-surface-3 aria-pressed:text-ink">Write</button>
-                <button type="button" onClick={() => setNoteMode('preview')} aria-pressed={noteMode === 'preview'} className="rounded-control px-2.5 py-1 text-ui-meta text-muted aria-pressed:bg-surface-3 aria-pressed:text-ink">Preview</button>
+                <button type="button" onClick={() => setNoteMode('write')} aria-pressed={noteMode === 'write'} className="min-h-(--ui-button) rounded-control px-3 text-ui-control text-muted aria-pressed:bg-active/15 aria-pressed:text-active-bright">Write</button>
+                <button type="button" onClick={() => setNoteMode('preview')} aria-pressed={noteMode === 'preview'} className="min-h-(--ui-button) rounded-control px-3 text-ui-control text-muted aria-pressed:bg-active/15 aria-pressed:text-active-bright">Preview</button>
               </div>
             </div>
             <div className="min-h-28 p-3">
               {noteMode === 'write' ? (
                 <textarea
-                  autoFocus
                   value={note}
                   onChange={(event) => { setNote(event.target.value); saveLiveNote(sessionId, event.target.value) }}
                   onPaste={handleImagePaste}
                   placeholder="Enter your journal note in Markdown."
                   aria-label="Journal note Markdown"
-                  className="min-h-24 w-full resize-none bg-transparent text-ui-control leading-6 text-ink outline-none placeholder:italic placeholder:text-dim"
+                  className="min-h-28 w-full resize-y bg-transparent text-ui-journal text-ink placeholder:text-dim"
                 />
               ) : note ? (
                 <MarkdownPreview markdown={note} />
@@ -271,99 +267,50 @@ export function LiveJournalDetail({ sessionId, title, stage, onClose, onChanged,
                 <p className="italic text-ui-control text-dim">Nothing to preview yet.</p>
               )}
             </div>
-            <div className="flex min-h-14 flex-wrap items-center gap-2 border-t border-line px-3">
-              <select className="field-input h-9 min-w-40 flex-1" value={composeTemplate} onChange={(e) => setComposeTemplate(e.target.value)} aria-label="Stats template">
-                <option value="" disabled>Pick a template…</option>
+            <div className="flex min-h-14 flex-wrap items-center gap-2 border-t border-line p-3">
+              <select disabled={!templates.length} className="field-input min-w-40 max-w-full flex-1" value={composeTemplate} onChange={(e) => setComposeTemplate(e.target.value)} aria-label="Stats template">
+                <option value="" disabled>{templates.length ? 'Pick a template…' : 'Create a stats template first'}</option>
                 {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
-              <button type="button" className="primary-button h-9" disabled={!composeTemplate} onClick={() => onCompose(composeTemplate)}>Compose</button>
+              <button type="button" className="secondary-button" disabled={!composeTemplate} onClick={() => onCompose(composeTemplate)}>Compose</button>
             </div>
           </div>
-        </div>
 
-        <TradeHistoryTable
-          headingId="live-trade-history"
-          fullBleed
-          trades={trades.map((trade) => ({
-            id: trade.id,
-            symbol: trade.symbol,
-            side: trade.side,
-            qty: trade.qty,
-            // Live journal trades are stored in milliseconds on the wire
-            // (buildTradeFromForm uses Date.now(), CSV import uses Date.parse);
-            // TradeHistoryTable formats chart seconds, so convert for display.
-            entryTime: trade.entryTs / 1000,
-            exitTime: trade.exitTs / 1000,
-            realizedCents: trade.realizedCents,
-            mfeTicks: trade.mfeTicks,
-            maeTicks: trade.maeTicks,
-            rMultiple: trade.rMultiple,
-          }))}
-        />
-
-        <div className="mt-4 rounded-control border border-line bg-surface-0 p-3" onPaste={handleImagePaste} tabIndex={0} aria-label="Screenshots. Paste an image or attach one from your device.">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div><h4 className="text-ui-control font-semibold text-ink">Screenshots</h4><p className="mt-0.5 text-ui-meta text-muted">Paste an image here or attach one from your device.</p></div>
-          <label className="tool-button mb-2 inline-flex items-center gap-1.5">
-            <ImagePlus size={15} /> Attach image
-            <input type="file" accept="image/*" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleUpload(f); e.target.value = '' }} />
-          </label>
+          <div className="min-w-0 rounded-control border border-line bg-surface-0 p-3" onPaste={handleImagePaste} tabIndex={0} aria-label="Screenshots. Paste an image or attach one from your device.">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div><h4 className="text-ui-title font-semibold text-ink">Screenshots</h4><p className="mt-0.5 text-ui-meta text-muted">Paste an image here or attach one from your device.</p></div>
+              <label className="secondary-button cursor-pointer focus-within:outline-2 focus-within:outline-focus">
+                <ImagePlus size={15} /> Attach image
+                <input type="file" accept="image/*" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleUpload(f); e.target.value = '' }} />
+              </label>
+            </div>
+            {imageFeedback ? <p role="status" className="mb-2 text-ui-meta text-muted">{imageFeedback}</p> : null}
+            {images.length === 0 && <p className="text-ui-body text-muted">No screenshots yet.</p>}
+            <ul className="grid grid-cols-2 gap-2">
+              {images.map((img) => (
+                <li key={img.id} className="group relative overflow-hidden rounded-control border border-line bg-chart">
+                  <img src={`/api/v1/images/${img.id}`} alt={img.caption || 'journal screenshot'} className="aspect-video w-full object-cover" loading="lazy" />
+                  <button type="button" onClick={() => void handleDeleteImage(img.id)} className="tool-button absolute right-1 top-1 bg-surface-0 text-loss-bright" aria-label={`Delete ${img.id}`}>
+                    <Trash2 size={13} />
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
-          {imageFeedback ? <p role="status" className="mb-2 text-ui-meta text-muted">{imageFeedback}</p> : null}
-          {images.length === 0 && <p className="text-ui-body text-muted">No screenshots yet.</p>}
-          <ul className="grid grid-cols-3 gap-2">
-            {images.map((img) => (
-              <li key={img.id} className="group relative overflow-hidden rounded-panel border-2 border-active bg-chart">
-                <img src={`/api/v1/images/${img.id}`} alt={img.caption || 'journal screenshot'} className="aspect-video w-full object-cover" loading="lazy" />
-                <button type="button" onClick={() => void handleDeleteImage(img.id)} className="absolute right-1 top-1 rounded bg-surface-0/90 p-1 text-loss-bright opacity-0 transition-opacity group-hover:opacity-100" aria-label={`Delete ${img.id}`}>
-                  <Trash2 size={13} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
-    </DetailDialog>
+        </section>
+      </DetailDialog>
+      {tradeReviewOpen && <LiveTradeReviewDialog sessionId={sessionId} accountName={title} symbols={symbols} returnFocusRef={addButton}
+        onClose={() => setTradeReviewOpen(false)} onSave={handleReviewedTrade} />}
+    </>
   )
 }
 
 /** Shared stat mini-card, also used by the journal composer preview. */
 export function StatCard({ label, value, tone = 'text-ink' }: { label: string; value: string; tone?: string }) {
   return (
-    <div className="min-h-20 rounded-[14px] border border-line-strong bg-surface-1 px-4 py-3">
-      <dt className="text-ui-body text-muted">{label}</dt>
-      <dd className={`mt-1 font-mono text-lg font-semibold tabular-nums ${tone}`}>{value}</dd>
+    <div className="min-w-0 bg-surface-1 px-4 py-3">
+      <dt className="text-ui-table text-muted">{label}</dt>
+      <dd className={`mt-1 wrap-anywhere font-mono text-ui-section font-semibold tabular-nums ${tone}`}>{value}</dd>
     </div>
   )
-}
-
-function LiveAccountDetailSurface({ sessionId, title, stage, trades, confirmingDelete, onClose, onDelete, onToggleStage, onConfirmDelete, onOpenTradeReview, onOpenExistingTradeReview }: {
-  sessionId: string
-  title: string
-  stage: AccountStage
-  trades: ClosedTrade[]
-  confirmingDelete: boolean
-  onClose: () => void
-  onDelete: () => void
-  onToggleStage: () => void
-  onConfirmDelete: () => void
-  onOpenTradeReview: () => void
-  onOpenExistingTradeReview: (tradeId: string) => void
-}) {
-  const totalPnlCents = trades.reduce((sum, trade) => sum + trade.realizedCents, 0)
-  const winners = trades.filter((trade) => trade.realizedCents > 0).length
-  const losers = trades.filter((trade) => trade.realizedCents < 0).length
-  const winRate = trades.length ? (winners / trades.length) * 100 : 0
-  const exportCsv = () => {
-    const blob = new Blob([liveTradesToCsv(trades)], { type: 'text/csv;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = `${title.trim().replace(/\s+/g, '-') || 'live-account'}-trades.csv`
-    document.body.append(anchor)
-    anchor.click()
-    anchor.remove()
-    URL.revokeObjectURL(url)
-  }
-  return <DetailDialog titleId="live-account-detail-heading" title={<div className="flex min-w-0 items-center gap-2"><h2 id="live-account-detail-heading" className="truncate text-ui-title font-semibold text-ink">{title}</h2><span className={`shrink-0 rounded-control px-2 py-1 font-mono text-ui-meta font-semibold ${totalPnlCents > 0 ? 'bg-profit/15 text-profit-bright' : totalPnlCents < 0 ? 'bg-loss/15 text-loss-bright' : 'bg-surface-2 text-muted'}`}>{pnlLabel(totalPnlCents)}</span></div>} status={<div className="flex shrink-0 items-center gap-1.5"><button type="button" onClick={onToggleStage} aria-label={`Mark ${title} ${stage === 'eval' ? 'funded' : 'eval'}`} className={`flex w-[4.5rem] items-center justify-center rounded-control px-2 py-1 font-mono text-ui-meta font-semibold ${stage === 'eval' ? 'bg-caution/15 text-caution-bright' : 'bg-profit/15 text-profit-bright'}`}>{stage === 'eval' ? 'EVAL' : 'FUNDED'}</button><button type="button" onClick={() => { if (confirmingDelete) onDelete(); else onConfirmDelete() }} aria-label={confirmingDelete ? 'Confirm delete account' : 'Delete account'} className={`flex h-8 items-center gap-1.5 rounded-control px-2 text-ui-meta ${confirmingDelete ? 'bg-loss/20 text-loss-bright' : 'text-muted hover:bg-loss/10 hover:text-loss-bright'}`}><Trash2 size={14} />{confirmingDelete ? 'Confirm?' : 'Delete'}</button></div>} onClose={onClose}><section className="p-4 sm:p-5"><dl className="grid gap-2 sm:grid-cols-4"><StatCard label="Net P&L" value={pnlLabel(totalPnlCents)} tone={totalPnlCents > 0 ? 'text-profit-bright' : totalPnlCents < 0 ? 'text-loss-bright' : 'text-ink'} /><StatCard label="Closed trades" value={String(trades.length)} /><StatCard label="Win rate" value={trades.length ? `${winRate.toFixed(1)}%` : '—'} /><StatCard label="Winners / losers" value={`${winners} / ${losers}`} /></dl><div className="mt-5 flex items-center justify-between gap-3"><div><h3 className="text-ui-control font-semibold text-ink">Trade history</h3><p className="mt-0.5 text-ui-meta text-muted">Review each live execution from this account.</p></div><div className="flex items-center gap-2"><button type="button" onClick={exportCsv} disabled={trades.length === 0} className="secondary-button h-9"><Download size={14} />CSV</button><button type="button" onClick={onOpenTradeReview} className="primary-button h-9">+ Trade</button></div></div></section><TradeHistoryTable headingId={`live-trade-history-${sessionId}`} onTradeClick={(trade) => onOpenExistingTradeReview(trade.id)} trades={trades.map((trade) => ({ id: trade.id, symbol: trade.symbol, side: trade.side, qty: trade.qty, entryTime: trade.entryTs / 1000, exitTime: trade.exitTs / 1000, realizedCents: trade.realizedCents, mfeTicks: trade.mfeTicks, maeTicks: trade.maeTicks, rMultiple: trade.rMultiple }))} /></DetailDialog>
 }

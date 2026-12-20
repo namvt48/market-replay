@@ -1,7 +1,7 @@
-import { useEffect, useRef, type ClipboardEvent, type MouseEvent, type ReactElement } from 'react'
+import { useLayoutEffect, useRef, useState, type ClipboardEvent, type MouseEvent, type ReactElement } from 'react'
 import { clipboardImageFiles, imageFileDataUrl } from '../../lib/clipboard-images'
 
-const imageToken = /!\[([^\]]*)\]\((data:image\/(?:png|jpeg|gif|webp);base64,[^)]+)\)/g
+const imageToken = /!\[([^\]]*)\]\((data:image\/(?:png|jpeg|gif|webp);base64,[^)]+|\/api\/v1\/images\/[\w-]+)\)/g
 
 interface Props {
   value: string
@@ -16,7 +16,7 @@ function inlineImage(src: string, alt: string): HTMLImageElement {
   image.dataset.inlineMarkdownImage = 'true'
   image.contentEditable = 'false'
   image.draggable = false
-  image.className = 'mx-1 inline-block max-h-64 max-w-full cursor-zoom-in rounded-control border border-line align-middle'
+  image.className = 'inline-block max-h-64 max-w-full cursor-zoom-in rounded-control border border-line align-middle'
   return image
 }
 
@@ -36,7 +36,8 @@ function writeMarkdown(root: HTMLDivElement, markdown: string): void {
 function readMarkdown(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ''
   if (!(node instanceof HTMLElement)) return ''
-  if (node instanceof HTMLImageElement && node.dataset.inlineMarkdownImage === 'true') return `![${node.alt}](${node.src})`
+  if (node instanceof HTMLImageElement && node.dataset.inlineMarkdownImage === 'true') return `![${node.alt}](${node.getAttribute('src')})`
+  if (node.dataset.imagePasteMarker === 'true') return ''
   if (node.tagName === 'BR') return '\n'
   const inner = [...node.childNodes].map(readMarkdown).join('')
   return node.tagName === 'DIV' || node.tagName === 'P' ? `${inner}\n` : inner
@@ -54,11 +55,21 @@ function placeCursorAfter(node: Node): void {
 export function InlineMarkdownEditor({ value, onChange, onImageOpen }: Props): ReactElement {
   const editorRef = useRef<HTMLDivElement>(null)
   const lastValue = useRef('')
+  const [pasteError, setPasteError] = useState('')
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const editor = editorRef.current
     if (!editor || lastValue.current === value) return
-    writeMarkdown(editor, value)
+    // A receipt changes only image URLs. Preserve the live selection and
+    // any other paste still reading its file instead of rebuilding the DOM.
+    const before = lastValue.current
+    const images = editor.querySelectorAll<HTMLImageElement>('img[data-inline-markdown-image]')
+    const tokens = images.length ? [...value.matchAll(imageToken)] : []
+    if (images.length && images.length === tokens.length && before.replace(imageToken, '![$1]()') === value.replace(imageToken, '![$1]()')) {
+      images.forEach((image, index) => {
+        if (image.getAttribute('src') !== tokens[index][2]) image.src = tokens[index][2]
+      })
+    } else writeMarkdown(editor, value)
     lastValue.current = value
   }, [value])
 
@@ -74,6 +85,11 @@ export function InlineMarkdownEditor({ value, onChange, onImageOpen }: Props): R
     const files = clipboardImageFiles(event.clipboardData)
     if (files.length === 0) return
     event.preventDefault()
+    setPasteError('')
+    if (files.some((file) => !/^image\/(?:jpeg|png|webp|gif)$/.test(file.type) || file.size > 10 * 1024 * 1024)) {
+      setPasteError('Paste a PNG, JPEG, WebP or GIF up to 10 MiB.')
+      return
+    }
     const editor = editorRef.current
     if (!editor) return
     const selection = window.getSelection()
@@ -93,6 +109,10 @@ export function InlineMarkdownEditor({ value, onChange, onImageOpen }: Props): R
       const last = images.at(-1)
       if (last) placeCursorAfter(last)
       sync()
+    }, () => {
+      if (!marker.isConnected) return
+      marker.remove()
+      setPasteError('Could not read the image. Paste it again.')
     })
   }
 
@@ -104,9 +124,10 @@ export function InlineMarkdownEditor({ value, onChange, onImageOpen }: Props): R
   }
 
   return (
-    <div className="relative h-full min-h-0">
-      {!value ? <span className="pointer-events-none absolute left-0 top-0 italic text-dim">Enter your review in Markdown. Type / for commands…</span> : null}
-      <div ref={editorRef} role="textbox" aria-label="Trade review Markdown" aria-multiline="true" contentEditable suppressContentEditableWarning autoFocus onInput={sync} onBlur={sync} onPaste={paste} onDoubleClick={doubleClick} className="relative h-full min-h-0 overflow-y-auto whitespace-pre-wrap break-words bg-transparent text-ui-control leading-6 text-ink outline-none" />
+    <div className="relative flex h-full min-h-0 flex-col">
+      {pasteError && <p role="alert" className="text-ui-meta text-loss-bright">{pasteError}</p>}
+      {!value ? <span className="pointer-events-none absolute left-0 top-0 text-ui-journal text-muted">What was your setup? How did you manage the trade?</span> : null}
+      <div ref={editorRef} role="textbox" aria-label="Trade review Markdown" aria-multiline="true" contentEditable suppressContentEditableWarning tabIndex={0} onInput={sync} onBlur={sync} onPaste={paste} onDoubleClick={doubleClick} className="relative min-h-0 flex-1 overflow-y-auto rounded-control whitespace-pre-wrap bg-transparent text-ui-journal text-ink [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-active-bright" />
     </div>
   )
 }

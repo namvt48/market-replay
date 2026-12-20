@@ -31,6 +31,7 @@ const (
 // serialized — they duplicate EdgeStats' own fields at the report's top
 // level, so the wire contract omits them here rather than repeating them.
 type EdgeDecomposition struct {
+	TimingTrades         int               `json:"timingTrades"`
 	WinRate              float64           `json:"-"`
 	AverageWinR          float64           `json:"-"`
 	AverageLossR         float64           `json:"-"`
@@ -57,10 +58,20 @@ func tradeRiskTicks(t model.Trade) (int64, bool) {
 	if distance < 0 {
 		distance = -distance
 	}
+	if t.InitialRiskCents != nil {
+		return max(distance, 1), *t.InitialRiskCents > 0
+	}
 	if distance <= 0 {
 		return 0, false
 	}
 	return distance, true
+}
+
+func exactRiskTicks(t model.Trade, fallback int64) float64 {
+	if t.InitialRiskCents != nil && t.FillTickValueCents > 0 && t.Qty > 0 {
+		return float64(*t.InitialRiskCents) / (float64(t.FillTickValueCents) * float64(t.Qty))
+	}
+	return float64(fallback)
 }
 
 // DecomposeEdge separates edge into hit-rate/payoff, timing (MFE vs MAE vs
@@ -88,24 +99,20 @@ func DecomposeEdge(trades []model.Trade, topN int) EdgeDecomposition {
 	var mfeValues, maeValues, realizedValues []float64
 	for _, t := range trades {
 		risk, ok := tradeRiskTicks(t)
-		if !ok {
+		if !ok || t.RMultiple == nil || math.IsNaN(*t.RMultiple) || math.IsInf(*t.RMultiple, 0) {
 			continue
 		}
-		mfe := float64(t.MfeTicks) / float64(risk)
+		mfe := float64(t.MfeTicks) / exactRiskTicks(t, risk)
 		if mfe < 0 {
 			mfe = 0
 		}
-		mae := float64(t.MaeTicks) / float64(risk)
+		mae := math.Abs(float64(t.MaeTicks)) / exactRiskTicks(t, risk)
 		if mae < 0 {
 			mae = 0
 		}
-		realized := 0.0
-		if t.RMultiple != nil {
-			realized = *t.RMultiple
-		}
 		mfeValues = append(mfeValues, mfe)
 		maeValues = append(maeValues, mae)
-		realizedValues = append(realizedValues, realized)
+		realizedValues = append(realizedValues, *t.RMultiple)
 	}
 
 	averageWinR := average(wins)
@@ -113,7 +120,8 @@ func DecomposeEdge(trades []model.Trade, topN int) EdgeDecomposition {
 	averageMfeR := average(mfeValues)
 	averageMaeR := average(maeValues)
 	averageRealizedR := average(rValues)
-	realizedPositive := average(realizedValues)
+	timingMean := average(realizedValues)
+	realizedPositive := timingMean
 	if realizedPositive < 0 {
 		realizedPositive = 0
 	}
@@ -125,9 +133,9 @@ func DecomposeEdge(trades []model.Trade, topN int) EdgeDecomposition {
 
 	var timing TimingFlag
 	switch {
-	case averageMfeR > math.Max(0.5, averageRealizedR)*2.1:
+	case averageMfeR > math.Max(0.5, timingMean)*2.1:
 		timing = TimingExitLeak
-	case averageMaeR <= 0.35 && averageRealizedR > 0:
+	case averageMaeR <= 0.35 && timingMean > 0:
 		timing = TimingEntryGood
 	case averageMaeR > 0.8:
 		timing = TimingEntryRisk
@@ -190,6 +198,7 @@ func DecomposeEdge(trades []model.Trade, topN int) EdgeDecomposition {
 	}
 
 	return EdgeDecomposition{
+		TimingTrades:         len(realizedValues),
 		WinRate:              winRate,
 		AverageWinR:          averageWinR,
 		AverageLossR:         averageLossR,

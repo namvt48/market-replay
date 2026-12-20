@@ -1,0 +1,221 @@
+{
+  "cursor": 1796224200,
+  "remoteBars": 3729,
+  "localBars": 3731,
+  "sourceOnly": [],
+  "localOnly": [
+    1796135700,
+    1796135760
+  ],
+  "differingOHLCV": 18,
+  "days": {
+    "remote": 18,
+    "local": 18
+  },
+  "studies": {
+    "IXR_NWOG": {
+      "remote": {
+        "commands": 109,
+        "labels": 15,
+        "digest": "2591467828ac966e4bf8563a09362a379474965dd09bbc8345e73804449e0c7d"
+      },
+      "local": {
+        "commands": 109,
+        "labels": 15,
+        "digest": "0e3748b48cf9ee80a9a2c169168147a128119f3a66c59c7fadfc79546e50c62e"
+      },
+      "identicalNativeCanvas": false,
+      "timestampedFeatures": {
+        "remote": 4,
+        "local": 4,
+        "remoteOnly": 0,
+        "localOnly": 0,
+        "firstDifference": [
+          null,
+          null
+        ]
+      }
+    },
+    "IXR_TIMEWIN": {
+      "remote": {
+        "commands": 40,
+        "labels": 8,
+        "digest": "789e720c9175624b7efe91985d7cd8a2fbf9c66122a9ddf88f0a11d58a011f89"
+      },
+      "local": {
+        "commands": 40,
+        "labels": 8,
+        "digest": "42c87cff2c55377bcf2bb5e0ad2d2f59d0352ea9f4dc367c4933e14e79ecac8b"
+      },
+      "identicalNativeCanvas": false,
+      "timestampedFeatures": {
+        "remote": 8,
+        "local": 8,
+        "remoteOnly": 2,
+        "localOnly": 2,
+        "firstDifference": [
+          {
+            "txt": "0950-1010",
+            "i0": 1796136600,
+            "i1": 1796137740,
+            "top": 27439.25,
+            "off": 59.375303573040924
+          },
+          {
+            "txt": "0950-1010",
+            "i0": 1796136600,
+            "i1": 1796137740,
+            "top": 27439.25,
+            "off": 60.705039184237066
+          }
+        ]
+      }
+    },
+    "IXR_GBT": {
+      "remote": {
+        "commands": 3517,
+        "labels": 3058,
+        "digest": "a5d231f62807da37cf23cdf0e44562713426eb040d924445e8d692cb7ac5eaff"
+      },
+      "local": {
+        "commands": 3521,
+        "labels": 3062,
+        "digest": "527c9b110fdc513044afc18b284e976400e47686ac55fd47fa35af5529ca670b"
+      },
+      "identicalNativeCanvas": false,
+      "timestampedFeatures": {
+        "remote": 1881,
+        "local": 1883,
+        "remoteOnly": 0,
+        "localOnly": 2,
+        "firstDifference": [
+          null,
+          {
+            "i": 1796135700,
+            "high": true,
+            "p": 27215.5,
+            "hits": [
+              35,
+              50
+            ]
+          }
+        ]
+      }
+    },
+    "IXR_CBMOR": {
+      "remote": {
+        "commands": 171,
+        "labels": 9,
+        "digest": "c33e5b8f7866884831b3ae633cf2bd68a5d10bc7051d683e3d70e0b173c29a3f"
+      },
+      "local": {
+        "commands": 171,
+        "labels": 9,
+        "digest": "a52d83139bb718325ba142b3046fd621a8fb1794bc6e7902322b61fb16fdbf7b"
+      },
+      "identicalNativeCanvas": false,
+      "timestampedFeatures": {
+        "remote": 3,
+        "local": 3,
+        "remoteOnly": 0,
+        "localOnly": 0,
+        "firstDifference": [
+          null,
+          null
+        ]
+      }
+    },
+    "IXR_GBR69": {
+      "remote": {
+        "commands": 8728,
+        "labels": 25,
+        "digest": "4560e752db0db8c2415dceaed2c98c8626b3d55e25422e8bc0e259cbdca17ece"
+      },
+      "local": {
+        "commands": 8728,
+        "labels": 25,
+        "digest": "f119b20b6c794c1e8de50c2fa718a7425758bfa10da934846961e420975c6264"
+      },
+      "identicalNativeCanvas": false,
+      "timestampedFeatures": {
+        "remote": 13,
+        "local": 13,
+        "remoteOnly": 0,
+        "localOnly": 0,
+        "firstDifference": [
+          null,
+          null
+        ]
+      }
+    },
+    "IXR_SDR69": {
+      "remote": {
+        "commands": 155,
+        "labels": 27,
+        "digest": "20cc9adafb24346037018391602437759d799d834957a3860fe69216681d9083"
+      },
+      "local": {
+        "commands": 155,
+        "labels": 27,
+        "digest": "c0f56b8f46a78f8a2ab9e38cc05b08ea7e332b5f4546458f36cc4dd396fb10a9"
+      },
+      "identicalNativeCanvas": false,
+      "timestampedFeatures": {
+        "remote": 6,
+        "local": 6,
+        "remoteOnly": 0,
+        "localOnly": 0,
+        "firstDifference": [
+          null,
+          null
+        ]
+      }
+    },
+    "TV_ASIA": {
+      "remote": {
+        "commands": 368,
+        "labels": 86,
+        "digest": "b9b38b66678f7c343d2d6009487ce1ee7a85e813726c558ca9526ff964fa26b4"
+      },
+      "local": {
+        "commands": 368,
+        "labels": 86,
+        "digest": "028757d4ee881ed008a80e45fa4c56452bd93e40e5ebba970bded787f35173da"
+      },
+      "identicalNativeCanvas": false,
+      "timestampedFeatures": {
+        "remote": 81,
+        "local": 81,
+        "remoteOnly": 0,
+        "localOnly": 0,
+        "firstDifference": [
+          null,
+          null
+        ]
+      }
+    },
+    "TV_DTT": {
+      "remote": {
+        "commands": 193,
+        "labels": 181,
+        "digest": "fdb88b4f1ad5d0eb39b28ad16f481718b335b6e203425ffb86d6686ce4b5ba6c"
+      },
+      "local": {
+        "commands": 193,
+        "labels": 181,
+        "digest": "ade8970c3e07909961afff149ea9622c0eda35d7ba2571fcdd75e4529357558b"
+      },
+      "identicalNativeCanvas": false,
+      "timestampedFeatures": {
+        "remote": 181,
+        "local": 181,
+        "remoteOnly": 0,
+        "localOnly": 0,
+        "firstDifference": [
+          null,
+          null
+        ]
+      }
+    }
+  }
+}

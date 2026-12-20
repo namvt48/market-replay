@@ -95,9 +95,23 @@ export interface ReplaySession {
   createdAt: number
   updatedAt: number
   deletedAt?: number
+  /** Present with summary=true. Win rate is a fraction, timestamps are seconds. */
+  rewound?: boolean
+  sealed?: boolean
+  studyPhase?: string
+  initialBalanceCents?: number
+  gradedCount?: number
+  tradeCount?: number
+  wins?: number
+  netCents?: number
+  winRate?: number
+  firstEntryTs?: number
+  lastExitTs?: number
 }
 
 export interface ClosedTrade {
+  context?: import('../research/market-data').MarketContext
+  ambiguous?: boolean
   id: string
   sessionId: string
   symbol: string
@@ -107,6 +121,10 @@ export interface ClosedTrade {
   entryPriceTicks: number
   exitTs: number
   exitPriceTicks: number
+  fillTickValueCents?: number
+  entryCostCents?: number
+  initialRiskCents?: number
+  stopSlippageCents?: number
   realizedCents: number
   feesCents: number
   mfeTicks: number
@@ -181,6 +199,8 @@ export interface IndicatorInputDescriptor {
   max?: number
   step?: number
   options?: string[]
+  /** Effective period in each named preset, for studies that can also select custom lengths. */
+  presetValues?: Record<string, number>
 }
 
 export interface IndicatorDescriptor {
@@ -189,14 +209,19 @@ export interface IndicatorDescriptor {
   version: number
   meta: {
     onMainPanel: boolean
+    paneHeight?: number
     format?: string
+    family?: string
+    description?: string
+    requires?: string
+    requiredSymbol?: string
   }
   inputs: IndicatorInputDescriptor[]
 }
 
 export interface IndicatorDrawIntent {
   id: number
-  kind: 'ray' | 'line' | 'rectangle' | 'vline' | 'marker' | 'screenText'
+  kind: 'ray' | 'line' | 'rectangle' | 'vline' | 'marker' | 'screenText' | 'polygon'
   label?: string
   t0: number
   y0: number
@@ -212,12 +237,30 @@ export interface IndicatorPlotPoint {
   key: string
   time: number
   value: number
+  kind?: 'line' | 'histogram' | 'circle'
+  color?: string
+  lineWidth?: number
+  lineStyle?: 'solid' | 'dashed' | 'dotted'
+  breakBefore?: boolean
+}
+
+export interface IndicatorPlotLegend {
+  /** Native figure order. Points are chronological, either together or in each [start,end) series slice. */
+  fields: { key: string; title?: string; start?: number; end?: number }[]
+  precision: number
+  compact?: boolean
+  note?: string
 }
 
 export interface IndicatorRunResult {
   draws: IndicatorDrawIntent[]
   plots: IndicatorPlotPoint[]
   onMainPanel?: boolean
+  legend?: string
+  plotLegend?: IndicatorPlotLegend
+  alert?: { time: number; message: string }
+  paneHeight?: number
+  paneRange?: { min: number; max: number }
 }
 
 export interface ActiveIndicator {

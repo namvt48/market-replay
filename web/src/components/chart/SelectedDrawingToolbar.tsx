@@ -25,6 +25,7 @@ import {
   type ReactElement,
 } from 'react'
 import { useDismissableLayer, type DismissReason } from '../../hooks/use-dismissable-layer'
+import { DrawingColorControls } from './DrawingPropertyPopover'
 import { LINE_TOOL_TYPES } from '../../replay/drawing-appearance'
 import type { DrawingAppearance, DrawingAppearancePatch, DrawingBorderStyle } from '../../replay/drawing-appearance'
 import {
@@ -43,6 +44,11 @@ interface SelectedDrawingToolbarConfig {
 }
 
 interface SelectedDrawingToolbarProps {
+  placeToolbar: (
+    toolbar: HTMLElement, requested: DrawingToolbarPosition | null, band?: DrawingAppearance['positionBand'],
+  ) => DrawingToolbarPosition | null
+  propertiesRef: (button: HTMLButtonElement | null) => void
+  favoriteCount: number
   drawing: DrawingAppearance
   drawingName: string
   templates: DrawingTemplate[]
@@ -67,7 +73,6 @@ interface DragState {
 }
 
 const TOOLBAR_BOUNDARY = 8
-const TOOLBAR_DEFAULT_TOP = 8
 const LINE_WIDTHS = [1, 2, 3, 4] as const
 const TEXT_FONT_SIZES = [8, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 40] as const
 const BORDER_STYLE_OPTIONS: readonly { value: DrawingBorderStyle; label: string; css: 'solid' | 'dashed' | 'dotted' }[] = [
@@ -86,7 +91,8 @@ const COLOR_ROWS = [
   ['#aa2e25', '#e64a19', '#f57c00', '#2e7d32', '#00695c', '#00838f', '#1565c0', '#283593', '#4527a0', '#ad1457'],
 ] as const
 
-const BUTTON_CLASS = 'relative grid size-10 shrink-0 place-items-center rounded-control text-muted outline-none transition-colors duration-100 hover:bg-surface-3 hover:text-ink focus-visible:ring-2 focus-visible:ring-active motion-reduce:transition-none sm:size-9'
+const toolbarColors = COLOR_ROWS.flat()
+const BUTTON_CLASS = 'relative grid size-(--ui-button) shrink-0 place-items-center rounded-control text-muted outline-none transition-colors duration-100 hover:bg-surface-3 hover:text-ink focus-visible:ring-2 focus-visible:ring-active motion-reduce:transition-none aria-expanded:bg-active/15 aria-expanded:text-active-bright'
 
 const DRAWING_TOOLBAR_CONFIG: Readonly<Record<string, SelectedDrawingToolbarConfig>> = {
   'text-annotation': { colorTarget: 'text', lineWidth: false },
@@ -102,7 +108,7 @@ function toolbarConfigFor(type: string): SelectedDrawingToolbarConfig {
 function MenuButton({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick: () => void }): ReactElement {
   return (
     <button type="button" role="menuitem" onClick={onClick} className="flex min-h-10 w-full items-center gap-3 rounded-control px-3 text-left text-ui-control text-muted outline-none hover:bg-surface-3 hover:text-ink focus-visible:bg-surface-3 focus-visible:text-ink">
-      <Icon aria-hidden="true" size={15} strokeWidth={1.6} />
+      <Icon aria-hidden="true" size={20} strokeWidth={1.6} />
       <span>{label}</span>
     </button>
   )
@@ -118,6 +124,9 @@ function LinePropertiesIcon(): ReactElement {
 }
 
 export function SelectedDrawingToolbar({
+  placeToolbar,
+  propertiesRef,
+  favoriteCount,
   drawing,
   drawingName,
   templates,
@@ -147,63 +156,92 @@ export function SelectedDrawingToolbar({
   const [templateName, setTemplateName] = useState<string>('')
   const [menuAnchorLeft, setMenuAnchorLeft] = useState<number>(0)
   const layerRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLElement | null>(null)
+  const preferredPosition = useRef<DrawingToolbarPosition | null>(null)
   const positionRef = useRef<DrawingToolbarPosition | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null)
 
-  const applyPosition = useCallback((position: DrawingToolbarPosition): DrawingToolbarPosition | null => {
+  const applyPosition = useCallback((position: DrawingToolbarPosition | null): void => {
     const layer = layerRef.current
-    const container = layer?.parentElement
-    if (!layer || !container) return null
-    const maxX = Math.max(TOOLBAR_BOUNDARY, container.clientWidth - layer.offsetWidth - TOOLBAR_BOUNDARY)
-    const maxY = Math.max(TOOLBAR_BOUNDARY, container.clientHeight - layer.offsetHeight - TOOLBAR_BOUNDARY)
-    const next = {
-      x: Math.min(Math.max(position.x, TOOLBAR_BOUNDARY), maxX),
-      y: Math.min(Math.max(position.y, TOOLBAR_BOUNDARY), maxY),
-    }
-    positionRef.current = next
-    layer.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`
-    return next
-  }, [])
-
-  const defaultPosition = useCallback((): DrawingToolbarPosition => {
-    const layer = layerRef.current
-    const container = layer?.parentElement
-    if (!layer || !container) return { x: TOOLBAR_BOUNDARY, y: TOOLBAR_DEFAULT_TOP }
-    return { x: Math.max(TOOLBAR_BOUNDARY, (container.clientWidth - layer.offsetWidth) / 2), y: TOOLBAR_DEFAULT_TOP }
-  }, [])
+    if (layer) positionRef.current = placeToolbar(layer, position, drawing.positionBand)
+  }, [placeToolbar, drawing.positionBand])
 
   useLayoutEffect(() => {
     const layer = layerRef.current
     const container = layer?.parentElement
     if (!layer || !container) return
-    if (!positionRef.current) positionRef.current = loadContextualDrawingToolbarPosition()
-    const syncPosition = (): void => { applyPosition(positionRef.current ?? defaultPosition()) }
+    if (!positionRef.current) preferredPosition.current = loadContextualDrawingToolbarPosition()
+    const syncPosition = (): void => applyPosition(preferredPosition.current)
     syncPosition()
     window.addEventListener('resize', syncPosition)
-    if (typeof ResizeObserver === 'undefined') return () => window.removeEventListener('resize', syncPosition)
-    const observer = new ResizeObserver(syncPosition)
-    observer.observe(container)
-    observer.observe(layer)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(syncPosition)
+    observer?.observe(container)
+    observer?.observe(layer)
+    container.querySelectorAll('.drawing-toolbar, .chart-hud, .chart-ohlc, .drawing-favorites').forEach(element => observer?.observe(element))
     return () => {
       window.removeEventListener('resize', syncPosition)
-      observer.disconnect()
+      observer?.disconnect()
     }
-  }, [applyPosition, config.lineWidth, defaultPosition, drawing.id])
+  }, [applyPosition, drawing.id, favoriteCount])
+
+  useLayoutEffect(() => {
+    const layer = layerRef.current
+    const container = layer?.parentElement
+    const menu = layer?.querySelector<HTMLElement>('[role=menu]')
+    menuRef.current = menu ?? null
+    if (!layer || !menu || !container) return
+    const align = () => {
+      if (!container.clientWidth) return
+      const bounds = container.getBoundingClientRect()
+      const toolbar = layer.getBoundingClientRect()
+      const below = bounds.bottom - toolbar.bottom - TOOLBAR_BOUNDARY - 4
+      const above = toolbar.top - bounds.top - TOOLBAR_BOUNDARY - 4
+      menu.style.maxWidth = Math.max(0, container.clientWidth - TOOLBAR_BOUNDARY * 2) + 'px'
+      const flip = below < menu.scrollHeight && above > below
+      menu.style.top = flip ? 'auto' : 'calc(100% + .25rem)'
+      menu.style.bottom = flip ? 'calc(100% + .25rem)' : 'auto'
+      menu.style.maxHeight = Math.max(0, flip ? above : below) + 'px'
+      const offset = menuAnchorLeft - (lastTriggerRef.current?.parentElement?.scrollLeft ?? 0)
+      const left = Math.min(offset, bounds.right - toolbar.left - menu.offsetWidth - TOOLBAR_BOUNDARY)
+      menu.style.left = Math.max(bounds.left - toolbar.left + TOOLBAR_BOUNDARY, left) + 'px'
+    }
+    align()
+    if (!savingTemplate) {
+      const choice = menu.querySelector<HTMLElement>('button[tabindex="0"], button[aria-checked="true"]') ?? menu.querySelector<HTMLElement>('button:enabled')
+      choice?.focus()
+    }
+    const strip = lastTriggerRef.current?.parentElement
+    strip?.addEventListener('scroll', align)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(align)
+    observer?.observe(container)
+    observer?.observe(menu)
+    return () => {
+      strip?.removeEventListener('scroll', align)
+      observer?.disconnect()
+    }
+  }, [openMenu, menuAnchorLeft, savingTemplate])
 
   const commitPosition = (): void => {
     const position = positionRef.current
-    if (position) persistContextualDrawingToolbarPosition(position)
+    if (!position) return
+    preferredPosition.current = position
+    persistContextualDrawingToolbarPosition(position)
   }
 
   const dismissMenu = useCallback((reason: DismissReason): void => {
     setOpenMenu(null)
     setSavingTemplate(false)
     setTemplateName('')
-    if (reason === 'escape') queueMicrotask(() => lastTriggerRef.current?.focus())
+    if (reason === 'escape') lastTriggerRef.current?.focus()
   }, [])
 
-  useDismissableLayer({ open: openMenu !== null, layerRef, onDismiss: dismissMenu })
+  const finishMenu = (): void => {
+    setOpenMenu(null)
+    lastTriggerRef.current?.focus()
+  }
+
+  useDismissableLayer({ open: openMenu !== null, layerRef: menuRef, additionalRefs: [lastTriggerRef], onDismiss: dismissMenu })
 
   const toggleMenu = (menu: Exclude<ContextMenu, null>, trigger: HTMLButtonElement): void => {
     lastTriggerRef.current = trigger
@@ -215,7 +253,7 @@ export function SelectedDrawingToolbar({
 
   const startDrag = (event: PointerEvent<HTMLButtonElement>): void => {
     if (event.button !== 0 || event.isPrimary === false) return
-    const position = positionRef.current ?? applyPosition(defaultPosition())
+    const position = positionRef.current
     if (!position) return
     dragRef.current = {
       pointerId: event.pointerId,
@@ -263,7 +301,7 @@ export function SelectedDrawingToolbar({
     const offset = offsets[event.key]
     if (!offset) return
     event.preventDefault()
-    const current = positionRef.current ?? applyPosition(defaultPosition())
+    const current = positionRef.current
     if (!current) return
     applyPosition({ x: current.x + offset.x, y: current.y + offset.y })
     commitPosition()
@@ -275,7 +313,7 @@ export function SelectedDrawingToolbar({
     else if (target === 'positionTarget') onChange({ positionTargetColor: color, positionTargetOpacity: drawing.positionTargetOpacity > 0 ? drawing.positionTargetOpacity : 0.3 })
     else if (target === 'positionStop') onChange({ positionStopColor: color, positionStopOpacity: drawing.positionStopOpacity > 0 ? drawing.positionStopOpacity : 0.3 })
     else onChange({ strokeColor: color })
-    setOpenMenu(null)
+    finishMenu()
   }
 
   const changeOpacity = (target: DrawingColorTarget, opacity: number): void => {
@@ -288,7 +326,7 @@ export function SelectedDrawingToolbar({
 
   const changeBorderStyle = (borderStyle: DrawingBorderStyle): void => {
     onChange({ borderStyle })
-    setOpenMenu(null)
+    finishMenu()
   }
 
   const submitTemplate = (event: FormEvent<HTMLFormElement>): void => {
@@ -298,12 +336,25 @@ export function SelectedDrawingToolbar({
     onSaveTemplate(name)
     setTemplateName('')
     setSavingTemplate(false)
-    setOpenMenu(null)
+    finishMenu()
   }
 
   return (
-    <div ref={layerRef} className="absolute left-0 top-0 z-[75] max-w-[calc(100%-1rem)] will-change-transform">
-      <div role="toolbar" aria-label={`Selected ${drawingName} drawing`} className="flex max-w-full items-center overflow-x-auto rounded-panel border border-line bg-[#191a1d] p-0.5 shadow-overlay">
+    <div ref={layerRef} className="drawing-selected absolute left-0 top-0 z-[75] max-w-[calc(100%-1rem)] will-change-transform"
+      onKeyDown={event => {
+        const menu = menuRef.current
+        if (!menu || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+        if (event.target instanceof HTMLInputElement || !menu.contains(event.target as Node)) return
+        const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('button:enabled'))
+        if (!items.length) return
+        event.preventDefault()
+        event.stopPropagation()
+        const index = items.indexOf(event.target as HTMLButtonElement)
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+          : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+        items[next].focus()
+      }}>
+      <div role="toolbar" aria-label={`Selected ${drawingName} drawing`} className="flex max-w-full items-center overflow-x-auto rounded-panel border border-line bg-surface-1 p-0.5 shadow-overlay">
         <button
           type="button"
           aria-label="Move selected drawing toolbar"
@@ -317,95 +368,95 @@ export function SelectedDrawingToolbar({
           className={`${BUTTON_CLASS} touch-none ${dragging ? 'cursor-grabbing text-ink' : 'cursor-grab'}`}
           title="Drag to move · arrow keys move by 1px · Shift + arrow moves by 10px"
         >
-          <GripVertical size={15} strokeWidth={1.6} />
+          <GripVertical size={20} strokeWidth={1.6} />
         </button>
 
-        <button type="button" aria-label="Drawing templates" aria-expanded={openMenu === 'templates'} onClick={(event) => toggleMenu('templates', event.currentTarget)} className={BUTTON_CLASS} title="Drawing templates">
-          <LayoutGrid size={17} strokeWidth={1.5} />
-          <Plus aria-hidden="true" className="absolute bottom-1 right-1 rounded-sm bg-[#191a1d]" size={9} strokeWidth={2} />
+        <button type="button" aria-label="Drawing templates" aria-haspopup="menu" aria-expanded={openMenu === 'templates'} onClick={(event) => toggleMenu('templates', event.currentTarget)} className={BUTTON_CLASS} title="Drawing templates">
+          <LayoutGrid size={20} strokeWidth={1.5} />
+          <Plus aria-hidden="true" className="absolute bottom-1 right-1 rounded-sm bg-surface-1" size={9} strokeWidth={2} />
         </button>
 
-        {!isPosition && !isTextAnnotation ? <button type="button" aria-label="Drawing color" aria-expanded={openMenu === 'color'} onClick={(event) => toggleMenu('color', event.currentTarget)} className={BUTTON_CLASS} title="Drawing color">
-          <PencilLine size={18} strokeWidth={1.5} />
+        {!isPosition && !isTextAnnotation ? <button type="button" aria-label="Drawing color" aria-haspopup="menu" aria-expanded={openMenu === 'color'} onClick={(event) => toggleMenu('color', event.currentTarget)} className={BUTTON_CLASS} title="Drawing color">
+          <PencilLine size={20} strokeWidth={1.5} />
           <span aria-hidden="true" className="absolute bottom-1 h-0.5 w-5 rounded-sm" style={{ backgroundColor: currentColor }} />
         </button> : null}
 
         {isRectangle || isCurve || isRange ? (
-          <button type="button" aria-label="Drawing fill" aria-expanded={openMenu === 'fill'} onClick={(event) => toggleMenu('fill', event.currentTarget)} className={BUTTON_CLASS} title="Drawing fill">
-            <PaintBucket size={18} strokeWidth={1.5} />
+          <button type="button" aria-label="Drawing fill" aria-haspopup="menu" aria-expanded={openMenu === 'fill'} onClick={(event) => toggleMenu('fill', event.currentTarget)} className={BUTTON_CLASS} title="Drawing fill">
+            <PaintBucket size={20} strokeWidth={1.5} />
             <span aria-hidden="true" className="absolute bottom-1 h-0.5 w-5 rounded-sm" style={{ backgroundColor: drawing.fillColor, opacity: Math.max(0.25, drawing.fillOpacity) }} />
           </button>
         ) : null}
 
         {isLineTool || isRectangle || isRange || isPosition || isTextAnnotation ? (
-          <button type="button" aria-label="Drawing text" aria-expanded={openMenu === 'text'} onClick={(event) => toggleMenu('text', event.currentTarget)} className={BUTTON_CLASS} title="Drawing text">
-            <Type size={18} strokeWidth={1.5} />
+          <button type="button" aria-label="Drawing text" aria-haspopup="menu" aria-expanded={openMenu === 'text'} onClick={(event) => toggleMenu('text', event.currentTarget)} className={BUTTON_CLASS} title="Drawing text">
+            <Type size={20} strokeWidth={1.5} />
             <span data-color-indicator="text" aria-hidden="true" className="absolute bottom-1 h-0.5 w-5 rounded-sm" style={{ backgroundColor: drawing.textColor }} />
           </button>
         ) : null}
 
-        {isTextAnnotation ? <button type="button" aria-label="Font size" aria-expanded={openMenu === 'fontSize'} onClick={(event) => toggleMenu('fontSize', event.currentTarget)} className={`${BUTTON_CLASS} w-12 font-mono text-ui-control text-ink`} title="Font size">{drawing.fontSize}</button> : null}
+        {isTextAnnotation ? <button type="button" aria-label="Font size" aria-haspopup="menu" aria-expanded={openMenu === 'fontSize'} onClick={(event) => toggleMenu('fontSize', event.currentTarget)} className={`${BUTTON_CLASS} w-12 font-mono text-ui-control text-ink`} title="Font size">{drawing.fontSize}</button> : null}
 
         {isPosition ? (
           <>
-            <button type="button" aria-label="Position target color" aria-expanded={openMenu === 'positionTarget'} onClick={(event) => toggleMenu('positionTarget', event.currentTarget)} className={BUTTON_CLASS} title="Target color">
-              <PaintBucket size={18} strokeWidth={1.5} />
+            <button type="button" aria-label="Position target color" aria-haspopup="menu" aria-expanded={openMenu === 'positionTarget'} onClick={(event) => toggleMenu('positionTarget', event.currentTarget)} className={BUTTON_CLASS} title="Target color">
+              <PaintBucket size={20} strokeWidth={1.5} />
               <span aria-hidden="true" className="absolute bottom-1 h-0.5 w-5 rounded-sm" style={{ backgroundColor: drawing.positionTargetColor, opacity: Math.max(0.3, drawing.positionTargetOpacity) }} />
             </button>
-            <button type="button" aria-label="Position stop color" aria-expanded={openMenu === 'positionStop'} onClick={(event) => toggleMenu('positionStop', event.currentTarget)} className={BUTTON_CLASS} title="Stop color">
-              <PaintBucket size={18} strokeWidth={1.5} />
+            <button type="button" aria-label="Position stop color" aria-haspopup="menu" aria-expanded={openMenu === 'positionStop'} onClick={(event) => toggleMenu('positionStop', event.currentTarget)} className={BUTTON_CLASS} title="Stop color">
+              <PaintBucket size={20} strokeWidth={1.5} />
               <span aria-hidden="true" className="absolute bottom-1 h-0.5 w-5 rounded-sm" style={{ backgroundColor: drawing.positionStopColor, opacity: Math.max(0.3, drawing.positionStopOpacity) }} />
             </button>
           </>
         ) : null}
 
         {config.lineWidth ? (
-          <button type="button" aria-label="Line thickness" aria-expanded={openMenu === 'width'} onClick={(event) => toggleMenu('width', event.currentTarget)} className={`${BUTTON_CLASS} w-[4.4rem] grid-cols-[1.4rem_1fr] gap-1 px-1.5 font-mono text-ui-control text-ink sm:w-[4.1rem]`} title="Line thickness">
+          <button type="button" aria-label="Line thickness" aria-haspopup="menu" aria-expanded={openMenu === 'width'} onClick={(event) => toggleMenu('width', event.currentTarget)} className={`${BUTTON_CLASS} w-[4.4rem] grid-cols-[1.4rem_1fr] gap-1 px-1.5 font-mono text-ui-control text-ink sm:w-[4.1rem]`} title="Line thickness">
             <span aria-hidden="true" className="block w-5 rounded-full bg-current" style={{ height: `${Math.min(drawing.lineWidth, 4)}px` }} />
             <span>{drawing.lineWidth}px</span>
           </button>
         ) : null}
 
         {isLineTool || isRectangle || isCurve || isRange ? (
-          <button type="button" aria-label="Line style" aria-expanded={openMenu === 'lineStyle'} onClick={(event) => toggleMenu('lineStyle', event.currentTarget)} className={BUTTON_CLASS} title="Line style">
-            <Minus size={18} strokeWidth={1.5} />
+          <button type="button" aria-label="Line style" aria-haspopup="menu" aria-expanded={openMenu === 'lineStyle'} onClick={(event) => toggleMenu('lineStyle', event.currentTarget)} className={BUTTON_CLASS} title="Line style">
+            <Minus size={20} strokeWidth={1.5} />
           </button>
         ) : null}
 
-        <button type="button" aria-label="Drawing properties" onClick={onOpenProperties} className={BUTTON_CLASS} title="Drawing properties">
+        <button ref={propertiesRef} type="button" aria-label="Drawing properties" aria-haspopup="dialog" onClick={onOpenProperties} className={BUTTON_CLASS} title="Drawing properties">
           <LinePropertiesIcon />
         </button>
         <button type="button" aria-label={drawing.locked ? 'Unlock drawing' : 'Lock drawing'} aria-pressed={drawing.locked} onClick={onLock} className={`${BUTTON_CLASS} group`} title={drawing.locked ? 'Unlock drawing' : 'Lock drawing'}>
           {drawing.locked
-            ? <Lock key="locked-state" className="animate-drawing-lock-swap transition-transform duration-100 group-active:scale-90 motion-reduce:transition-none" size={18} strokeWidth={1.5} />
-            : <LockOpen key="unlocked-state" className="animate-drawing-lock-swap transition-transform duration-100 group-active:scale-90 motion-reduce:transition-none" size={18} strokeWidth={1.5} />}
+            ? <Lock key="locked-state" className="animate-drawing-lock-swap transition-transform duration-100 group-active:scale-90 motion-reduce:transition-none" size={20} strokeWidth={1.5} />
+            : <LockOpen key="unlocked-state" className="animate-drawing-lock-swap transition-transform duration-100 group-active:scale-90 motion-reduce:transition-none" size={20} strokeWidth={1.5} />}
         </button>
-        {isTextAnnotation ? <button type="button" aria-label={drawing.textAnchored ? 'Unanchor drawing' : 'Anchor drawing'} aria-pressed={drawing.textAnchored} onClick={() => onChange({ textAnchored: !drawing.textAnchored })} className={`${BUTTON_CLASS} aria-pressed:bg-surface-3 aria-pressed:text-active-bright`} title={drawing.textAnchored ? 'Unanchor from pane' : 'Anchor to pane'}><Anchor size={18} strokeWidth={1.5} /></button> : null}
-        <button type="button" aria-label="Remove drawing" onClick={onDelete} className={`${BUTTON_CLASS} hover:bg-loss/10 hover:text-loss-bright`} title="Remove drawing"><Trash2 size={18} strokeWidth={1.5} /></button>
+        {isTextAnnotation ? <button type="button" aria-label={drawing.textAnchored ? 'Unanchor drawing' : 'Anchor drawing'} aria-pressed={drawing.textAnchored} onClick={() => onChange({ textAnchored: !drawing.textAnchored })} className={`${BUTTON_CLASS} aria-pressed:bg-surface-3 aria-pressed:text-active-bright`} title={drawing.textAnchored ? 'Unanchor from pane' : 'Anchor to pane'}><Anchor size={20} strokeWidth={1.5} /></button> : null}
+        <button type="button" aria-label="Remove drawing" onClick={onDelete} className={`${BUTTON_CLASS} hover:bg-loss/10 hover:text-loss-bright`} title="Remove drawing"><Trash2 size={20} strokeWidth={1.5} /></button>
 
         {isLineTool || isRectangle || isPosition || isTextAnnotation ? (
-          <button type="button" aria-label="More drawing actions" aria-expanded={openMenu === 'overflow'} onClick={(event) => toggleMenu('overflow', event.currentTarget)} className={BUTTON_CLASS} title="More actions">
-            <MoreHorizontal size={18} strokeWidth={1.5} />
+          <button type="button" aria-label="More drawing actions" aria-haspopup="menu" aria-expanded={openMenu === 'overflow'} onClick={(event) => toggleMenu('overflow', event.currentTarget)} className={BUTTON_CLASS} title="More actions">
+            <MoreHorizontal size={20} strokeWidth={1.5} />
           </button>
         ) : null}
       </div>
 
       {openMenu === 'templates' ? (
-        <div role="menu" aria-label="Drawing templates menu" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-[17rem] rounded-panel border border-line bg-[#191a1d] p-1 shadow-overlay">
+        <div role="menu" aria-label="Drawing templates menu" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-[17rem] rounded-panel border border-line bg-surface-1 p-1 shadow-overlay">
           {savingTemplate ? (
             <form onSubmit={submitTemplate} className="p-2">
-              <label className="field-label">Template name<input autoFocus value={templateName} maxLength={80} onChange={(event) => setTemplateName(event.target.value)} className="field-input mt-1 h-9" placeholder="e.g. Breakout" /></label>
+              <label className="field-label">Template name<input autoFocus value={templateName} maxLength={80} onChange={(event) => setTemplateName(event.target.value)} className="field-input mt-1 h-(--ui-input)" placeholder="e.g. Breakout" /></label>
               <div className="mt-2 flex justify-end gap-2">
                 <button type="button" onClick={() => setSavingTemplate(false)} className="secondary-button px-3">Cancel</button>
-                <button type="submit" disabled={!templateName.trim()} className="secondary-button px-3 disabled:opacity-35">Save</button>
+                <button type="submit" disabled={!templateName.trim()} className="primary-button px-3 disabled:opacity-35">Save</button>
               </div>
             </form>
           ) : (
             <>
               <MenuButton icon={Plus} label="Save Drawing Template As…" onClick={() => setSavingTemplate(true)} />
-              <MenuButton icon={LayoutGrid} label="Apply default drawing template" onClick={() => { onApplyDefaultTemplate(); setOpenMenu(null) }} />
+              <MenuButton icon={LayoutGrid} label="Apply default drawing template" onClick={() => { onApplyDefaultTemplate(); finishMenu() }} />
               {matchingTemplates.length > 0 ? <div role="separator" className="my-1 h-px bg-line" /> : null}
-              {matchingTemplates.map((template) => <MenuButton key={template.id} icon={PencilLine} label={template.name} onClick={() => { onApplyTemplate(template); setOpenMenu(null) }} />)}
+              {matchingTemplates.map((template) => <MenuButton key={template.id} icon={PencilLine} label={template.name} onClick={() => { onApplyTemplate(template); finishMenu() }} />)}
             </>
           )}
           {templateError ? <p role="alert" className="px-3 py-2 text-ui-meta text-loss-bright">{templateError}</p> : null}
@@ -413,59 +464,43 @@ export function SelectedDrawingToolbar({
       ) : null}
 
       {openMenu === 'fontSize' ? (
-        <div role="menu" aria-label="Font size menu" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-12 overflow-hidden rounded-panel border border-line bg-[#191a1d] py-1 shadow-overlay">
-          {TEXT_FONT_SIZES.map((fontSize) => <button key={fontSize} type="button" role="menuitemradio" aria-checked={drawing.fontSize === fontSize} onClick={() => { onChange({ fontSize }); setOpenMenu(null) }} className="grid h-8 w-full place-items-center font-mono text-ui-control text-muted hover:bg-surface-3 hover:text-ink aria-checked:bg-[#ededed] aria-checked:text-[#171717]">{fontSize}</button>)}
+        <div role="menu" aria-label="Font size menu" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-12 overflow-hidden rounded-panel border border-line bg-surface-1 py-1 shadow-overlay">
+          {TEXT_FONT_SIZES.map((fontSize) => <button key={fontSize} type="button" role="menuitemradio" aria-checked={drawing.fontSize === fontSize} onClick={() => { onChange({ fontSize }); finishMenu() }} className="grid h-8 w-full place-items-center font-mono text-ui-control text-muted hover:bg-surface-3 hover:text-ink aria-checked:bg-active/15 aria-checked:text-active-bright">{fontSize}</button>)}
         </div>
       ) : null}
 
       {openMenu === 'color' ? (
-        <div role="menu" aria-label="Drawing color palette" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-[18.5rem] rounded-panel border border-line bg-[#191a1d] p-3 shadow-overlay">
-          <div className="grid grid-cols-10 gap-1.5">
-            {COLOR_ROWS.flat().map((color, index) => (
-              <button key={`${color}-${index}`} type="button" role="menuitemradio" aria-checked={currentColor.toLocaleLowerCase() === color} aria-label={`Set drawing color ${color}`} onClick={() => changeColor(config.colorTarget, color)} className="grid size-5 place-items-center rounded-[2px] outline-none ring-offset-2 ring-offset-[#191a1d] focus-visible:ring-2 focus-visible:ring-active" style={{ backgroundColor: color }}>
-                {currentColor.toLocaleLowerCase() === color ? <span aria-hidden="true" className="size-4 rounded-[2px] border-2 border-[#191a1d] ring-1 ring-ink" /> : null}
-              </button>
-            ))}
-          </div>
-          <div className="my-3 h-px bg-line" />
-          <label className="flex items-center justify-between text-ui-meta text-muted"><span>Opacity</span><output className="rounded-control border border-line px-2 py-1 font-mono text-ink">{Math.round(currentOpacity * 100)}%</output></label>
-          <input aria-label="Drawing opacity" type="range" min="0" max="100" value={Math.round(currentOpacity * 100)} onChange={(event) => changeOpacity(config.colorTarget, Number(event.target.value) / 100)} className="mt-2 h-5 w-full accent-active" />
+        <div role="menu" aria-label="Drawing color palette" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-[19rem] rounded-panel border border-line-strong bg-surface-1 p-3 shadow-overlay">
+          <DrawingColorControls colors={toolbarColors} menuTarget="drawing color" color={currentColor} opacity={currentOpacity}
+            opacityLabel="Drawing opacity" onColor={color => changeColor(config.colorTarget, color)} onOpacity={opacity => changeOpacity(config.colorTarget, opacity)} />
         </div>
       ) : null}
 
       {openMenu === 'fill' ? (
-        <div role="menu" aria-label="Drawing fill color palette" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-[18.5rem] rounded-panel border border-line bg-[#191a1d] p-3 shadow-overlay">
-          <div className="grid grid-cols-10 gap-1.5">
-            {COLOR_ROWS.flat().map((color, index) => (
-              <button key={`${color}-${index}`} type="button" role="menuitemradio" aria-checked={drawing.fillColor.toLocaleLowerCase() === color} aria-label={`Set drawing fill color ${color}`} onClick={() => changeColor('fill', color)} className="grid size-5 place-items-center rounded-[2px] outline-none ring-offset-2 ring-offset-[#191a1d] focus-visible:ring-2 focus-visible:ring-active" style={{ backgroundColor: color }}>
-                {drawing.fillColor.toLocaleLowerCase() === color ? <span aria-hidden="true" className="size-4 rounded-[2px] border-2 border-[#191a1d] ring-1 ring-ink" /> : null}
-              </button>
-            ))}
-          </div>
-          <div className="my-3 h-px bg-line" />
-          <label className="flex items-center justify-between text-ui-meta text-muted"><span>Opacity</span><output className="rounded-control border border-line px-2 py-1 font-mono text-ink">{Math.round(drawing.fillOpacity * 100)}%</output></label>
-          <input aria-label="Drawing fill opacity" type="range" min="0" max="100" value={Math.round(drawing.fillOpacity * 100)} onChange={(event) => changeOpacity('fill', Number(event.target.value) / 100)} className="mt-2 h-5 w-full accent-active" />
+        <div role="menu" aria-label="Drawing fill color palette" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-[19rem] rounded-panel border border-line-strong bg-surface-1 p-3 shadow-overlay">
+          <DrawingColorControls colors={toolbarColors} menuTarget="drawing fill color" color={drawing.fillColor} opacity={drawing.fillOpacity}
+            opacityLabel="Drawing fill opacity" onColor={color => changeColor('fill', color)} onOpacity={opacity => changeOpacity('fill', opacity)} />
         </div>
       ) : null}
 
       {openMenu === 'positionTarget' ? (
-        <div role="menu" aria-label="Position target color palette" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-[18.5rem] rounded-panel border border-line bg-[#191a1d] p-3 shadow-overlay">
-          <div className="grid grid-cols-10 gap-1.5">{COLOR_ROWS.flat().map((color, index) => <button key={`${color}-${index}`} type="button" role="menuitemradio" aria-checked={drawing.positionTargetColor.toLowerCase() === color} aria-label={`Set position target color ${color}`} onClick={() => changeColor('positionTarget', color)} className="grid size-5 place-items-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-active" style={{ backgroundColor: color }}>{drawing.positionTargetColor.toLowerCase() === color ? <span aria-hidden="true" className="size-4 rounded-[2px] border-2 border-[#191a1d] ring-1 ring-ink" /> : null}</button>)}</div>
-          <div className="my-3 h-px bg-line" /><label className="flex items-center justify-between text-ui-meta text-muted"><span>Opacity</span><output className="rounded-control border border-line px-2 py-1 font-mono text-ink">{Math.round(drawing.positionTargetOpacity * 100)}%</output></label><input aria-label="Position target opacity" type="range" min="0" max="100" value={Math.round(drawing.positionTargetOpacity * 100)} onChange={(event) => changeOpacity('positionTarget', Number(event.target.value) / 100)} className="mt-2 h-5 w-full accent-active" />
+        <div role="menu" aria-label="Position target color palette" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-[19rem] rounded-panel border border-line-strong bg-surface-1 p-3 shadow-overlay">
+          <DrawingColorControls colors={toolbarColors} menuTarget="position target color" color={drawing.positionTargetColor} opacity={drawing.positionTargetOpacity}
+            opacityLabel="Position target opacity" onColor={color => changeColor('positionTarget', color)} onOpacity={opacity => changeOpacity('positionTarget', opacity)} />
         </div>
       ) : null}
 
       {openMenu === 'positionStop' ? (
-        <div role="menu" aria-label="Position stop color palette" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-[18.5rem] rounded-panel border border-line bg-[#191a1d] p-3 shadow-overlay">
-          <div className="grid grid-cols-10 gap-1.5">{COLOR_ROWS.flat().map((color, index) => <button key={`${color}-${index}`} type="button" role="menuitemradio" aria-checked={drawing.positionStopColor.toLowerCase() === color} aria-label={`Set position stop color ${color}`} onClick={() => changeColor('positionStop', color)} className="grid size-5 place-items-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-active" style={{ backgroundColor: color }}>{drawing.positionStopColor.toLowerCase() === color ? <span aria-hidden="true" className="size-4 rounded-[2px] border-2 border-[#191a1d] ring-1 ring-ink" /> : null}</button>)}</div>
-          <div className="my-3 h-px bg-line" /><label className="flex items-center justify-between text-ui-meta text-muted"><span>Opacity</span><output className="rounded-control border border-line px-2 py-1 font-mono text-ink">{Math.round(drawing.positionStopOpacity * 100)}%</output></label><input aria-label="Position stop opacity" type="range" min="0" max="100" value={Math.round(drawing.positionStopOpacity * 100)} onChange={(event) => changeOpacity('positionStop', Number(event.target.value) / 100)} className="mt-2 h-5 w-full accent-active" />
+        <div role="menu" aria-label="Position stop color palette" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-[19rem] rounded-panel border border-line-strong bg-surface-1 p-3 shadow-overlay">
+          <DrawingColorControls colors={toolbarColors} menuTarget="position stop color" color={drawing.positionStopColor} opacity={drawing.positionStopOpacity}
+            opacityLabel="Position stop opacity" onColor={color => changeColor('positionStop', color)} onOpacity={opacity => changeOpacity('positionStop', opacity)} />
         </div>
       ) : null}
 
       {openMenu === 'width' ? (
-        <div role="menu" aria-label="Line thickness menu" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-28 rounded-panel border border-line bg-[#191a1d] p-1 shadow-overlay">
+        <div role="menu" aria-label="Line thickness menu" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-28 rounded-panel border border-line bg-surface-1 p-1 shadow-overlay">
           {LINE_WIDTHS.map((width) => (
-            <button key={width} type="button" role="menuitemradio" aria-checked={drawing.lineWidth === width} aria-label={`${width}px`} onClick={() => { onChange({ lineWidth: width }); setOpenMenu(null) }} className="grid min-h-10 w-full grid-cols-[1.5rem_1fr] items-center gap-2 rounded-control px-2 text-left font-mono text-ui-control text-muted outline-none hover:bg-surface-3 hover:text-ink focus-visible:bg-surface-3 focus-visible:text-ink">
+            <button key={width} type="button" role="menuitemradio" aria-checked={drawing.lineWidth === width} aria-label={`${width}px`} onClick={() => { onChange({ lineWidth: width }); finishMenu() }} className="grid min-h-10 w-full grid-cols-[1.5rem_1fr] items-center gap-2 rounded-control px-2 text-left font-mono text-ui-control text-muted outline-none hover:bg-surface-3 hover:text-ink focus-visible:bg-surface-3 focus-visible:text-ink">
               <span aria-hidden="true" className="block w-5 rounded-full bg-current" style={{ height: `${width}px` }} />
               <span>{width}px</span>
             </button>
@@ -474,22 +509,14 @@ export function SelectedDrawingToolbar({
       ) : null}
 
       {openMenu === 'text' ? (
-        <div role="menu" aria-label="Drawing text color palette" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-[18.5rem] rounded-panel border border-line bg-[#191a1d] p-3 shadow-overlay">
-          <div className="grid grid-cols-10 gap-1.5">
-            {COLOR_ROWS.flat().map((color, index) => (
-              <button key={`${color}-${index}`} type="button" role="menuitemradio" aria-checked={drawing.textColor.toLocaleLowerCase() === color} aria-label={`Set drawing text color ${color}`} onClick={() => changeColor('text', color)} className="grid size-5 place-items-center rounded-[2px] outline-none ring-offset-2 ring-offset-[#191a1d] focus-visible:ring-2 focus-visible:ring-active" style={{ backgroundColor: color }}>
-                {drawing.textColor.toLocaleLowerCase() === color ? <span aria-hidden="true" className="size-4 rounded-[2px] border-2 border-[#191a1d] ring-1 ring-ink" /> : null}
-              </button>
-            ))}
-          </div>
-          <div className="my-3 h-px bg-line" />
-          <label className="flex items-center justify-between text-ui-meta text-muted"><span>Opacity</span><output className="rounded-control border border-line px-2 py-1 font-mono text-ink">{Math.round(drawing.textOpacity * 100)}%</output></label>
-          <input aria-label="Drawing text opacity" type="range" min="0" max="100" value={Math.round(drawing.textOpacity * 100)} onChange={(event) => changeOpacity('text', Number(event.target.value) / 100)} className="mt-2 h-5 w-full accent-active" />
+        <div role="menu" aria-label="Drawing text color palette" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-[19rem] rounded-panel border border-line-strong bg-surface-1 p-3 shadow-overlay">
+          <DrawingColorControls colors={toolbarColors} menuTarget="drawing text color" color={drawing.textColor} opacity={drawing.textOpacity}
+            opacityLabel="Drawing text opacity" onColor={color => changeColor('text', color)} onOpacity={opacity => changeOpacity('text', opacity)} />
         </div>
       ) : null}
 
       {openMenu === 'lineStyle' ? (
-        <div role="menu" aria-label="Line style menu" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-48 rounded-panel border border-line bg-[#191a1d] p-1 shadow-overlay">
+        <div role="menu" aria-label="Line style menu" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-48 rounded-panel border border-line bg-surface-1 p-1 shadow-overlay">
           {BORDER_STYLE_OPTIONS.map((option) => (
             <button key={option.value} type="button" role="menuitemradio" aria-checked={drawing.borderStyle === option.value} onClick={() => changeBorderStyle(option.value)} className="grid min-h-10 w-full grid-cols-[1.75rem_1fr] items-center gap-2 rounded-control px-2 text-left text-ui-control text-muted outline-none hover:bg-surface-3 hover:text-ink focus-visible:bg-surface-3 focus-visible:text-ink">
               <span aria-hidden="true" className="block w-6 border-t-2 border-current" style={{ borderTopStyle: option.css }} />
@@ -500,8 +527,8 @@ export function SelectedDrawingToolbar({
       ) : null}
 
       {openMenu === 'overflow' ? (
-        <div role="menu" aria-label="More drawing actions" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-44 rounded-panel border border-line bg-[#191a1d] p-1 shadow-overlay">
-          <MenuButton icon={Copy} label="Duplicate" onClick={() => { onDuplicate(); setOpenMenu(null) }} />
+        <div role="menu" aria-label="More drawing actions" style={{ left: menuAnchorLeft }} className="absolute top-[calc(100%+0.25rem)] w-44 rounded-panel border border-line bg-surface-1 p-1 shadow-overlay">
+          <MenuButton icon={Copy} label="Duplicate" onClick={() => { onDuplicate(); finishMenu() }} />
         </div>
       ) : null}
     </div>

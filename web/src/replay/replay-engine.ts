@@ -1,3 +1,13 @@
+import { station, subscribeStation } from '../store/workstation'
+import { loadExecutionModel } from '../fill-engine/execution-settings'
+import { publishAlertBars } from './price-alerts'
+import { executionMarker } from './marker-identity'
+import { recordPlaybackFrame, recordStudyLatency } from './performance-monitor'
+import { commitPause, pauseTarget } from './pause-rules'
+import { useUiStore } from '../store/ui-store'
+import { useSealedSessions } from '../components/sessions/session-library'
+import { openResult } from './display-result'
+import { challengeRoute, challengeAllows, checkChallengeOrder, saveChallenge, stepChallenge } from '../research/challenge-guard'
 import type { DrawingToolDefinition, SerializedDrawing } from 'lightweight-charts-drawing'
 import {
   createSession,
@@ -13,7 +23,9 @@ import {
   upsertDrawings,
 } from '../api/client'
 import type { ActiveIndicator, ClosedTrade, IndicatorDescriptor, IndicatorInputValue, PersistedDrawing, ReplaySession, SymbolMeta, Timeframe } from '../api/types'
-import { loadIndicatorInputs, mergeIndicatorInputs, saveIndicatorInputs } from './indicator-input-settings'
+import { calculationInputs, loadIndicatorInputs, mergeIndicatorInputs, onlyTextSizeChanged, saveIndicatorInputs, textSizePercent } from './indicator-input-settings'
+import { DEFAULT_STUDY_TEMPLATE, studyTemplates } from './indicator-templates'
+import { isRetiredIndicatorScript } from './retired-indicators'
 import { DEFAULT_CHART_SYNC_FLAGS, type ChartSyncFlags, type ChartWorkspaceState } from '../chart-workspace/types'
 import {
   amendOrder,
@@ -26,14 +38,18 @@ import {
   reversePosition,
   stepFillEngine,
 } from '../fill-engine/engine'
-import { calculateTradeStats, type TradeStats } from '../fill-engine/stats'
+import type { TradeStats } from '../fill-engine/stats'
+import { identifyExecutions, journalStats, SessionJournal } from './session-journal'
+import { recoverJournal, recoveryFills } from './recovery-journal'
+import { migrateTemporaryReviews } from '../store/review-store'
 import type { Bar1m, EngineTrade, FillEngineState, OrderSide, OrderType } from '../fill-engine/types'
 import { getEvalState, isEvalActive, type EvalFillState } from '../store/eval-store'
 import { executionCostFor } from '../store/workspace-settings-store'
-import { aggregateRange } from './aggregate'
 import { BarSource } from './bar-source'
+import { aggregateRange } from './aggregate'
+import { isEvent, takeFrames } from '../research/timeline'
 import { REPLAY_STEP_TIMEFRAMES, parseTimeframe, timeframeSeconds, type ReplayStepTimeframe } from './timeframe'
-import { restoreReplayIndicators, restoreReplayRuntime, serializeReplayRuntime, shortReplaySessionHash } from './session-state'
+import { restoreReplayIndicators, restoreReplayIndicatorsByView, restoreReplayRuntime, runtimeSymbols, serializeReplayRuntime, shortReplaySessionHash } from './session-state'
 import {
   captureChartWorkspaceState,
   compareSnapshotRank,
@@ -46,12 +62,15 @@ import {
   type SessionWorkspaceSnapshot,
 } from './session-workspace-snapshot'
 import { pruneSymbolCache } from './symbol-cache'
-import type { ChartAdapter, ChartCursorMode, DisplayBar, EconomicEventMarker, IndicatorRenderResult, OrderLine, OrderLineAction, ReplaySelectionState, TradeConnection, TradeMarker, ViewportDemand, ViewportDirection } from './chart-adapter'
+import { publishIndicatorReadouts } from './indicator-readouts'
+import type { ChartAdapter, ChartCursorMode, EconomicEventMarker, IndicatorRenderResult, OrderLine, OrderLineAction, ReplaySelectionState, TradeConnection, TradeMarker, ViewportDemand } from './chart-adapter'
 import type { ChartPaneSettings } from './chart-settings-store'
 import { shortEvalAccountHash } from '../eval/rules'
-import { ChartViewController } from './chart-view-controller'
+import { ChartViewController, type CursorChartHistory } from './chart-view-controller'
 import { ChartViewRegistry } from './chart-view-registry'
 import type { DrawingAppearance, DrawingAppearancePatch } from './drawing-appearance'
+import { drawingStyleFor } from '../chart-workspace/drawing-styles'
+import { mergePaneDrawings, notifyDrawingObjects, paneDrawings, recoverObjectFrames, snapshotDrawings } from './drawing-objects'
 import type { HoverBarStore } from './hover-bar-store'
 import { DEFAULT_MARKET_SESSION, type MarketSession } from './market-session'
 import { nearestDataTimestamp, type NearestDataDirection } from './nearest-data'
@@ -80,14 +99,17 @@ export type { ReplayStepTimeframe } from './timeframe'
 function replayBaseTimeframe(symbol: SymbolMeta): Timeframe {
   return symbol.ranges['5s'] ? '5s' : '1m'
 }
+
+// The minute dataset contains a whole minute, including trades a 5s replay
+// has not reached. Complete that one minute from elapsed raw bars instead.
+function chartHistoryCutoff(timeframe: Timeframe, symbol: SymbolMeta, cursorTs: number): number {
+  return !timeframe.endsWith('s') && symbol.ranges['5s'] ? Math.floor(cursorTs / 60) * 60 - 1 : cursorTs
+}
+
 const TIMEFRAME_SWITCH_SETTLE_MS = 48
-/**
- * Replay polling is independent of chart animation. A 10 Hz cadence bounds
- * polling delay to 100 ms; unchanged cursor values and in-flight groups are
- * skipped. Higher-timeframe bar requests are quantized to closed buckets,
- * while seconds panes retain the slower 1 s refresh.
- */
-const INDICATOR_PLAYBACK_REFRESH_MS = 100
+// Each completed study renews this budget; let the worker's own 10s deadline report first.
+const PLAYBACK_STUDY_IDLE_MS = 15_000
+const MAX_DUE_PLAYBACK_TICKS = 4
 const REPLAY_STARTING_EQUITY_CENTS = 1_000_000
 const MAX_REPLAY_CONTRACTS = 1_000
 const TRANSIENT_ERROR_TIMEOUT_MS = 20_000
@@ -130,6 +152,8 @@ export interface ReplaySnapshot {
   /** Account-wide fill totals across every symbol during an evaluation. */
   evalFill: EvalFillState | null
   stats: TradeStats
+  journal?: EngineTrade[]
+  sessionEquityCents?: number
   frameMetrics: FrameMetrics
   lastBar: Bar1m | null
   drawingMode: DrawingMode
@@ -144,7 +168,9 @@ export interface ReplaySnapshot {
   areaZoomSelecting: boolean
   areaZoomed: boolean
   persistencePending: boolean
+  activeViewId: string | null
   indicators: ActiveIndicator[]
+  indicatorsByView: Record<string, ActiveIndicator[]>
   indicatorLoading: boolean
   indicatorError: string | null
 }
@@ -156,7 +182,8 @@ const initialSnapshot: ReplaySnapshot = {
   drawingMode: 'replay', cursorMode: 'cross', activeDrawingTool: null, selectedDrawing: null, drawingInspectorOpen: false,
   keepDrawing: false, drawingsLocked: false, drawingsHidden: false, indicatorsHidden: false, areaZoomSelecting: false, areaZoomed: false,
   persistencePending: false,
-  indicators: [], indicatorLoading: false, indicatorError: null,
+  activeViewId: null,
+  indicators: [], indicatorsByView: {}, indicatorLoading: false, indicatorError: null,
 }
 
 const SOURCE_PREFETCH_REMAINING_BARS = 2_000
@@ -186,6 +213,7 @@ export class ReplayEngine {
   private sourcePrefetchController: AbortController | null = null
   private sourcePrefetchPromise: Promise<void> | null = null
   private resumeAfterSourcePrefetch = false
+  private seekController: AbortController | null = null
   private waitingForPeerData = false
   private resumeAfterPeerPrefetch = false
   private playRequestedWhileEvaluationResumes = false
@@ -196,8 +224,11 @@ export class ReplayEngine {
   private cursorIndex = 0
   private startIndex = 0
   private bootstrapPromise: Promise<void> | null = null
+  // undefined: chưa đọc Home; null: đã đọc, không có snapshot.
+  private bootstrapHome?: SessionWorkspaceSnapshot | null
   private animationFrame = 0
   private lastFrameAt = 0
+  private firstPlaybackFrame = true
   private accumulator = 0
   private lastEmitAt = 0
   private frameSamples = new Float64Array(FRAME_SAMPLE_WINDOW)
@@ -206,8 +237,7 @@ export class ReplayEngine {
   private frameSampleCursor = 0
   private frameMetricsStale = false
   private viewportCache = new BoundedBarCache()
-  private viewportControllers = new Map<ViewportDirection, AbortController>()
-  private viewportLastRequestAt = new Map<ViewportDirection, number>()
+  private viewportRequests = new Map<string, { demand: ViewportDemand; controller: AbortController }>()
   private readonly viewportClient: ViewportDataClient
   private persistTimer: ReturnType<typeof setTimeout> | null = null
   private drawingTimer: ReturnType<typeof setTimeout> | null = null
@@ -254,7 +284,17 @@ export class ReplayEngine {
   private retainedSessionTrades: readonly EngineTrade[] = []
   private projectedOrders: FillEngineState['orders'] | null = null
   private projectedTrades: FillEngineState['trades'] | null = null
-  private projectedRetainedTradeKey: string | null = null
+  private readonly journal = new SessionJournal()
+  private writes: Promise<void> = Promise.resolve()
+  private persistedOwner: string | null = null
+  private checkpointId?: string
+  private branchStart: number | null = null
+  private projectedRisk: number | null = null
+  // Highest cursor left by a backward move, even if no timer saw the advance.
+  private rewindFromTs: number | undefined
+  private projectedHistory: readonly EngineTrade[] | null = null
+  private projectedThrough = -1
+  private nextRetainedExit = Infinity
   private projectedTradeSymbol: string | null = null
   private projectedPositionQty: number | null = null
   private projectedPositionPrice: number | null = null
@@ -284,25 +324,24 @@ export class ReplayEngine {
   private indicatorResultCursors = new Map<string, { cursorTs: number; symbol: string; timeframe: Timeframe }>()
   private indicatorControllers = new Map<string, AbortController>()
   private indicatorRefreshTimer: ReturnType<typeof setTimeout> | null = null
-  private indicatorPlaybackTimer: ReturnType<typeof setInterval> | null = null
-  /**
-   * How many user-initiated indicator runs are outstanding. Only these drive
-   * indicatorLoading: a background playback refresh registers an
-   * AbortController like any other run — that is what makes preemption work —
-   * but blinking the legend spinner twice a second would be worse than the
-   * freeze this whole mechanism exists to fix.
-   */
+  private playbackBatch: AbortController | null = null
   private indicatorForegroundRuns = 0
-  private indicatorVisibilityBeforeHide = new Map<string, boolean>()
-  /**
-   * Seconds-unit panes (5s/15s/30s) can't use the normal pushRawBars live
-   * path — the replay feed is 1m bars, which can't be split into correct
-   * sub-minute buckets (see ChartViewController.isSecondsTimeframe). This
-   * timer re-fetches such panes from /chart-bars/at on a short interval
-   * instead, so they still update during continuous playback rather than
-   * freezing until the user pauses.
-   */
+  private viewIndicators = new Map<string, ActiveIndicator[]>()
+  private viewIndicatorVisibilityBeforeHide = new Map<string, Map<string, boolean>>()
+  // Only a pane without a native 5s replay feed needs periodic server refresh.
   private secondsPaneRefreshTimer: ReturnType<typeof setInterval> | null = null
+
+  private stopPresentation?: () => void
+
+  hasTradingRisk(): boolean {
+    return !!this.orderDraft || !!this.snapshot.fill?.position || !!this.snapshot.fill?.orders.length ||
+      this.hasPendingOrders()
+  }
+
+  private hasPendingOrders(): boolean {
+    for (const fill of this.symbolFills.values()) if (fill.position || fill.orders.length) return true
+    return false
+  }
 
   constructor(viewportClient: ViewportDataClient = new HttpViewportDataClient()) {
     this.viewportClient = viewportClient
@@ -314,6 +353,8 @@ export class ReplayEngine {
     return () => this.listeners.delete(listener)
   }
   getSnapshot = (): ReplaySnapshot => this.snapshot
+  // Chart line edits can change the draft without replacing the replay snapshot.
+  getOrderDraft = (): Readonly<OrderTicketDraft> | null => this.orderDraft
 
   /** Called after bridge registration and layout commits, not during render. */
   workspaceChanged(): void {
@@ -322,6 +363,7 @@ export class ReplayEngine {
   }
 
   async restoreHomeWorkspace(): Promise<void> {
+    if (challengeRoute) return
     if (this.homeDestroyed || this.homeReady || this.currentSnapshotOwner() || isEvalActive()) return
     if (this.homeRestorePromise) return this.homeRestorePromise
     if (!captureChartWorkspaceState() || this.snapshot.status !== 'ready') return
@@ -341,7 +383,9 @@ export class ReplayEngine {
   private async restoreHomeWhenReady(): Promise<void> {
     if (!this.homeRestoreChecked) {
       this.homeRestoring = true
-      this.homeRecovery = await this.resolveWorkspaceRecoveryPoint({ kind: 'home', id: 'home' })
+      this.homeRecovery = this.bootstrapHome !== undefined
+        ? this.bootstrapHome
+        : await this.resolveWorkspaceRecoveryPoint({ kind: 'home', id: 'home' })
       this.homeRestoreChecked = true
       if (this.homeDestroyed || this.currentSnapshotOwner() || isEvalActive()) {
         this.homeRestoring = false
@@ -365,7 +409,11 @@ export class ReplayEngine {
     const initialTimestamp = saved.replayMode === 'active'
       ? saved.replayStartTs ?? saved.cursorTs
       : saved.cursorTs
-    await this.loadSymbol(symbol, initialTimestamp)
+    // Chỉ bỏ lần tải thứ hai khi các pane đã sẵn sàng tại đúng nến Home ban đầu.
+    const loadedAtBoot = this.bootstrapHome === saved && saved.replayMode === 'inactive'
+      && this.snapshot.symbol === symbol && this.snapshot.cursorTs === initialTimestamp
+    this.bootstrapHome = undefined
+    if (!loadedAtBoot) await this.loadSymbol(symbol, initialTimestamp)
     if (this.homeDestroyed || this.currentSnapshotOwner() || isEvalActive()) {
       this.homeRestoring = false
       return
@@ -404,6 +452,7 @@ export class ReplayEngine {
   }
 
   private async returnToHomeWorkspace(): Promise<void> {
+    this.bootstrapHome = undefined
     this.homeReady = false
     this.homeRestoring = false
     const pendingRestore = this.homeRestorePromise
@@ -422,6 +471,7 @@ export class ReplayEngine {
   }
 
   private flushHomeSave(forceRemote = false): void {
+    if (challengeRoute) return
     if (this.homeSaveTimer !== null) {
       clearTimeout(this.homeSaveTimer)
       this.homeSaveTimer = null
@@ -454,9 +504,32 @@ export class ReplayEngine {
 
 
   async registerChartView(id: string, element: HTMLElement, adapter: ChartAdapter, timeframe: Timeframe, settings: ChartPaneSettings, hoverStore: HoverBarStore, symbolCode?: string): Promise<void> {
+    if (!this.stopPresentation) {
+      const repaint = () => this.syncChartTradingState(true)
+      let previous = station()
+      const display = subscribeStation(() => {
+        const next = station()
+        if (previous.privacy !== next.privacy || previous.hideResults !== next.hideResults) repaint()
+        previous = next
+      })
+      const blind = useUiStore.subscribe((ui, prev) => { if (ui.blindReplay !== prev.blindReplay) repaint() })
+      const seal = useSealedSessions.subscribe(repaint)
+      this.stopPresentation = () => { display(); blind(); seal() }
+    }
+    if (this.snapshot.playing) this.pause()
     const view = new ChartViewController({ id, element, adapter, timeframe, settings, marketSession: this.marketSession, hoverStore, followsReplaySymbol: !symbolCode })
     const isCurrentView = (): boolean => this.views.get(id) === view
+    if (!this.viewIndicators.has(id) && this.viewIndicators.has('__default__')) {
+      this.viewIndicators.set(id, this.viewIndicators.get('__default__') ?? [])
+      this.viewIndicators.delete('__default__')
+      const beforeHide = this.viewIndicatorVisibilityBeforeHide.get('__default__')
+      if (beforeHide) {
+        this.viewIndicatorVisibilityBeforeHide.set(id, beforeHide)
+        this.viewIndicatorVisibilityBeforeHide.delete('__default__')
+      }
+    }
     this.views.register(view)
+    this.syncIndicatorSnapshot(true, false)
     adapter.setKeepDrawing(this.snapshot.keepDrawing)
     adapter.setAllDrawingsLocked(this.snapshot.drawingsLocked)
     adapter.setDrawingsHidden(this.snapshot.drawingsHidden)
@@ -469,10 +542,12 @@ export class ReplayEngine {
     if (symbol && this.source && !view.isInitialized()) {
       await view.initialize(symbol)
       if (!isCurrentView()) return
+      const loadedAt = this.snapshot.cursorTs
       const raw = this.rawHistory()
       const displayBars = await this.loadInitialDisplayHistory(view.id, view.timeframe, symbol, raw)
-      if (!isCurrentView()) return
-      view.rebuild(raw, symbol, false, displayBars)
+      if (!isCurrentView() || this.snapshot.symbol !== symbol || view.symbol() !== symbol) return
+      const unchanged = this.snapshot.cursorTs === loadedAt
+      view.rebuild(unchanged ? raw : this.rawHistory(), symbol, false, this.snapshot.cursorTs >= loadedAt ? displayBars : undefined)
       view.setReplaySelection(this.currentReplaySelectionState())
       view.syncEconomicEventMarkers(this.economicEventMarkers)
       this.syncChartTradingState(true)
@@ -491,12 +566,17 @@ export class ReplayEngine {
 
   unregisterChartView(id: string, expectedAdapter?: ChartAdapter): void {
     if (expectedAdapter && this.views.get(id)?.adapter !== expectedAdapter) return
+    this.cancelPlaybackBatch()
     this.cancelPendingTimeframeSwitch(id)
+    this.viewportRequests.get(id)?.controller.abort()
+    this.viewportRequests.delete(id)
     this.indicatorControllers.get(id)?.abort()
     this.indicatorControllers.delete(id)
     this.indicatorResults.delete(id)
     this.indicatorResultCursors.delete(id)
+    publishIndicatorReadouts(id, [])
     this.views.unregister(id, expectedAdapter)
+    this.syncIndicatorSnapshot(true, false)
     this.pruneInactiveSymbolCaches()
   }
 
@@ -511,7 +591,8 @@ export class ReplayEngine {
     const source = symbol ? this.sourceForSymbol(symbol.symbol) : null
     const lastBar = source ? this.barAtCursor(source) : null
     view.adapter.setCursorMode(this.snapshot.cursorMode)
-    this.setSnapshot({ activeSymbol: symbol, timeframe: view.timeframe, fill, evalFill: isEvalActive() ? this.aggregateEvaluationFill() : null, lastBar, stats: fill ? calculateTradeStats(fill.trades) : EMPTY_STATS, selectedDrawing: null, drawingInspectorOpen: false, activeDrawingTool: null, areaZoomSelecting: areaZoom.selecting, areaZoomed: areaZoom.zoomed }, true)
+    const indicators = this.indicatorsForView(view.id)
+    this.setSnapshot({ activeViewId: view.id, indicators, activeSymbol: symbol, timeframe: view.timeframe, fill, evalFill: isEvalActive() ? this.aggregateEvaluationFill() : null, lastBar, stats: fill ? journalStats(fill.trades) : EMPTY_STATS, selectedDrawing: null, drawingInspectorOpen: false, activeDrawingTool: null, areaZoomSelecting: areaZoom.selecting, areaZoomed: areaZoom.zoomed }, true)
     this.syncChartTradingState(true)
   }
 
@@ -523,17 +604,44 @@ export class ReplayEngine {
 
   setMarketSession(marketSession: MarketSession): void {
     if (marketSession === this.marketSession) return
+    this.cancelPlaybackBatch()
+    this.abortViewportLoads()
     this.marketSession = marketSession
     this.views.all().forEach((view) => view.setMarketSession(marketSession))
-    const symbol = this.snapshot.symbol
-    if (symbol && this.source) this.views.rebuildSymbol(this.rawHistory(), symbol, false)
-    this.rebuildPeerCharts(this.snapshot.cursorTs, false)
+    this.timeframeControllers.forEach(controller => controller.abort())
+    this.timeframeControllers.clear()
+    for (const view of this.views.all()) {
+      const symbol = view.symbol()
+      const source = symbol && this.sourceForSymbol(symbol.symbol)
+      if (!symbol || !source) continue
+      const cursor = this.snapshot.cursorTs
+      const range = symbol.ranges[view.timeframe.endsWith('s') ? '5s' : '1m']
+      if (range && (source.firstTs > range.from || source.findIndex(cursor) >= MAX_VIEWPORT_RAW_BARS)) {
+        // Do not paint a handful of local buckets while the new session loads.
+        void this.replaceSessionHistory(view, symbol, cursor)
+      } else {
+        view.rebuild(this.rawHistoryFromSource(source, cursor), symbol)
+        view.syncEconomicEventMarkers(this.economicEventMarkers)
+      }
+    }
     this.syncChartTradingState(true)
+    if (this.hasAnyVisibleIndicator()) {
+      for (const view of this.views.all()) this.clearIndicatorResults(view)
+      void this.refreshIndicators()
+    }
   }
 
   setSyncFlags(syncFlags: ChartSyncFlags): void {
     const shouldAlignDateRange = !this.syncFlags.dateRange && syncFlags.dateRange
+    const scopeChanged = (this.syncFlags.drawings !== false) !== (syncFlags.drawings !== false)
     this.syncFlags = { ...syncFlags }
+    this.views.setSyncFlags(syncFlags)
+    if (scopeChanged) {
+      for (const view of this.views.all()) {
+        const symbol = view.symbol()
+        if (symbol) this.reloadDrawingDocumentForView(symbol.symbol, view.id)
+      }
+    }
     if (!shouldAlignDateRange) return
     const source = this.views.active()
     if (!source) return
@@ -548,79 +656,184 @@ export class ReplayEngine {
     this.views.syncEconomicEventMarkers(markers)
   }
 
-  addIndicator(descriptor: IndicatorDescriptor): void {
-    const current = this.snapshot.indicators.find((indicator) => indicator.scriptId === descriptor.id)
+  private resolveIndicatorViewId(viewId?: string): string {
+    return viewId ?? this.views.active()?.id ?? '__default__'
+  }
+
+  private indicatorsForView(viewId: string): ActiveIndicator[] {
+    return this.viewIndicators.get(viewId) ?? []
+  }
+
+  private visibleIndicatorsForView(viewId: string): ActiveIndicator[] {
+    return this.indicatorsForView(viewId).filter((indicator) => indicator.visible)
+  }
+
+  private hasAnyVisibleIndicator(): boolean {
+    for (const view of this.views.all()) {
+      if (this.visibleIndicatorsForView(view.id).length > 0) return true
+    }
+    return false
+  }
+
+  private serializeIndicatorsByView(): Record<string, ActiveIndicator[]> {
+    const out: Record<string, ActiveIndicator[]> = {}
+    for (const [id, list] of this.viewIndicators) {
+      if (id !== '__default__' && list.length > 0) out[id] = structuredClone(list)
+    }
+    return out
+  }
+
+  private syncIndicatorSnapshot(emit = true, clearError = true, extra: Partial<ReplaySnapshot> = {}): void {
+    const activeViewId = this.views.active()?.id ?? null
+    const indicators = this.indicatorsForView(this.resolveIndicatorViewId(activeViewId ?? undefined))
+    const indicatorsByView: Record<string, ActiveIndicator[]> = {}
+    for (const [id, list] of this.viewIndicators) {
+      if (list.length > 0) indicatorsByView[id] = list
+    }
+    this.setSnapshot({
+      activeViewId,
+      indicators,
+      indicatorsByView,
+      ...(clearError ? { indicatorError: null } : {}),
+      ...extra,
+    }, emit)
+  }
+
+  private refreshTargetView(viewId: string): void {
+    const view = this.views.get(viewId)
+    if (view) void this.refreshIndicatorView(view)
+    else void this.refreshIndicators()
+  }
+
+  addIndicator(descriptor: IndicatorDescriptor, viewId?: string): void {
+    if (isRetiredIndicatorScript(descriptor.id)) return
+    const targetViewId = this.resolveIndicatorViewId(viewId)
+    const list = this.indicatorsForView(targetViewId)
+    const current = list.find((indicator) => indicator.scriptId === descriptor.id)
     if (current) {
-      if (!current.visible) this.setIndicatorVisibility(current.id, true)
+      if (!current.visible) this.setIndicatorVisibility(current.id, true, targetViewId)
       return
     }
-    const inputs = mergeIndicatorInputs(descriptor, loadIndicatorInputs(descriptor.id))
-    const indicator: ActiveIndicator = { id: descriptor.id, scriptId: descriptor.id, name: descriptor.name, visible: !this.snapshot.indicatorsHidden, inputs }
-    if (this.snapshot.indicatorsHidden) this.indicatorVisibilityBeforeHide.set(indicator.id, true)
-    this.setSnapshot({ indicators: [...this.snapshot.indicators, indicator], indicatorError: null }, true)
-    this.scheduleSessionPersist()
-    void this.refreshIndicators()
+    const saved = studyTemplates(descriptor.id).get(DEFAULT_STUDY_TEMPLATE) ?? loadIndicatorInputs(descriptor.id)
+    const inputs = mergeIndicatorInputs(descriptor, saved)
+    this.appendStudy(targetViewId, list, { id: descriptor.id, scriptId: descriptor.id, name: descriptor.name, visible: !this.snapshot.indicatorsHidden, inputs })
   }
 
-  setIndicatorVisibility(id: string, visible: boolean): void {
-    if (this.snapshot.indicatorsHidden) this.indicatorVisibilityBeforeHide.set(id, visible)
-    const indicators = this.snapshot.indicators.map((indicator) => indicator.id === id ? { ...indicator, visible: this.snapshot.indicatorsHidden ? false : visible } : indicator)
-    this.setSnapshot({ indicators, indicatorError: null }, true)
-    this.publishAllIndicatorResults()
-    this.scheduleSessionPersist()
-    if (visible) void this.refreshIndicators()
+  duplicateIndicator(id: string, viewId: string): void {
+    const list = this.indicatorsForView(viewId)
+    const source = list.find(item => item.id === id)
+    if (!source) return
+    this.appendStudy(viewId, list, { ...source, id: crypto.randomUUID(), inputs: { ...source.inputs }, visible: !this.snapshot.indicatorsHidden })
   }
-  updateIndicatorInputs(id: string, inputs: Record<string, IndicatorInputValue>): void {
 
-    const indicator = this.snapshot.indicators.find((candidate) => candidate.id === id)
+  private appendStudy(targetViewId: string, list: ActiveIndicator[], indicator: ActiveIndicator): void {
+    if (this.snapshot.indicatorsHidden) {
+      const beforeHide = this.viewIndicatorVisibilityBeforeHide.get(targetViewId) ?? new Map<string, boolean>()
+      beforeHide.set(indicator.id, true)
+      this.viewIndicatorVisibilityBeforeHide.set(targetViewId, beforeHide)
+    }
+    this.viewIndicators.set(targetViewId, [...list, indicator])
+    this.syncIndicatorSnapshot(true, true)
+    this.scheduleSessionPersist()
+    this.refreshTargetView(targetViewId)
+  }
+
+  setIndicatorVisibility(id: string, visible: boolean, viewId?: string): void {
+    const targetViewId = this.resolveIndicatorViewId(viewId)
+    if (this.snapshot.indicatorsHidden) {
+      const beforeHide = this.viewIndicatorVisibilityBeforeHide.get(targetViewId) ?? new Map<string, boolean>()
+      beforeHide.set(id, visible)
+      this.viewIndicatorVisibilityBeforeHide.set(targetViewId, beforeHide)
+    }
+    const indicators = this.indicatorsForView(targetViewId).map((indicator) => indicator.id === id ? { ...indicator, visible: this.snapshot.indicatorsHidden ? false : visible } : indicator)
+    this.viewIndicators.set(targetViewId, indicators)
+    this.syncIndicatorSnapshot(true, true)
+    this.publishIndicatorResults(targetViewId)
+    this.scheduleSessionPersist()
+    if (visible) this.refreshTargetView(targetViewId)
+  }
+
+  updateIndicatorInputs(id: string, inputs: Record<string, IndicatorInputValue>, viewId?: string): void {
+    const targetViewId = this.resolveIndicatorViewId(viewId)
+    const list = this.indicatorsForView(targetViewId)
+    const indicator = list.find((candidate) => candidate.id === id)
     if (!indicator) return
-    saveIndicatorInputs(indicator.scriptId, inputs)
-    const indicators = this.snapshot.indicators.map((candidate) => candidate.id === id ? { ...candidate, inputs: { ...inputs } } : candidate)
-    this.setSnapshot({ indicators, indicatorError: null }, true)
+    if (indicator.id === indicator.scriptId) saveIndicatorInputs(indicator.scriptId, inputs)
+    const indicators = list.map((candidate) => candidate.id === id ? { ...candidate, inputs: { ...inputs } } : candidate)
+    const paintOnly = onlyTextSizeChanged(indicator.inputs, inputs)
+    this.viewIndicators.set(targetViewId, indicators)
+    this.syncIndicatorSnapshot(true, !paintOnly)
     this.scheduleSessionPersist()
-    void this.refreshIndicators()
+    if (paintOnly) this.publishIndicatorResults(targetViewId)
+    else this.refreshTargetView(targetViewId)
   }
 
-  removeIndicator(id: string): void {
-    this.indicatorVisibilityBeforeHide.delete(id)
-    const indicators = this.snapshot.indicators.filter((indicator) => indicator.id !== id)
-    this.indicatorResults.forEach((results) => results.delete(id))
-    this.setSnapshot({ indicators, indicatorError: null }, true)
-    this.publishAllIndicatorResults()
+  removeIndicator(id: string, viewId?: string): void {
+    const targetViewId = this.resolveIndicatorViewId(viewId)
+    this.viewIndicatorVisibilityBeforeHide.get(targetViewId)?.delete(id)
+    const indicators = this.indicatorsForView(targetViewId).filter((indicator) => indicator.id !== id)
+    if (indicators.length > 0) this.viewIndicators.set(targetViewId, indicators)
+    else this.viewIndicators.delete(targetViewId)
+    this.indicatorResults.get(targetViewId)?.delete(id)
+    this.syncIndicatorSnapshot(true, true)
+    this.publishIndicatorResults(targetViewId)
     this.scheduleSessionPersist()
   }
 
   setIndicatorsHidden(hidden: boolean): void {
     if (this.snapshot.indicatorsHidden === hidden) return
     if (hidden) {
-      this.indicatorVisibilityBeforeHide = new Map(this.snapshot.indicators.map((indicator) => [indicator.id, indicator.visible]))
+      this.viewIndicatorVisibilityBeforeHide.clear()
+      for (const [viewId, list] of this.viewIndicators) {
+        this.viewIndicatorVisibilityBeforeHide.set(viewId, new Map(list.map((indicator) => [indicator.id, indicator.visible])))
+      }
     }
-    const indicators = this.snapshot.indicators.map((indicator) => ({
-      ...indicator,
-      visible: hidden ? false : (this.indicatorVisibilityBeforeHide.get(indicator.id) ?? true),
-    }))
-    if (!hidden) this.indicatorVisibilityBeforeHide.clear()
-    this.setSnapshot({ indicators, indicatorsHidden: hidden, indicatorError: null }, true)
+    for (const [viewId, list] of this.viewIndicators) {
+      const beforeHide = this.viewIndicatorVisibilityBeforeHide.get(viewId)
+      this.viewIndicators.set(viewId, list.map((indicator) => ({
+        ...indicator,
+        visible: hidden ? false : (beforeHide?.get(indicator.id) ?? true),
+      })))
+    }
+    if (!hidden) this.viewIndicatorVisibilityBeforeHide.clear()
+    this.syncIndicatorSnapshot(true, true, { indicatorsHidden: hidden })
     this.publishAllIndicatorResults()
     this.scheduleSessionPersist()
-    if (!hidden && indicators.some((indicator) => indicator.visible)) void this.refreshIndicators()
+    if (!hidden && this.hasAnyVisibleIndicator()) void this.refreshIndicators()
   }
 
-  removeAllIndicators(): void {
-    this.indicatorControllers.forEach((controller) => controller.abort())
-    this.indicatorControllers.clear()
-    this.indicatorResults.clear()
-    this.indicatorResultCursors.clear()
-    this.drawingDocuments.clear()
-    this.indicatorVisibilityBeforeHide.clear()
-    this.setSnapshot({ indicators: [], indicatorsHidden: false, indicatorLoading: false, indicatorError: null }, true)
-    this.publishAllIndicatorResults()
+  removeAllIndicators(viewId?: string): void {
+    this.applyChartIndicators(this.resolveIndicatorViewId(viewId), [])
+  }
+
+  chartIndicators(viewId: string): ActiveIndicator[] {
+    const visibility = this.viewIndicatorVisibilityBeforeHide.get(viewId)
+    return this.indicatorsForView(viewId).map(study => ({ ...study, visible: visibility?.get(study.id) ?? study.visible }))
+  }
+
+  applyChartIndicators(targetViewId: string, indicators: ActiveIndicator[]): void {
+    this.cancelPlaybackBatch()
+    this.indicatorControllers.get(targetViewId)?.abort()
+    this.indicatorControllers.delete(targetViewId)
+    this.indicatorResults.delete(targetViewId)
+    this.indicatorResultCursors.delete(targetViewId)
+    this.viewIndicatorVisibilityBeforeHide.delete(targetViewId)
+    const studies = indicators.filter(study => !isRetiredIndicatorScript(study.scriptId))
+    if (!studies.length) this.viewIndicators.delete(targetViewId)
+    else if (this.snapshot.indicatorsHidden) {
+      this.viewIndicatorVisibilityBeforeHide.set(targetViewId, new Map(studies.map(s => [s.id, s.visible])))
+      this.viewIndicators.set(targetViewId, studies.map(s => ({ ...s, visible: false })))
+    } else this.viewIndicators.set(targetViewId, studies)
+    this.syncIndicatorSnapshot(true, true, { indicatorLoading: this.indicatorForegroundRuns > 0 })
+    this.publishIndicatorResults(targetViewId)
     this.scheduleSessionPersist()
+    if (this.visibleIndicatorsForView(targetViewId).length) this.refreshTargetView(targetViewId)
   }
 
-  refreshIndicator(id: string): void {
-    if (!this.snapshot.indicators.some((indicator) => indicator.id === id && indicator.visible)) return
-    void this.refreshIndicators()
+  refreshIndicator(id: string, viewId?: string): void {
+    const targetViewId = this.resolveIndicatorViewId(viewId)
+    if (!this.visibleIndicatorsForView(targetViewId).some((indicator) => indicator.id === id)) return
+    this.refreshTargetView(targetViewId)
   }
 
   /**
@@ -646,16 +859,29 @@ export class ReplayEngine {
     return this.snapshot.cursorTs < previous.cursorTs
   }
 
-  private clearIndicatorResults(view: ChartViewController): void {
+  private clearIndicatorResults(view: ChartViewController, preserveLayout = false): void {
     this.indicatorResults.delete(view.id)
     this.indicatorResultCursors.delete(view.id)
-    view.syncIndicators([])
+    publishIndicatorReadouts(view.id, [])
+    if (preserveLayout) view.invalidateIndicatorData()
+    else view.syncIndicators([])
   }
 
   private publishIndicatorResults(viewId: string): void {
-    const visible = new Set(this.snapshot.indicators.filter((indicator) => indicator.visible).map((indicator) => indicator.id))
-    const results = [...(this.indicatorResults.get(viewId)?.values() ?? [])].filter((result) => visible.has(result.indicatorId))
+    const raw = this.indicatorResults.get(viewId)
+    const results: IndicatorRenderResult[] = []
+    for (const indicator of this.indicatorsForView(viewId)) {
+      const result = raw?.get(indicator.id)
+      if (!indicator.visible || !result) continue
+      // Đọc cỡ chữ lúc xuất hình: hai bản có thể dùng chung kết quả đang chạy.
+      const textScale = textSizePercent(indicator.inputs) / 100
+      if (textScale === 1 || !result.draws.length) results.push(result)
+      else results.push({ ...result, draws: result.draws.map(draw =>
+        draw.kind === 'screenText' || draw.kind === 'marker' || draw.label || draw.style.text
+          ? { ...draw, style: { ...draw.style, textScale } } : draw) })
+    }
     this.views.syncIndicators(viewId, results)
+    publishIndicatorReadouts(viewId, results)
   }
 
   private publishAllIndicatorResults(): void {
@@ -666,23 +892,27 @@ export class ReplayEngine {
     await this.refreshIndicatorGroup([view])
   }
 
-  private async refreshIndicatorGroup(views: readonly ChartViewController[], options: { background?: boolean } = {}): Promise<void> {
-    const active = this.snapshot.indicators.filter((indicator) => indicator.visible)
+  private async refreshIndicatorGroup(views: readonly ChartViewController[]): Promise<void> {
+    this.cancelPlaybackBatch()
     const firstView = views[0]
     const symbol = firstView?.symbol() ?? null
-    if (!firstView || !symbol || this.snapshot.cursorTs <= 0 || active.length === 0) {
-      for (const view of views) {
+    const viewsWithIndicators: Array<{ view: ChartViewController; active: ActiveIndicator[] }> = []
+    for (const view of views) {
+      const active = this.visibleIndicatorsForView(view.id)
+      if (!symbol || this.snapshot.cursorTs <= 0 || active.length === 0) {
         this.indicatorControllers.get(view.id)?.abort()
         this.indicatorControllers.delete(view.id)
         this.clearIndicatorResults(view)
+      } else {
+        viewsWithIndicators.push({ view, active })
       }
-      return
     }
+    if (!firstView || !symbol || this.snapshot.cursorTs <= 0 || viewsWithIndicators.length === 0) return
 
     const controllers = new Map<ChartViewController, AbortController>()
-    for (const view of views) {
+    for (const { view } of viewsWithIndicators) {
       this.indicatorControllers.get(view.id)?.abort()
-      if (this.indicatorResultsAreStale(view, symbol.symbol)) this.clearIndicatorResults(view)
+      if (this.indicatorResultsAreStale(view, symbol.symbol)) this.clearIndicatorResults(view, true)
       const controller = new AbortController()
       controllers.set(view, controller)
       this.indicatorControllers.set(view.id, controller)
@@ -698,28 +928,45 @@ export class ReplayEngine {
       abortListeners.set(controller, handleAbort)
       controller.signal.addEventListener('abort', handleAbort, { once: true })
     }
-    // Read once. The request used to take the dispatch-time cursor while
-    // indicatorResultCursors recorded the post-await one; with a background
-    // refresh running while the cursor keeps moving those diverge by hundreds
-    // of bars, and the rewind detector's baseline would then describe
-    // something other than the data it is guarding.
+    // Tag results with their dispatch identity, never post-await pane state.
+    const timeframe = firstView.timeframe
     const requestedCursorTs = this.snapshot.cursorTs
-    if (!options.background) {
-      this.indicatorForegroundRuns += 1
-      this.setSnapshot({ indicatorLoading: true }, false)
-    }
+    this.indicatorForegroundRuns += 1
+    this.setSnapshot({ indicatorLoading: true }, false)
     try {
-      const results = await Promise.all(active.map(async (indicator): Promise<IndicatorRenderResult> => ({
-        indicatorId: indicator.id,
-        ...await runIndicator(symbol.symbol, firstView.timeframe, indicator.scriptId, requestedCursorTs, indicator.inputs, sharedController.signal),
+      const failures: string[] = []
+      const studyPromises = new Map<string, Promise<IndicatorRenderResult>>()
+      const runUniqueStudy = (indicator: ActiveIndicator): Promise<IndicatorRenderResult> => {
+        const inputs = calculationInputs(indicator.inputs)
+        const key = `${indicator.scriptId}:${JSON.stringify(inputs)}`
+        let promise = studyPromises.get(key)
+        if (!promise) {
+          promise = this.runStudyAt(symbol.symbol, timeframe, indicator, inputs, requestedCursorTs, sharedController.signal)
+            .catch((error) => {
+              if (sharedController.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error
+              const reason = error instanceof Error ? error.message : 'Indicator could not be calculated'
+              failures.push(`${indicator.name}: ${reason}`)
+              return { indicatorId: indicator.id, plots: [], draws: [], legend: reason }
+            })
+          studyPromises.set(key, promise)
+        }
+        return promise.then((result) => result.indicatorId === indicator.id ? result : { ...result, indicatorId: indicator.id })
+      }
+      const perViewResults = await Promise.all(viewsWithIndicators.map(async ({ view, active }) => ({
+        view,
+        results: await Promise.all(active.map(runUniqueStudy)),
       })))
-      for (const [view, controller] of controllers) {
-        if (controller.signal.aborted || this.indicatorControllers.get(view.id) !== controller) continue
+      if (sharedController.signal.aborted || this.snapshot.cursorTs !== requestedCursorTs) return
+      for (const { view, results } of perViewResults) {
+        const controller = controllers.get(view)
+        if (!controller || controller.signal.aborted || this.indicatorControllers.get(view.id) !== controller || this.views.get(view.id) !== view
+          || view.symbol()?.symbol !== symbol.symbol || view.timeframe !== timeframe) continue
         this.indicatorResults.set(view.id, new Map(results.map((result) => [result.indicatorId, result])))
-        this.indicatorResultCursors.set(view.id, { cursorTs: requestedCursorTs, symbol: symbol.symbol, timeframe: firstView.timeframe })
+        this.indicatorResultCursors.set(view.id, { cursorTs: requestedCursorTs, symbol: symbol.symbol, timeframe })
         this.publishIndicatorResults(view.id)
       }
-      if (this.snapshot.indicatorError) this.setSnapshot({ indicatorError: null }, true)
+      const indicatorError = failures.length ? failures.join('; ') : null
+      if (this.snapshot.indicatorError !== indicatorError) this.setSnapshot({ indicatorError }, true)
     } catch (error) {
       if (sharedController.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return
       const message = error instanceof Error ? error.message : 'Indicator could not be calculated'
@@ -733,11 +980,18 @@ export class ReplayEngine {
         if (listener) controller.signal.removeEventListener('abort', listener)
         if (this.indicatorControllers.get(view.id) === controller) this.indicatorControllers.delete(view.id)
       }
-      if (!options.background) {
-        this.indicatorForegroundRuns -= 1
-        this.setSnapshot({ indicatorLoading: this.indicatorForegroundRuns > 0 }, true)
-      }
+      this.indicatorForegroundRuns -= 1
+      this.setSnapshot({ indicatorLoading: this.indicatorForegroundRuns > 0 }, true)
     }
+  }
+
+  private async runStudyAt(symbol: string, timeframe: Timeframe, study: ActiveIndicator, inputs: ActiveIndicator['inputs'],
+    at: number, signal: AbortSignal): Promise<IndicatorRenderResult> {
+    const started = performance.now()
+    const result = await runIndicator(symbol, timeframe, study.scriptId, at, inputs, signal,
+      this.marketSession, Boolean(this.snapshot.symbol?.ranges['5s']))
+    if (!signal.aborted) recordStudyLatency(performance.now() - started)
+    return { ...result, indicatorId: study.id }
   }
 
   /** Panes that share a symbol and timeframe, so one run can serve them all. */
@@ -757,61 +1011,120 @@ export class ReplayEngine {
     await Promise.all(this.indicatorRefreshGroups().map((views) => this.refreshIndicatorGroup(views)))
   }
 
-  /**
-   * Keeps indicator output following the cursor during continuous playback.
-   *
-   * scheduleIndicatorRefresh is a trailing debounce and advance() calls it on
-   * every processed tick — once a second at speed 1, every ~60 ms at speed 16
-   * — so its timer was always cleared before it could fire, and indicators
-   * only ever recomputed once the replay stopped. This is the same shape
-   * scheduleSecondsPaneRefresh uses for the same reason: an interval armed
-   * once by play() that nothing downstream resets.
-   */
-  private scheduleIndicatorPlaybackRefresh(): void {
-    if (this.indicatorPlaybackTimer) return
-    this.indicatorPlaybackTimer = setInterval(
-      () => void this.refreshIndicatorsForPlayback(),
-      INDICATOR_PLAYBACK_REFRESH_MS,
-    )
+  private cancelPlaybackBatch(): void {
+    this.playbackBatch?.abort()
+    this.playbackBatch = null
   }
 
-  private clearIndicatorPlaybackRefresh(): void {
-    if (!this.indicatorPlaybackTimer) return
-    clearInterval(this.indicatorPlaybackTimer)
-    this.indicatorPlaybackTimer = null
+  private canUsePauseRules(): boolean {
+    const id = this.snapshot.sessionId
+    return !challengeRoute && !isEvalActive() && !useUiStore.getState().blindReplay &&
+      !(id && useSealedSessions.getState().has(id))
   }
 
-  /**
-   * One background pass.
-   *
-   * A group whose previous run is still in flight is skipped, not preempted.
-   * refreshIndicatorGroup aborts the outstanding controller on entry, so
-   * restarting on every poll against a symbol whose runs take longer than
-   * that would mean no run ever completes — the same freeze as before, now
-   * with continuous server load. Output is a pure function of the cursor, so
-   * a skipped tick costs one interval of staleness and the next tick asks for
-   * a strictly fresher cursor. User actions still preempt instantly, because
-   * the foreground paths keep their unconditional abort.
-   */
-  private async refreshIndicatorsForPlayback(): Promise<void> {
-    // Self-healing: not every path out of playback goes through pause(), so
-    // the timer stops itself rather than relying on each of them to remember.
-    if (!this.snapshot.playing) {
-      this.clearIndicatorPlaybackRefresh()
+  private applyCommittedPause(): void {
+    if (this.snapshot.playing && this.canUsePauseRules() && commitPause(this.snapshot)) this.pause()
+  }
+
+  private advancePlayback(steps: number): void {
+    const source = this.source
+    if (!source || !this.snapshot.fill || !this.views.size()) return
+    if (this.canUsePauseRules()) {
+      steps = pauseTarget(source, this.cursorIndex, steps, this.snapshot)
+      if (!steps) { this.pause(); return }
+    }
+    if (!this.hasAnyVisibleIndicator()) {
+      this.advance(steps)
+      this.applyCommittedPause()
       return
     }
-    if (this.snapshot.status !== 'ready' || this.snapshot.indicatorsHidden) return
-    if (this.snapshot.indicators.every((indicator) => !indicator.visible)) return
-    const cursorTs = this.snapshot.cursorTs
-    const idle = this.indicatorRefreshGroups()
-      .filter((views) => views.every((view) => !this.indicatorControllers.has(view.id)))
-      .filter((views) => views.some((view) => {
-        const symbol = view.symbol()
-        const previous = this.indicatorResultCursors.get(view.id)
-        return !symbol || !previous || previous.cursorTs !== cursorTs
-          || previous.symbol !== symbol.symbol || previous.timeframe !== view.timeframe
+
+    // Stage only a target the raw-feed barrier can actually reach.
+    let end = Math.min(this.cursorIndex + steps, source.count - 1)
+    for (const [code, peer] of this.peerSources) {
+      if (code !== this.snapshot.symbol?.symbol && peer.lastTs < source.frame.ts[end]) {
+        end = Math.min(end, source.findIndex(peer.lastTs))
+      }
+    }
+    if (end <= this.cursorIndex) { this.advance(1); this.applyCommittedPause(); return }
+    for (const run of this.indicatorControllers.values()) run.abort()
+    const controller = new AbortController()
+    this.playbackBatch = controller
+    void this.preparePlaybackFrame(controller, end - this.cursorIndex, source.frame.ts[end])
+  }
+
+  private async preparePlaybackFrame(controller: AbortController, steps: number, at: number): Promise<void> {
+    const start = this.snapshot.cursorTs
+    const source = this.source
+    const members = this.views.all().map(view => ({ view, symbol: view.symbol(), timeframe: view.timeframe }))
+    const { signal } = controller
+    const pending = new Set<string>()
+    const fail = (reason: string): void => {
+      if (signal.aborted) return
+      this.pause()
+      this.clearIndicatorRefresh() // retain the failure, not a retry at the previous cursor
+      this.setSnapshot({ indicatorError: `Playback paused: ${reason}` }, true)
+    }
+    const timeout = () => setTimeout(() => fail(`timed out waiting for ${[...pending].join(', ')}`), PLAYBACK_STUDY_IDLE_MS)
+    let timer = timeout()
+    signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+    try {
+      const batches = await Promise.all(this.indicatorRefreshGroups().map(async views => {
+        const first = views[0]
+        const symbol = first.symbol()?.symbol
+        if (!symbol) return null
+        const timeframe = first.timeframe
+        const studyPromises = new Map<string, Promise<IndicatorRenderResult>>()
+        const runUniqueStudy = (study: ActiveIndicator): Promise<IndicatorRenderResult> => {
+          const inputs = calculationInputs(study.inputs)
+          const key = `${study.scriptId}:${JSON.stringify(inputs)}`
+          let promise = studyPromises.get(key)
+          if (!promise) {
+            const label = `${symbol} ${timeframe} / ${study.name}`
+            pending.add(label)
+            promise = this.runStudyAt(symbol, timeframe, study, inputs, at, signal)
+              .then((result) => {
+                if (!signal.aborted) { clearTimeout(timer); timer = timeout() }
+                return result
+              })
+              .catch((error) => {
+                throw new Error(`${label}: ${error instanceof Error ? error.message : 'Indicator could not be calculated'}`)
+              })
+              .finally(() => { pending.delete(label) })
+            studyPromises.set(key, promise)
+          }
+          return promise.then((result) => result.indicatorId === study.id ? result : { ...result, indicatorId: study.id })
+        }
+        const perViewResults = await Promise.all(views.map(async (view) => ({
+          view,
+          results: await Promise.all(this.visibleIndicatorsForView(view.id).map(runUniqueStudy)),
+        })))
+        return { symbol, timeframe, perViewResults }
       }))
-    await Promise.all(idle.map((views) => this.refreshIndicatorGroup(views, { background: true })))
+      if (signal.aborted || !this.snapshot.playing || this.snapshot.status !== 'ready') return
+      if (this.snapshot.cursorTs !== start || this.source !== source || this.views.size() !== members.length ||
+        members.some(({ view, symbol, timeframe }) => this.views.get(view.id) !== view ||
+          view.symbol() !== symbol || view.timeframe !== timeframe)) return
+      // One JavaScript turn: no paint between the raw/fill batch and its studies.
+      this.advance(steps)
+      if (this.snapshot.cursorTs !== at || signal.aborted) return
+      for (const batch of batches) {
+        if (!batch) continue
+        const cursor = { cursorTs: at, symbol: batch.symbol, timeframe: batch.timeframe }
+        for (const { view, results } of batch.perViewResults) {
+          const byId = new Map(results.map(result => [result.indicatorId, result]))
+          this.indicatorResults.set(view.id, byId)
+          this.indicatorResultCursors.set(view.id, cursor)
+          this.publishIndicatorResults(view.id)
+        }
+      }
+      this.setSnapshot({ indicatorError: null }, true)
+      this.applyCommittedPause()
+    } catch (error) { fail(error instanceof Error ? error.message : 'Indicator could not be calculated') }
+    finally {
+      clearTimeout(timer)
+      if (this.playbackBatch === controller) this.playbackBatch = null
+    }
   }
 
   private clearIndicatorRefresh(): void {
@@ -820,8 +1133,7 @@ export class ReplayEngine {
     this.indicatorRefreshTimer = null
   }
 
-  // Playback has its own refresh cadence; a trailing timer can race a
-  // background run and abort it after the frame stream slows or pauses.
+  // Playback stages its own results before committing each target.
   private scheduleIndicatorRefresh(delay = 1_000): void {
     if (this.snapshot.playing || this.snapshot.indicators.every((indicator) => !indicator.visible)) {
       this.clearIndicatorRefresh()
@@ -835,16 +1147,9 @@ export class ReplayEngine {
   }
 
   private secondsPaneViews(): ChartViewController[] {
-    return this.views.all().filter((view) => parseTimeframe(view.timeframe)?.unit === 's')
+    return this.views.all().filter((view) => parseTimeframe(view.timeframe)?.unit === 's' && !view.symbol()?.ranges['5s'])
   }
 
-  /**
-   * Keeps seconds-unit panes fresh. Unlike scheduleIndicatorRefresh, this
-   * keeps firing on an interval even during continuous playback rather than
-   * only once ticks stop — /chart-bars/at is cheap regardless of timeframe
-   * (perf baseline: 0.8-1.7ms), and freezing a 5s chart until pause would be
-   * a worse experience than the coarser timeframes already have.
-   */
   private scheduleSecondsPaneRefresh(immediate = false): void {
     const panes = this.secondsPaneViews()
     if (panes.length === 0) {
@@ -865,6 +1170,8 @@ export class ReplayEngine {
     const cursorTs = this.snapshot.cursorTs
     await Promise.all(this.secondsPaneViews().map(async (view) => {
       const symbol = view.symbol()
+      const { timeframe } = view
+      const marketSession = this.marketSession
       if (!symbol) return
       try {
         const page = await this.viewportClient.load({
@@ -872,15 +1179,16 @@ export class ReplayEngine {
           visibleTimeframe: view.timeframe,
           direction: 'before',
           anchorTs: cursorTs,
-          pageBars: VIEWPORT_PAGE_BARS,
+          pageBars: this.pageSize(view.id),
           maxTs: cursorTs,
           tickSize: symbol.tickSize,
           marketSession: this.marketSession,
         }, new AbortController().signal)
+        if (this.views.get(view.id) !== view || view.symbol() !== symbol || view.timeframe !== timeframe || this.snapshot.cursorTs !== cursorTs || this.marketSession !== marketSession) return
         const displayBars = page.bars.filter((bar) => bar.time <= cursorTs)
         // Empty means "no fresher data yet" (or a transient miss) — keep
         // whatever the pane is already showing rather than blank it.
-        if (displayBars.length > 0) view.rebuild([], symbol, true, displayBars)
+        if (displayBars.length > 0) view.rebuild([], symbol, true, { bars: displayBars, throughTs: cursorTs })
       } catch {
         // Best-effort background refresh — leave the pane's current (if
         // slightly stale) bars alone rather than surface a transient error.
@@ -891,19 +1199,33 @@ export class ReplayEngine {
   private async bootstrap(): Promise<void> {
     this.setSnapshot({ status: 'loading', error: null }, true)
     try {
-      const [symbols, sessions] = await Promise.all([fetchSymbols(), fetchSessions().catch(() => [])])
+      const readHome = !challengeRoute && !isEvalActive() && !!captureChartWorkspaceState()
+      const [symbols, sessions, home] = await Promise.all([
+        fetchSymbols(),
+        challengeRoute ? [] : fetchSessions().catch(() => []),
+        readHome ? this.resolveWorkspaceRecoveryPoint({ kind: 'home', id: 'home' }) : undefined,
+      ])
       await Promise.all(sessions.filter((session) => session.status === 'active').map((session) => patchSession(session.id, { status: 'paused' }).catch(() => undefined)))
       if (symbols.length === 0) throw new Error('No symbols are available in the local data registry')
+      if (this.homeDestroyed) return
       const evaluation = getEvalState()
-      const symbol = symbols.find((item) => item.symbol === 'NQ') ?? symbols[0]
+      if (evaluation.phase !== 'running' && !this.currentSnapshotOwner()) this.bootstrapHome = home
+      const saved = this.bootstrapHome?.replayMode === 'inactive' ? this.bootstrapHome : null
+      const restored = saved && symbols.find((item) => item.symbol === saved.symbol)
+      const symbol = restored ?? symbols.find((item) => item.symbol === 'NQ') ?? symbols[0]
+      const start = evaluation.phase === 'running'
+        ? evaluation.lastCursorTs ?? evaluation.startTs ?? undefined
+        : restored ? saved?.cursorTs : undefined
       this.setSnapshot({ symbols, symbol, activeSymbol: symbol, timeframe: this.views.active()?.timeframe ?? this.snapshot.timeframe }, true)
-      await this.loadSymbol(symbol, evaluation.phase === 'running' ? (evaluation.lastCursorTs ?? evaluation.startTs ?? undefined) : undefined)
+      await this.loadSymbol(symbol, start)
     } catch (error) {
       this.setSnapshot({ status: 'error', error: error instanceof Error ? error.message : 'Failed to initialize replay' }, true)
     }
   }
 
   destroy(): void {
+    this.stopPresentation?.()
+    this.stopPresentation = undefined
     this.flushHomeSave(true)
     if (this.homeRemoteSyncTimer !== null && this.homeRecovery) {
       this.syncHomeWorkspaceSnapshot(this.homeRecovery, true)
@@ -918,12 +1240,14 @@ export class ReplayEngine {
     if (this.transientErrorTimer) clearTimeout(this.transientErrorTimer)
     if (this.indicatorRefreshTimer) clearTimeout(this.indicatorRefreshTimer)
     if (this.secondsPaneRefreshTimer) clearInterval(this.secondsPaneRefreshTimer)
-    this.clearIndicatorPlaybackRefresh()
+    this.cancelPlaybackBatch()
+    this.seekController?.abort()
     this.indicatorForegroundRuns = 0
     this.indicatorControllers.forEach((controller) => controller.abort())
     this.indicatorControllers.clear()
     this.indicatorResults.clear()
     this.indicatorResultCursors.clear()
+    for (const view of this.views.all()) publishIndicatorReadouts(view.id, [])
     this.pendingTimeframeSwitches.forEach((timer) => clearTimeout(timer))
     this.pendingTimeframeSwitches.clear()
     this.timeframeControllers.forEach((controller) => controller.abort())
@@ -935,6 +1259,7 @@ export class ReplayEngine {
   }
 
   async selectSymbol(symbolCode: string): Promise<void> {
+    if (challengeRoute) return
     const evaluation = getEvalState()
     if (evaluation.phase === 'running') {
       const active = this.views.active()
@@ -945,6 +1270,7 @@ export class ReplayEngine {
     if (!symbol || symbol.symbol === this.snapshot.symbol?.symbol) return
     this.pause()
     await this.deactivateReplaySession('paused')
+    if (this.snapshot.sessionId) return
     this.setSnapshot({ symbol, activeSymbol: symbol }, true)
     await this.loadSymbol(symbol)
   }
@@ -965,30 +1291,23 @@ export class ReplayEngine {
     if (!symbol) return
     const controller = new AbortController()
     this.timeframeControllers.set(id, controller)
-    let displayBars: DisplayBar[] | undefined
+    const cursorTs = this.snapshot.cursorTs
+    let page: CursorChartHistory | undefined
     try {
-      const page = await this.viewportClient.load({
-        symbol: symbol.symbol,
-        visibleTimeframe: timeframe,
-        direction: 'before',
-        anchorTs: this.snapshot.cursorTs,
-        pageBars: VIEWPORT_PAGE_BARS,
-        maxTs: this.snapshot.cursorTs,
-        tickSize: symbol.tickSize,
-        marketSession: this.marketSession,
-      }, controller.signal)
+      page = await this.fetchCursorHistory(timeframe, symbol, cursorTs, controller.signal, this.pageSize(id))
       if (controller.signal.aborted || this.timeframeControllers.get(id) !== controller) return
-      displayBars = page.bars.filter((bar) => bar.time <= this.snapshot.cursorTs)
     } catch (error) {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return
       // Keep the chart usable with the already loaded replay window when the
       // dedicated display-history endpoint is temporarily unavailable.
-      displayBars = undefined
+      page = undefined
     } finally {
       if (this.timeframeControllers.get(id) === controller) this.timeframeControllers.delete(id)
     }
-    const raw = this.snapshot.symbol?.symbol === symbol.symbol && this.source ? this.rawHistory(timeframe) : []
-    await view.changeTimeframe(timeframe, symbol, raw, displayBars)
+    const source = this.peerSources.get(symbol.symbol)
+    const raw = this.snapshot.symbol?.symbol === symbol.symbol && this.source
+      ? this.rawHistory(timeframe) : source ? this.rawHistoryFromSource(source, cursorTs) : []
+    await view.changeTimeframe(timeframe, symbol, raw, page)
     view.syncEconomicEventMarkers(this.economicEventMarkers)
     this.syncChartTradingState(true)
     if (!this.reloadDrawingDocumentForView(symbol.symbol, view.id) && this.snapshot.symbol?.symbol === symbol.symbol) await this.reconcileDrawings(view.id)
@@ -996,9 +1315,11 @@ export class ReplayEngine {
   }
 
   async setChartViewSymbol(id: string, symbolCode: string): Promise<void> {
+    if (challengeRoute) return
     const view = this.views.get(id)
     const symbol = this.snapshot.symbols.find((item) => item.symbol === symbolCode)
     if (!view || !symbol || view.symbol()?.symbol === symbolCode) return
+    if (this.snapshot.playing) this.pause()
     this.cancelPendingTimeframeSwitch(id)
     this.timeframeControllers.get(id)?.abort()
     const controller = new AbortController()
@@ -1006,16 +1327,7 @@ export class ReplayEngine {
     try {
       const isReplaySymbol = this.snapshot.symbol?.symbol === symbol.symbol
       const [page, peerSource] = await Promise.all([
-        this.viewportClient.load({
-          symbol: symbol.symbol,
-          visibleTimeframe: view.timeframe,
-          direction: 'before',
-          anchorTs: this.snapshot.cursorTs,
-          pageBars: VIEWPORT_PAGE_BARS,
-          maxTs: this.snapshot.cursorTs,
-          tickSize: symbol.tickSize,
-          marketSession: this.marketSession,
-        }, controller.signal),
+        this.fetchCursorHistory(view.timeframe, symbol, this.snapshot.cursorTs, controller.signal, this.pageSize(id)),
         isReplaySymbol
           ? Promise.resolve<BarSource | null>(null)
           : fetchBarsAt(symbol.symbol, replayBaseTimeframe(symbol), this.snapshot.cursorTs, 3000, 10000, controller.signal).then((frame) => new BarSource(frame)),
@@ -1025,7 +1337,7 @@ export class ReplayEngine {
       const raw = isReplaySymbol && this.source
         ? this.rawHistory()
         : peerSource ? this.rawHistoryFromSource(peerSource, this.snapshot.cursorTs) : []
-      view.changeSymbol(symbol, raw, page.bars.filter((bar) => bar.time <= this.snapshot.cursorTs))
+      view.changeSymbol(symbol, raw, page)
       view.setReplaySelection(this.currentReplaySelectionState())
       view.syncEconomicEventMarkers(this.economicEventMarkers)
       this.ensureSymbolFill(symbol)
@@ -1071,16 +1383,19 @@ export class ReplayEngine {
     }
     this.clearIndicatorRefresh()
     this.ensureCursorViewport()
-    this.lastFrameAt = performance.now()
+    this.lastFrameAt = Math.round(performance.now() * 1000)
+    this.firstPlaybackFrame = true
     this.setSnapshot({ playing: true }, true)
-    this.scheduleIndicatorPlaybackRefresh()
     cancelAnimationFrame(this.animationFrame)
     this.animationFrame = requestAnimationFrame(this.frame)
   }
   pause(): void {
     this.playRequestedWhileEvaluationResumes = false
     const wasPlaying = this.snapshot.playing
-    this.clearIndicatorPlaybackRefresh()
+    this.cancelPlaybackBatch()
+    this.resumeAfterSourcePrefetch = false
+    this.resumeAfterPeerPrefetch = false
+    this.accumulator = 0
     cancelAnimationFrame(this.animationFrame)
     this.views.flushRawBars()
     this.setSnapshot({ playing: false }, true)
@@ -1091,23 +1406,62 @@ export class ReplayEngine {
     }
   }
 
-  /** Number of canonical source bars covered by the selected replay interval. */
-  private stepBars(): number {
-    const symbol = this.snapshot.symbol
-    const baseSeconds = symbol ? timeframeSeconds(replayBaseTimeframe(symbol)) : 60
-    return Math.max(1, Math.round(timeframeSeconds(this.snapshot.stepTimeframe) / baseSeconds))
+  private stepBars(direction: 1 | -1 = 1, ticks = 1): number {
+    const source = this.source
+    if (!source?.count) return 1
+    const seconds = timeframeSeconds(this.snapshot.stepTimeframe)
+    let index = this.cursorIndex
+    for (let tick = 0; tick < ticks; tick += 1) {
+      const current = source.frame.ts[index]
+      const target = current + direction * seconds
+      const bucketStart = Math.floor(current / seconds) * seconds
+      if (this.snapshot.stepTimeframe === '1m' && this.snapshot.symbol?.ranges['5s']) {
+        // A minute step reveals the whole next traded minute, including when
+        // its last 5s sample is earlier than :55 or a session gap intervenes.
+        const neighbor = direction === 1
+          ? source.findIndexAtOrAfter(bucketStart + seconds)
+          : source.findIndex(bucketStart - 1)
+        if (direction === -1 && source.frame.ts[neighbor] >= bucketStart) {
+          index = 0
+          break
+        }
+        index = source.findIndex(Math.floor(source.frame.ts[neighbor] / 60) * 60 + 59)
+        continue
+      }
+      // Preserve the cursor's offset on dense feeds. With missing samples,
+      // cross into the next available interval even across a session break.
+      index = direction === 1
+        ? Math.max(source.findIndex(target), source.findIndexAtOrAfter(bucketStart + seconds))
+        : Math.min(source.findIndexAtOrAfter(target), source.findIndex(bucketStart - 1))
+    }
+    // advance(1) at the loaded edge triggers the existing prefetch/end path.
+    return Math.max(1, Math.abs(index - this.cursorIndex))
+  }
+
+  focusTime(timestamp: number): void {
+    if (timestamp > 0) this.views.focusTime(timestamp)
+  }
+
+  focusCursor(): void {
+    if (this.snapshot.cursorTs > 0) this.views.focusTime(this.snapshot.cursorTs)
   }
 
   stepForward(): void { this.pause(); this.ensureCursorViewport(); this.advance(this.stepBars()); this.scheduleIndicatorRefresh(0); this.scheduleSecondsPaneRefresh(true); this.emitSnapshot(true) }
   stepBack(): void {
+    if (challengeRoute) return
     if (isEvalActive()) return
     this.pause()
     if (!this.source || this.cursorIndex <= 0) return
-    const steps = Math.min(this.stepBars(), this.cursorIndex)
+    const steps = Math.min(this.stepBars(-1), this.cursorIndex)
     const targetIndex = this.cursorIndex - steps
+    if (this.branchStart !== null && this.source.frame.ts[targetIndex] < this.branchStart) {
+      this.setSnapshot({error:'A branch cannot rewind before the fork.'},true)
+      return
+    }
     const restored = this.fillSnapshots.get(targetIndex)
     const hasRecordedTrades = [...this.symbolFills.values()].some((fill) => fill.trades.length > 0)
-    if (!restored && hasRecordedTrades) {
+    const closesUndone = restored && this.closedTradeCount(restored) < this.closedTradeCount()
+    if (!restored && (hasRecordedTrades || [...this.symbolFills.values()].some(state => state.position || state.orders.length))) {
       // Refuse rather than reset: rewinding past the recorded window would
       // discard a journal that has already been persisted, which is exactly
       // the silent data loss this snapshot ring exists to prevent.
@@ -1121,13 +1475,18 @@ export class ReplayEngine {
       this.symbolFills = new Map(restored)
       const activeSymbol = this.tradingSymbol()
       const activeFill = activeSymbol ? this.symbolFills.get(activeSymbol.symbol) ?? null : null
-      this.snapshot = { ...this.snapshot, fill: activeFill, stats: activeFill ? calculateTradeStats(activeFill.trades) : EMPTY_STATS }
+      this.snapshot = { ...this.snapshot, fill: activeFill, stats: activeFill ? journalStats(activeFill.trades) : EMPTY_STATS }
       this.orderDraft = null
     } else {
       // No session in progress (plain browsing) — nothing to preserve.
       this.rebuildSimulation()
     }
-    this.rebuildChart()
+    const newExposure = this.rebuildChart()
+    if (closesUndone) {
+      this.retainedSessionTrades = []
+      this.captureWorkspaceRecoveryPoint('trade-close')
+    }
+    if (closesUndone || newExposure) this.saveActiveCheckpoint()
     this.syncChartTradingState(true)
     this.scheduleSessionPersist()
     this.scheduleIndicatorRefresh(0)
@@ -1160,6 +1519,7 @@ export class ReplayEngine {
   }
 
   beginReplaySelection(options: ReplaySelectionOptions = {}): void {
+    if (challengeRoute) return
     if (isEvalActive()) return
     if (!this.source || !this.snapshot.symbol || (this.snapshot.status !== 'ready' && this.snapshot.status !== 'buffering')) return
     if (!this.currentSnapshotOwner()) this.flushHomeSave(true)
@@ -1181,9 +1541,12 @@ export class ReplayEngine {
     this.createSessionOnSelection = false
     this.sessionNameOnSelection = null
     if (!isEvalActive()) await this.deactivateReplaySession('paused')
+    if (this.snapshot.sessionId) return
     if (shouldCreateSession) this.retainedSessionTrades = []
-    await this.seek(selectedTimestamp, 'ceil')
+    const closeMinute = this.views.active()?.timeframe === '1m' && this.snapshot.stepTimeframe === '1m' && this.snapshot.symbol?.ranges['5s']
+    await this.seek(selectedTimestamp, closeMinute ? 'minute-close' : 'ceil')
     if (this.snapshot.status !== 'ready') return
+    this.rewindFromTs = undefined
     const replayStartTs = this.snapshot.cursorTs
     let sessionId: string | null = null
     let sessionStatus: ReplaySession['status'] | null = null
@@ -1197,7 +1560,7 @@ export class ReplayEngine {
         sessionStatus = 'active'
         this.persistedTrades = null
         if (this.snapshot.fill) {
-          await patchSession(sessionId, { equityCents: this.snapshot.fill.equityCents, status: 'active', config: serializeReplayRuntime(this.snapshot.fill, this.snapshot.indicators) })
+          await patchSession(sessionId, { equityCents: this.snapshot.fill.equityCents, status: 'active', config: serializeReplayRuntime(this.snapshot.fill, this.snapshot.indicators, this.serializeIndicatorsByView()) })
         }
       } catch {
         sessionId = null
@@ -1239,22 +1602,27 @@ export class ReplayEngine {
       kind: 'replay', initialBalanceCents: REPLAY_STARTING_EQUITY_CENTS, name: savedName,
     })
     if (fill) {
-      await this.persistJournal(id, fill)
-      await patchSession(id, { cursorTs, equityCents: fill.equityCents, status: 'active', config: serializeReplayRuntime(fill, this.snapshot.indicators) })
+      const journal = this.journal.collect(this.symbolFills)
+      await this.enqueueCheckpoint(id, cursorTs, fill, 'active')
+      migrateTemporaryReviews(id, journal)
     }
     this.setSnapshot({ sessionId: id, sessionName: savedName, sessionStatus: 'active' }, true)
+    this.captureWorkspaceRecoveryPoint('explicit-exit')
   }
 
   exitReplay(): void {
+    if (challengeRoute) return
     if (isEvalActive()) return
     void this.deactivateReplaySession('paused', { returnToLatest: true, snapshotOnExit: true, restoreHomeAfterExit: true })
   }
 
   pauseReplaySession(): Promise<void> {
+    if (challengeRoute) return Promise.resolve()
     return this.deactivateReplaySession('paused', { returnToLatest: true, snapshotOnExit: true, restoreHomeAfterExit: true })
   }
 
   stopReplaySession(): Promise<void> {
+    if (challengeRoute) return Promise.resolve()
     return this.deactivateReplaySession('stopped', { returnToLatest: true, snapshotOnExit: true, restoreHomeAfterExit: true })
   }
 
@@ -1275,45 +1643,84 @@ export class ReplayEngine {
     })
   }
 
-  async seek(timestamp: number, alignment: 'floor' | 'ceil' = 'floor'): Promise<void> {
+  async seek(timestamp: number, alignment: 'floor' | 'ceil' | 'minute-close' = 'floor'): Promise<void> {
+    if (challengeRoute && this.snapshot.sessionId) return
     this.pause()
     const symbol = this.snapshot.symbol
     if (!symbol) return
+    const preserve = this.snapshot.replayMode === 'active'
+    if (preserve && (this.orderDraft || [...this.symbolFills.values()].some((state) => state.position || state.orders.length))) {
+      this.setSnapshot({ error: 'Close positions and cancel working orders before jumping.' }, true)
+      return
+    }
+    if (preserve && !isEvalActive() && timestamp < this.snapshot.cursorTs && this.closedTradeCount()) {
+      this.setSnapshot({ error: 'Use Step back to rewind recorded trades, or inspect the trade in Review.' }, true)
+      return
+    }
+    this.seekController?.abort()
+    const controller = new AbortController()
+    this.seekController = controller
+    this.abortViewportLoads()
+    this.abortSourcePrefetch()
+    this.abortPeerPrefetches()
+    this.clearIndicatorRefresh()
+    for (const run of this.indicatorControllers.values()) run.abort()
     const evaluation = getEvalState()
     if (evaluation.phase === 'running') evaluation.prepareFillRebase()
     const minimum = evaluation.phase === 'running' ? (evaluation.startTs ?? 0) : 0
-    const targetTimestamp = Math.max(timestamp, minimum, evaluation.phase === 'running' ? this.snapshot.cursorTs : 0)
+    const targetTimestamp = Math.max(timestamp, this.branchStart ?? 0, minimum, evaluation.phase === 'running' ? this.snapshot.cursorTs : 0)
     // Seek keeps the on-screen picture until the rebuild lands: a 'loading' wall here would only flash the overlay.
     this.setSnapshot({ status: 'seeking' }, true)
     try {
       if (!this.source || targetTimestamp < this.source.firstTs || targetTimestamp > this.source.lastTs) {
-        this.source = new BarSource(await fetchBarsAt(symbol.symbol, replayBaseTimeframe(symbol), targetTimestamp, 3000, 10000))
+        const frame = await fetchBarsAt(symbol.symbol, replayBaseTimeframe(symbol), targetTimestamp, 3000, 10000, controller.signal)
+        if (controller.signal.aborted) return
+        this.source = new BarSource(frame)
       }
-      this.cursorIndex = alignment === 'ceil'
+      this.cursorIndex = alignment !== 'floor'
         ? this.source.findIndexAtOrAfter(targetTimestamp)
         : this.source.findIndex(targetTimestamp)
+      if (alignment === 'minute-close') {
+        const first = this.source.frame.ts[this.cursorIndex]
+        this.cursorIndex = this.source.findIndex(Math.floor(first / 60) * 60 + 59)
+      }
       this.startIndex = this.cursorIndex
-      this.resetFillEngine()
+      if (preserve) {
+        this.fillSnapshots.clear()
+        const ts = this.source.at(this.cursorIndex)?.ts ?? targetTimestamp
+        for (const [code, state] of this.symbolFills) this.symbolFills.set(code, { ...state, lastTs: ts, previousRangeTicks: undefined })
+      } else {
+        this.resetFillEngine()
+      }
       this.recenterViewportCache()
-      this.rebuildChart()
+      if (this.rebuildChart()) this.saveActiveCheckpoint()
       const cursorTs = this.source.at(this.cursorIndex)?.ts ?? targetTimestamp
-      await this.refreshPeerViewsAtCursor(cursorTs)
+      await this.refreshPeerViewsAtCursor(cursorTs, controller.signal)
+      if (controller.signal.aborted) return
       this.setSnapshot({ status: 'ready', cursorTs }, true)
       for (const view of this.views.all()) {
         const viewSymbol = view.symbol()
         if (viewSymbol) this.ensureSymbolFill(viewSymbol)
       }
       if (!isEvalActive()) this.fillSnapshots.set(this.cursorIndex, new Map(this.symbolFills))
+      if (preserve && this.snapshot.sessionId) {
+        this.captureWorkspaceRecoveryPoint('explicit-exit')
+        this.scheduleSessionPersist()
+      }
       const activeView = this.views.active()
       if (activeView) this.activateChartView(activeView.id)
-      await this.reconcileDrawings()
+      await this.reconcileDrawings(undefined, controller.signal)
+      if (controller.signal.aborted) return
       // Indicator output follows the cursor; refreshing in the background
       // (debounced, and preemptive on the next user action) keeps a seek from
       // blocking on script execution.
       this.scheduleIndicatorRefresh(0)
       this.scheduleSecondsPaneRefresh(true)
     } catch (error) {
+      if (controller.signal.aborted) return
       this.setSnapshot({ status: 'error', error: error instanceof Error ? error.message : 'Seek failed' }, true)
+    } finally {
+      if (this.seekController === controller) this.seekController = null
     }
   }
 
@@ -1327,6 +1734,7 @@ export class ReplayEngine {
       return
     }
     this.orderDraft = createOrderTicketDraft(side, 'market', this.snapshot.qty, lastBar.closeTicks)
+    if (challengeRoute) this.orderDraft = toggleOrderTicketProtection(this.orderDraft, 'stopLoss')
     this.syncChartTradingState(true)
     this.emitSnapshot(true)
   }
@@ -1334,6 +1742,7 @@ export class ReplayEngine {
     const symbol = this.tradingSymbol()
     if (!symbol || !this.canTrade()) return
     this.orderDraft = createOrderTicketDraft(side, type, this.snapshot.qty, Math.round(price / symbol.tickSize))
+    if (challengeRoute) this.orderDraft = toggleOrderTicketProtection(this.orderDraft, 'stopLoss')
     this.syncChartTradingState(true)
     this.emitSnapshot(true)
   }
@@ -1363,7 +1772,7 @@ export class ReplayEngine {
     this.emitSnapshot(true)
   }
 
-  private moveOrderLine(id: string, price: number): void {
+  moveOrderLine(id: string, price: number): void {
     const symbol = this.tradingSymbol()
     if (!symbol) return
     const ticks = Math.round(price / symbol.tickSize)
@@ -1377,7 +1786,7 @@ export class ReplayEngine {
     this.amendOrderPrice(id, price)
   }
 
-  private handleOrderLineAction(action: OrderLineAction): void {
+  handleOrderLineAction(action: OrderLineAction): void {
     if (action.type === 'confirm') { this.confirmOrderTicket(); return }
     if (action.type === 'discard') { this.discardOrderTicket(); return }
     if (action.type === 'toggle-stop-loss' || action.type === 'toggle-take-profit') {
@@ -1521,7 +1930,15 @@ export class ReplayEngine {
     if (this.snapshot.selectedDrawing) this.setSnapshot({ drawingInspectorOpen: true }, true)
   }
 
-  async resumeSession(session: ReplaySession): Promise<void> {
+  async resumeSession(session: ReplaySession, branch = false): Promise<void> {
+    // Session cards may be interactive before the instrument registry and Home are ready.
+    if (this.bootstrapPromise) await this.bootstrapPromise
+    if (!this.snapshot.symbols.length && this.snapshot.status === 'error') return
+    if (challengeRoute && (this.snapshot.sessionId || !challengeAllows(session.id,session.cursorTs) || isEvalActive())) return
+    if (session.status === 'stopped' && session.studyPhase && session.studyPhase !== 'Discovery') {
+      this.setSnapshot({ error: 'This research sample is locked. Start a new replay.' }, true)
+      return
+    }
     if (isEvalActive()) {
       await this.exitEvaluation()
       // Persistence/drawing failures intentionally leave the evaluation
@@ -1529,8 +1946,18 @@ export class ReplayEngine {
       if (isEvalActive()) return
     }
     this.flushHomeSave(true)
-    await this.deactivateReplaySession('paused')
-    const recoveryPoint = await this.resolveWorkspaceRecoveryPoint({ kind: 'replay', id: session.id })
+    await this.deactivateReplaySession('paused', { preserveRisk: true })
+    if (this.snapshot.sessionId) return
+    this.branchStart = branch ? session.startTs : null
+    this.checkpointId = typeof session.config?.checkpointId === 'string' ? session.config.checkpointId : undefined
+    let recoveryPoint = challengeRoute ? null : await this.resolveWorkspaceRecoveryPoint({ kind: 'replay', id: session.id })
+    // A newer server fill takes priority over an older recovery of an order
+    // edited at the same cursor. Keep the layout; never reintroduce that order.
+    if (recoveryPoint?.reason === 'crash-recovery' && session.config?.bySymbol &&
+        recoveryPoint.checkpointId !== this.checkpointId && recoveryPoint.cursorTs <= session.cursorTs) {
+      recoveryPoint = { ...recoveryPoint, fills: {}, cursorTs: session.cursorTs }
+    }
+    if (recoveryPoint && session.config?.bySymbol && recoveryPoint.cursorTs !== session.cursorTs && (recoveryPoint.cursorTs < session.cursorTs || recoveryPoint.reason !== 'trade-close')) recoveryPoint = null
     if (recoveryPoint) this.prepareWorkspaceRestore(recoveryPoint)
     const recoveredPane = recoveryPoint?.layout.panes[recoveryPoint.layout.activePaneId]
       ?? (recoveryPoint ? Object.values(recoveryPoint.layout.panes)[0] : undefined)
@@ -1546,16 +1973,20 @@ export class ReplayEngine {
     try {
       trades = await fetchTrades(session.id)
     } catch {
-      if (!recoveryPoint) {
-        this.setSnapshot({ error: 'This session could not be activated because its trade history is unavailable.' }, true)
-        return
-      }
-      trades = []
+      this.setSnapshot({ error: 'This session could not be activated because its trade history is unavailable.' }, true)
+      return
     }
     this.retainedSessionTrades = []
+    if (recoveryPoint) recoveryPoint = recoverJournal(recoveryPoint, trades)
+    // Never replace a more complete server journal with an older local layout.
+    if (recoveryPoint && trades.length && Object.keys(recoveryPoint.fills).length) {
+      const ids = new Set(Object.values(recoveryPoint.fills).flatMap(state => state.trades.map(t => t.id)))
+      if (trades.some(t => !ids.has(t.id))) recoveryPoint = null
+    }
     const checkpoint = recoveryPoint?.cursorTs ?? (session.cursorTs || session.startTs)
+    const useSavedRuntime = recoveryPoint && Object.keys(recoveryPoint.fills).length > 0
     const hasRecoveryTrades = recoveryPoint ? Object.values(recoveryPoint.fills).some((fill) => fill.trades.length > 0) : false
-    const resolution = trades.length === 0 && !hasRecoveryTrades
+    const resolution = !challengeRoute && trades.length === 0 && !hasRecoveryTrades
       ? await this.resolveDataTimestamp(symbol, checkpoint, 'nearest')
       : { timestamp: checkpoint, calendarAvailable: true }
     const desiredTimeframe = recoveryPoint?.layout.panes[recoveryPoint.layout.activePaneId]?.timeframe ?? session.tf
@@ -1568,28 +1999,66 @@ export class ReplayEngine {
       await this.setTimeframe(desiredTimeframe)
     }
     await this.seek(resolution.timestamp)
-    if (this.snapshot.status !== 'ready' || !this.snapshot.fill) return
-    this.setSnapshot({ sessionId: session.id, sessionName: session.name, sessionStatus: 'active', replayMode: 'active', replayStartTs: session.startTs }, true)
-    if (recoveryPoint) {
+    const active = this.snapshot.fill
+    if (this.snapshot.status !== 'ready' || !active) return
+    this.rewindFromTs = undefined
+    // Resolve drawing buckets against the new owner, but notify subscribers
+    // only once its journal is present. Restored trades are not new closes.
+    this.snapshot = { ...this.snapshot, sessionId: session.id, sessionName: session.name, sessionStatus: 'active', replayMode: 'active', replayStartTs: session.startTs }
+    if (recoveryPoint && useSavedRuntime) {
       this.prepareWorkspaceRestore(recoveryPoint)
       this.restoreWorkspaceRuntime(recoveryPoint)
     } else {
-      const fill = restoreReplayRuntime(this.snapshot.fill, session, trades)
-      this.retainedSessionTrades = fill.trades
+      const codes = new Set([active.config.symbol, ...runtimeSymbols(session), ...trades.map((trade) => trade.symbol)])
+      const restored = new Map<string, FillEngineState>()
+      for (const code of codes) {
+        const meta = this.snapshot.symbols.find((item) => item.symbol === code)
+        if (!meta) {
+          this.setSnapshot({ error: 'A journal symbol is unavailable: ' + code, sessionId: null, sessionStatus: null, replayMode: 'inactive' }, true)
+          return
+        }
+        const base = code === active.config.symbol ? active : this.createSymbolFill(meta, null)
+        restored.set(code, restoreReplayRuntime(base, session, trades.filter((trade) => trade.symbol === code)))
+      }
+      const fill = restored.get(active.config.symbol)!
       const indicators = restoreReplayIndicators(session)
-      this.snapshot = { ...this.snapshot, fill, indicators, stats: calculateTradeStats(fill.trades) }
-      this.symbolFills.clear()
-      this.symbolFills.set(fill.config.symbol, fill)
+      const byView = restoreReplayIndicatorsByView(session)
+      this.viewIndicators.clear()
+      if (byView) {
+        for (const [viewId, list] of Object.entries(byView)) {
+          if (list.length > 0) this.viewIndicators.set(viewId, structuredClone(list))
+        }
+      } else if (indicators.length > 0) {
+        this.viewIndicators.set(this.resolveIndicatorViewId(), structuredClone(indicators))
+      }
+      this.snapshot = { ...this.snapshot, fill, indicators: this.indicatorsForView(this.resolveIndicatorViewId()), indicatorsByView: this.serializeIndicatorsByView(), stats: journalStats(fill.trades) }
+      this.symbolFills = restored
+      if (recoveryPoint) {
+        this.restoreDrawingDocuments(recoveryPoint)
+        for (const view of this.views.all()) {
+          const symbol = view.symbol()?.symbol
+          if (symbol) this.reloadDrawingDocumentForView(symbol, view.id)
+        }
+      }
       this.fillSnapshots.clear()
       this.fillSnapshots.set(this.cursorIndex, new Map(this.symbolFills))
     }
     const fill = this.snapshot.fill
     if (!fill) return
-    this.persistedTrades = fill.trades
-    await patchSession(session.id, { status: 'active', cursorTs: this.snapshot.cursorTs, equityCents: fill.equityCents, config: serializeReplayRuntime(fill, this.snapshot.indicators) })
+    this.emitSnapshot(true)
+    const resumed = this.journal.collect(this.symbolFills)
+    const unchanged = resumed.length === trades.length && trades.every((t, i) => t.id === resumed[i].id)
+    this.persistedOwner = session.id
+    this.persistedTrades = unchanged ? resumed : null
+    try {
+      await this.enqueueCheckpoint(session.id, this.snapshot.cursorTs, fill, 'active')
+    } catch {
+      this.setSnapshot({ sessionId: null, sessionStatus: null, replayMode: 'inactive', error: 'Resume failed. Refresh sessions and check the research lock and execution costs.' }, true)
+      return
+    }
     this.syncChartTradingState(true)
     this.views.setReplaySelection({ mode: 'active', timestamp: session.startTs })
-    const latestTrade = fill.trades.reduce<EngineTrade | null>((latest, trade) => !latest || trade.exitTs > latest.exitTs ? trade : latest, null)
+    const latestTrade = this.journal.collect(this.symbolFills).reduce<EngineTrade | null>((latest, trade) => !latest || trade.exitTs > latest.exitTs ? trade : latest, null)
     this.views.focusTime(latestTrade?.exitTs ?? resolution.timestamp)
     await this.refreshIndicators()
     this.resetAllChartViews()
@@ -1597,6 +2066,7 @@ export class ReplayEngine {
   }
 
   async syncEvaluationSession(): Promise<void> {
+    if (challengeRoute) return
     const evaluation = getEvalState()
     if (evaluation.phase !== 'running' || evaluation.startTs === null) return
     const recoveryPoint = evaluation.accountId ? await this.resolveWorkspaceRecoveryPoint({ kind: 'eval', id: evaluation.accountId }) : null
@@ -1616,11 +2086,13 @@ export class ReplayEngine {
     this.setSnapshot({ symbol, activeSymbol: symbol }, true)
     await this.loadSymbol(symbol, resolution.timestamp)
     if (this.snapshot.status !== 'ready') return
-    this.setSnapshot({ replayMode: 'active', replayStartTs: evaluation.startTs }, true)
+    this.rewindFromTs = undefined
+    this.snapshot = { ...this.snapshot, replayMode: 'active', replayStartTs: evaluation.startTs }
     if (recoveryPoint) {
       this.prepareWorkspaceRestore(recoveryPoint)
       this.restoreWorkspaceRuntime(recoveryPoint)
     }
+    this.emitSnapshot(true)
     this.views.setReplaySelection({ mode: 'active', timestamp: evaluation.startTs })
     this.views.focusTime(latestTradeTs ?? resolution.timestamp)
     this.resetAllChartViews()
@@ -1659,7 +2131,7 @@ export class ReplayEngine {
           cursorTs: this.snapshot.cursorTs,
           equityCents: fill.equityCents,
           status: 'active',
-          config: serializeReplayRuntime(fill, this.snapshot.indicators),
+          config: serializeReplayRuntime(fill, this.snapshot.indicators, this.serializeIndicatorsByView()),
         })
       }
     } catch {
@@ -1682,6 +2154,7 @@ export class ReplayEngine {
 
   private async loadSymbol(symbol: SymbolMeta, requestedStart?: number): Promise<void> {
     if (this.views.size() === 0) return
+    this.seekController?.abort()
     this.abortSourcePrefetch()
     this.abortPeerPrefetches()
     this.abortViewportLoads()
@@ -1756,7 +2229,11 @@ export class ReplayEngine {
     view.adapter.onDrawingsChanged((drawingId) => this.handleViewDrawingsChanged(view.id, drawingId))
     view.adapter.onDrawingSelection((drawing) => { if (this.views.active()?.id === view.id) this.handleDrawingSelection(drawing) })
     view.adapter.onDrawingEditRequest((drawing) => { if (this.views.active()?.id === view.id) this.setSnapshot({ selectedDrawing: drawing, drawingInspectorOpen: true }, true) })
-    view.adapter.onDrawingToolChanged((tool) => { if (this.views.active()?.id === view.id) this.setSnapshot({ activeDrawingTool: tool }, true) })
+    view.adapter.onDrawingToolChanged((tool) => {
+      if (this.views.active()?.id !== view.id) return
+      view.adapter.setNextDrawingAppearance(tool ? drawingStyleFor(view.id, tool) ?? null : null)
+      this.setSnapshot({ activeDrawingTool: tool }, true)
+    })
     view.adapter.onAreaZoomChanged((state) => { if (this.views.active()?.id === view.id) this.setSnapshot({ areaZoomSelecting: state.selecting, areaZoomed: state.zoomed }, true) })
     view.adapter.onViewportDemand((demand) => { void this.handleViewportDemand(view.id, demand) })
     view.adapter.onCrosshairSync((state) => { if (this.syncFlags.crosshair) this.views.syncCrosshair(view.id, state) })
@@ -1805,15 +2282,16 @@ export class ReplayEngine {
     return source.at(source.findIndex(this.snapshot.cursorTs)) ?? null
   }
 
-  private createSymbolFill(symbol: SymbolMeta, current: Bar1m | null): FillEngineState {
+  private createSymbolFill(symbol: SymbolMeta, current: Bar1m | null, inherited?: FillEngineState): FillEngineState {
     const evaluation = getEvalState()
     const evalLimit = evaluation.phase === 'running' ? (evaluation.config?.maxPositionSize ?? 0) : 0
     const maxContracts = evalLimit > 0 ? Math.min(MAX_REPLAY_CONTRACTS, evalLimit) : MAX_REPLAY_CONTRACTS
-    const executionCost = executionCostFor(symbol.symbol)
+    const executionCost = challengeRoute ? undefined : executionCostFor(symbol.symbol)
     const fill = createFillEngine({
       symbol: symbol.symbol,
       tickValueCents: Math.round(symbol.tickSize * symbol.pointValue * 100),
       commissionPerSideCents: Math.round((executionCost?.commissionPerSide ?? symbol.commissionPerSide) * 100),
+      executionModel: challengeRoute ? undefined : inherited ? inherited.config.executionModel : loadExecutionModel(),
       slippageTicks: executionCost?.spreadTicks ?? symbol.defaultSlippageTicks,
       maxContracts,
       startingEquityCents: REPLAY_STARTING_EQUITY_CENTS,
@@ -1826,20 +2304,23 @@ export class ReplayEngine {
     if (existing) return existing
     const source = this.sourceForSymbol(symbol.symbol)
     if (!source) return null
-    const fill = this.createSymbolFill(symbol, this.barAtCursor(source))
+    const fill = this.createSymbolFill(symbol, this.barAtCursor(source), this.symbolFills.values().next().value)
     this.symbolFills.set(symbol.symbol, fill)
     return fill
   }
 
   private aggregateEvaluationFill(): EvalFillState | null {
     if (this.symbolFills.size === 0) return null
-    const fills = [...this.symbolFills.values()]
-    const realizedCents = fills.reduce((total, fill) => total + fill.realizedCents, 0)
-    const unrealizedCents = fills.reduce((total, fill) => total + fill.unrealizedCents, 0)
+    let realizedCents = 0
+    let unrealizedCents = 0
+    for (const fill of this.symbolFills.values()) {
+      realizedCents += fill.realizedCents
+      unrealizedCents += fill.unrealizedCents
+    }
     return {
       realizedCents,
       equityCents: REPLAY_STARTING_EQUITY_CENTS + realizedCents + unrealizedCents,
-      trades: fills.flatMap((fill) => fill.trades),
+      trades: this.journal.collect(this.symbolFills),
     }
   }
 
@@ -1878,26 +2359,47 @@ export class ReplayEngine {
     if (owner) this.saveWorkspaceRecoveryPoint(owner, reason, checkpoint)
   }
 
+  // Only the owning session can publish an acknowledged branch point. A new
+  // checkpoint token prevents a stale tab forking an older same-cursor fill.
+  async branchPoint(): Promise<SessionWorkspaceSnapshot> {
+    const {sessionId, sessionStatus} = this.snapshot
+    if (challengeRoute || isEvalActive() || !sessionId || sessionStatus !== 'active' || this.branchStart !== null ||
+        this.orderDraft || useUiStore.getState().blindReplay || useSealedSessions.getState().has(sessionId)) {
+      throw Error('Use a named, unsealed replay without an unconfirmed ticket.')
+    }
+    this.pause()
+    if (!await this.flushDrawingPersistence() || !await this.flushReplayCheckpoint()) throw Error('Save failed. Retry before branching.')
+    if (sessionId !== this.snapshot.sessionId || this.snapshot.playing || this.persistTimer) throw Error('Session changed. Retry.')
+    const point = this.saveWorkspaceRecoveryPoint({kind:'replay',id:sessionId},'crash-recovery')
+    if (!point) throw Error('No active chart layout.')
+    return point
+  }
+
+  private saveCrashPoint(): void {
+    if (!this.snapshot.sessionId || this.snapshot.sessionStatus !== 'active' || challengeRoute || isEvalActive()) return
+    this.captureWorkspaceRecoveryPoint('crash-recovery')
+  }
+
   private saveWorkspaceRecoveryPoint(
     owner: SessionSnapshotOwner,
     reason: SessionWorkspaceSnapshot['reason'],
     checkpoint?: { cursorTs: number; fills: Map<string, FillEngineState> },
     forceRemote = false,
-  ): void {
+  ): SessionWorkspaceSnapshot | undefined {
+    if (challengeRoute) return
     const layout = captureChartWorkspaceState()
     const symbol = this.snapshot.symbol
     if (!layout || !symbol) return
 
     const drawings: Record<string, SerializedDrawing[]> = {}
-    for (const [drawingSymbol, document] of this.drawingDocuments) drawings[drawingSymbol] = structuredClone(document.drawings)
+    for (const [drawingSymbol, document] of this.drawingDocuments) drawings[drawingSymbol] = structuredClone(snapshotDrawings(document))
     for (const view of this.views.all()) {
       const viewSymbol = view.symbol()
-      if (viewSymbol) drawings[viewSymbol.symbol] = structuredClone(view.adapter.getDrawings())
+      if (viewSymbol && !drawings[viewSymbol.symbol]?.length) drawings[viewSymbol.symbol] = structuredClone(view.adapter.getDrawings())
     }
     const viewports = Object.fromEntries(this.views.all().map((view) => [view.id, { time: view.adapter.visibleRange() }]))
-    const fills = Object.fromEntries(
-      [...(checkpoint?.fills ?? this.symbolFills)].map(([fillSymbol, fill]) => [fillSymbol, structuredClone(fill)]),
-    )
+    const committed = owner.kind === 'replay' && owner.id === this.persistedOwner ? this.persistedTrades : null
+    const recovery = recoveryFills(checkpoint?.fills ?? this.symbolFills, committed)
     const capturedAt = owner.kind === 'home'
       ? Math.max(Date.now(), (this.homeRecovery?.capturedAt ?? 0) + 1)
       : Date.now()
@@ -1905,16 +2407,19 @@ export class ReplayEngine {
       version: 1,
       owner,
       reason,
+      ...(reason === 'crash-recovery' ? { checkpointId: this.checkpointId } : {}),
       capturedAt,
       cursorTs: checkpoint?.cursorTs ?? this.snapshot.cursorTs,
       replayMode: this.snapshot.replayMode === 'active' ? 'active' : 'inactive',
       replayStartTs: this.snapshot.replayStartTs,
+      rewindFromTs: this.snapshot.replayMode === 'active' ? this.rewindFromTs : undefined,
       symbol: symbol.symbol,
       layout,
       viewports,
       drawings,
-      fills,
+      ...recovery,
       indicators: structuredClone(this.snapshot.indicators),
+      indicatorsByView: this.serializeIndicatorsByView(),
       preferences: {
         speed: this.snapshot.speed,
         stepTimeframe: this.snapshot.stepTimeframe,
@@ -1935,6 +2440,7 @@ export class ReplayEngine {
     }
     if (owner.kind === 'home') this.syncHomeWorkspaceSnapshot(recoveryPoint, forceRemote)
     else syncWorkspaceSnapshot(recoveryPoint)
+    return recoveryPoint
   }
 
   private prepareWorkspaceRestore(recoveryPoint: SessionWorkspaceSnapshot): void {
@@ -1942,9 +2448,14 @@ export class ReplayEngine {
     restoreChartWorkspaceState(recoveryPoint.layout)
     this.setMarketSession(recoveryPoint.layout.marketSession)
     this.setSyncFlags(recoveryPoint.layout.syncFlags)
+  }
+
+  private restoreDrawingDocuments(recoveryPoint: SessionWorkspaceSnapshot): void {
     for (const [symbol, drawings] of Object.entries(recoveryPoint.drawings)) {
       const existing = this.drawingDocuments.get(this.drawingDocumentKey(symbol)) ?? this.emptyDrawingDocument()
       existing.drawings = structuredClone(drawings)
+      const fallback = recoveryPoint.layout.panes[recoveryPoint.layout.activePaneId]?.timeframe ?? this.snapshot.timeframe
+      existing.createdTimeframes = recoverObjectFrames(drawings, existing.createdTimeframes, fallback)
       existing.previousIds = new Set(drawings.map((drawing) => drawing.id))
       const bucket = recoveryPoint.owner.kind === 'replay'
         ? `session:${recoveryPoint.owner.id}`
@@ -1955,17 +2466,35 @@ export class ReplayEngine {
   }
 
   private restoreWorkspaceRuntime(recoveryPoint: SessionWorkspaceSnapshot): void {
+    // Restoring the layout loads symbols and seeks, which reconciles server
+    // drawings. Install the captured canonical document after that final seek.
+    this.restoreDrawingDocuments(recoveryPoint)
+    if (recoveryPoint.owner.kind !== 'eval' && recoveryPoint.rewindFromTs !== undefined) {
+      this.rewindFromTs = Math.max(this.rewindFromTs ?? 0, recoveryPoint.rewindFromTs)
+    }
     this.symbolFills = new Map(Object.entries(structuredClone(recoveryPoint.fills)))
     const activeSymbol = this.tradingSymbol() ?? this.snapshot.symbol
     const fill = activeSymbol ? this.symbolFills.get(activeSymbol.symbol) ?? null : null
-    this.retainedSessionTrades = fill?.trades ?? []
+    this.retainedSessionTrades = []
     this.orderDraft = null
+    this.viewIndicators.clear()
+    if (recoveryPoint.indicatorsByView) {
+      for (const [viewId, list] of Object.entries(recoveryPoint.indicatorsByView)) {
+        if (list.length > 0) this.viewIndicators.set(viewId, structuredClone(list))
+      }
+    } else if (recoveryPoint.indicators.length > 0) {
+      const targetId = recoveryPoint.layout.activePaneId ?? this.resolveIndicatorViewId()
+      this.viewIndicators.set(targetId, structuredClone(recoveryPoint.indicators))
+    }
+    const activeViewId = this.views.active()?.id ?? recoveryPoint.layout.activePaneId ?? null
     this.snapshot = {
       ...this.snapshot,
       fill,
       evalFill: isEvalActive() ? this.aggregateEvaluationFill() : null,
-      stats: fill ? calculateTradeStats(fill.trades) : EMPTY_STATS,
-      indicators: structuredClone(recoveryPoint.indicators),
+      stats: fill ? journalStats(fill.trades) : EMPTY_STATS,
+      activeViewId,
+      indicators: this.indicatorsForView(this.resolveIndicatorViewId(activeViewId ?? undefined)),
+      indicatorsByView: this.serializeIndicatorsByView(),
       speed: recoveryPoint.preferences.speed,
       stepTimeframe: recoveryPoint.preferences.stepTimeframe,
       qty: recoveryPoint.preferences.qty,
@@ -1995,12 +2524,7 @@ export class ReplayEngine {
       : recoveryPoint.owner.kind === 'home'
     if (!ownerMatches) return
     const symbol = view.symbol()
-    const drawings = symbol ? recoveryPoint.drawings[symbol.symbol] : undefined
-    if (drawings) {
-      this.syncingDrawings = true
-      view.adapter.loadDrawings(structuredClone(drawings))
-      this.syncingDrawings = false
-    }
+    if (symbol && recoveryPoint.drawings[symbol.symbol]) this.reloadDrawingDocumentForView(symbol.symbol, view.id)
     const viewport = recoveryPoint.owner.kind === 'home' ? recoveryPoint.viewports[view.id] : undefined
     if (viewport) view.adapter.setViewportSync(viewport)
     else view.resetView()
@@ -2041,19 +2565,32 @@ export class ReplayEngine {
 
   private frame = (now: number): void => {
     if (!this.snapshot.playing) return
+    recordPlaybackFrame(now, this.firstPlaybackFrame || now * 1000 - this.lastFrameAt > 1_000_000)
+    this.firstPlaybackFrame = false
     const started = performance.now()
-    const elapsed = Math.min(now - this.lastFrameAt, 250)
-    this.lastFrameAt = now
-    this.accumulator += elapsed
-    const stepMs = 1000 / this.snapshot.speed
-    const ticks = Math.floor(this.accumulator / stepMs)
-    if (ticks > 0) {
-      this.accumulator -= ticks * stepMs
-      this.advance(ticks * this.stepBars())
+    // Quantize absolute timestamps, not deltas. Capping fractional deltas
+    // loses a little time at each 250ms boundary and can miss a whole step.
+    const stamp = Math.max(this.lastFrameAt, Math.round(now * 1000))
+    const elapsed = Math.min(stamp - this.lastFrameAt, 250_000)
+    this.lastFrameAt = stamp
+    const step = 1_000_000
+    if (this.snapshot.speed === 1 && this.playbackBatch) {
+      this.accumulator = 0
+    } else {
+      this.accumulator = Math.min(this.accumulator + elapsed * this.snapshot.speed, MAX_DUE_PLAYBACK_TICKS * step)
+    }
+    const ticks = Math.floor(this.accumulator / step)
+    const previousCursor = this.snapshot.cursorTs
+    if (ticks > 0 && !this.playbackBatch) {
+      this.accumulator -= ticks * step
+      this.advancePlayback(this.stepBars(1, ticks))
     }
     const duration = performance.now() - started
     this.recordFrame(duration)
-    this.emitSnapshot(false)
+    // OHLC subscribers flush in the same turn. Never throttle the cursor
+    // behind a committed candle, even when playback exceeds 10 ticks/s.
+    const committed = previousCursor !== this.snapshot.cursorTs
+    if (committed || started - this.lastEmitAt >= 100) this.emitSnapshot(committed)
     if (this.snapshot.playing) this.animationFrame = requestAnimationFrame(this.frame)
   }
 
@@ -2064,9 +2601,15 @@ export class ReplayEngine {
     let processed = 0
     let blockedPeerSymbols: string[] = []
     let tradeCheckpoint: { cursorTs: number; fills: Map<string, FillEngineState> } | null = null
+    let executionChanged = false
     for (let index = 0; index < steps; index += 1) {
       const bar = this.source.at(this.cursorIndex + 1)
       if (!bar) break
+      if (challengeRoute && !challengeAllows(this.snapshot.sessionId,bar.ts)) {
+        this.pause()
+        if (!processed) return
+        break
+      }
       blockedPeerSymbols = this.peerSymbolsBehind(bar.ts)
       if (blockedPeerSymbols.length > 0) break
       this.cursorIndex += 1
@@ -2078,7 +2621,17 @@ export class ReplayEngine {
           ? [bar]
           : this.sourceBarsBetween(source, currentFill.lastTs, bar.ts)
         let nextFill = currentFill
-        for (const symbolBar of bars) nextFill = stepFillEngine(nextFill, symbolBar)
+        for (const symbolBar of bars) {
+          const before = nextFill
+          nextFill = identifyExecutions(before, challengeRoute ? stepChallenge(before,symbolBar) : stepFillEngine(before, symbolBar))
+          if (isEvent(before, nextFill)) {
+            executionChanged = true
+            this.recordTimelineFrame(before, nextFill, symbolBar.ts)
+          }
+        }
+        if ((nextFill.rejectedOrders ?? 0) > (currentFill.rejectedOrders ?? 0)) {
+          this.snapshot = { ...this.snapshot, error: challengeRoute ? 'Order canceled: price gap or challenge risk limit.' : fillSymbol + ': order rejected at execution (position limit).' }
+        }
         this.symbolFills.set(fillSymbol, nextFill)
       }
       if (this.closedTradeCount() > tradesBeforeBar) {
@@ -2094,9 +2647,14 @@ export class ReplayEngine {
       return
     }
     if (processed === 0) {
-      this.resumeAfterSourcePrefetch = this.resumeAfterSourcePrefetch || this.snapshot.playing
+      const shouldResume = this.snapshot.playing
       void this.prefetchSource(true)
       this.pause()
+      if (!this.sourcePrefetchPromise) {
+        this.setSnapshot({ status: 'ready', error: 'Replay reached the end of available data' }, true)
+        return
+      }
+      this.resumeAfterSourcePrefetch = shouldResume
       this.setSnapshot({ status: 'buffering', error: 'Replay reached the end of the loaded data window' }, true)
       return
     }
@@ -2106,13 +2664,19 @@ export class ReplayEngine {
     // Rendering fewer panes at high speed made the queues lossless, but the
     // charts could visibly disagree until pause — forbidden by the shared
     // cursor invariant.
-    if (symbolCode) this.views.pushRawBars(rawBars, symbolCode)
+    if (symbolCode) {
+      this.views.pushRawBars(rawBars, symbolCode)
+      publishAlertBars(symbolCode, rawBars)
+    }
     const current = this.source.at(this.cursorIndex)
     const cursorTs = current?.ts ?? this.snapshot.cursorTs
     for (const [peerSymbol, peerSource] of this.peerSources) {
       if (peerSymbol === symbolCode) continue
       const peerBars = this.sourceBarsBetween(peerSource, previousCursorTs, cursorTs)
-      if (peerBars.length > 0) this.views.pushRawBars(peerBars, peerSymbol)
+      if (peerBars.length > 0) {
+        this.views.pushRawBars(peerBars, peerSymbol)
+        publishAlertBars(peerSymbol, peerBars)
+      }
     }
     const activeSymbol = this.tradingSymbol()
     const activeFill = activeSymbol ? this.symbolFills.get(activeSymbol.symbol) ?? null : null
@@ -2126,13 +2690,19 @@ export class ReplayEngine {
       evalFill: isEvalActive() ? this.aggregateEvaluationFill() : null,
       lastBar: activeBar,
       cursorTs,
-      stats: activeFill ? calculateTradeStats(activeFill.trades) : EMPTY_STATS,
+      stats: activeFill ? journalStats(activeFill.trades) : EMPTY_STATS,
     }
     this.syncChartTradingState()
     this.scheduleSessionPersist()
     this.scheduleIndicatorRefresh()
     this.scheduleSecondsPaneRefresh()
-    if (tradeCheckpoint) this.captureWorkspaceRecoveryPoint('trade-close', tradeCheckpoint)
+    if (tradeCheckpoint) {
+      this.captureWorkspaceRecoveryPoint('trade-close', tradeCheckpoint)
+      this.saveActiveCheckpoint()
+    } else if (executionChanged && !challengeRoute && !isEvalActive()) {
+      this.saveActiveCheckpoint()
+      this.saveCrashPoint()
+    }
     this.prefetchPeerSources(cursorTs)
     void this.prefetchSource()
     if (blockedPeerSymbols.length > 0) this.waitForPeerData(blockedPeerSymbols)
@@ -2171,9 +2741,10 @@ export class ReplayEngine {
    */
   private waitForPeerData(symbols: string[]): void {
     this.waitingForPeerData = true
-    this.resumeAfterPeerPrefetch = this.resumeAfterPeerPrefetch || this.snapshot.playing
+    const shouldResume = this.snapshot.playing
     this.prefetchPeerSources(this.snapshot.cursorTs)
     this.pause()
+    this.resumeAfterPeerPrefetch = shouldResume
     this.setSnapshot({ status: 'buffering', error: `Synchronizing replay data: ${symbols.join(', ')}` }, true)
     this.finishPeerDataBarrier()
   }
@@ -2227,13 +2798,17 @@ export class ReplayEngine {
         controller.signal,
       ).then((frame) => {
         if (controller.signal.aborted || this.peerSources.get(symbolCode) !== source) return
-        const merged = source.append(frame)
+        const clock = this.source
+        const earliest = clock?.frame.ts[Math.max(0, this.cursorIndex - MAX_FILL_SNAPSHOTS)] ?? this.snapshot.cursorTs
+        const drop = Math.max(0, source.findIndex(earliest) - MAX_VIEWPORT_RAW_BARS)
+        const merged = source.append(frame, drop)
         if (merged === source) return
         this.peerSources.set(symbolCode, merged)
         // A peer may have reached its previous edge while this request was
         // in flight. Rebuild at the current cursor to close that entire gap,
         // rather than only pushing bars from the latest clock tick.
         this.rebuildPeerCharts(this.snapshot.cursorTs, true)
+        void this.restoreDisplayHistory(this.peerViews(), this.snapshot.cursorTs, true)
       }).catch((error: unknown) => {
         if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return
         this.peerPrefetchFailures.add(symbolCode)
@@ -2259,7 +2834,6 @@ export class ReplayEngine {
 
     const controller = new AbortController()
     this.sourcePrefetchController = controller
-    const cursorTs = this.snapshot.cursorTs
     const promise = fetchBarsAt(
       symbol.symbol,
       baseTimeframe,
@@ -2269,10 +2843,25 @@ export class ReplayEngine {
       controller.signal,
     ).then((frame) => {
       if (controller.signal.aborted || this.source !== source || this.snapshot.symbol?.symbol !== symbol.symbol) return
-      const merged = source.append(frame)
-      if (merged === source) return
+      // Retain full chart history even at the oldest rewindable fill. Display
+      // history further left is paged separately and never drives execution.
+      const drop = Math.max(0, this.cursorIndex - MAX_FILL_SNAPSHOTS - MAX_VIEWPORT_RAW_BARS)
+      const merged = source.append(frame, drop)
+      if (merged === source) {
+        if (this.snapshot.status === 'buffering' && !this.waitingForPeerData) {
+          this.resumeAfterSourcePrefetch = false
+          this.setSnapshot({ status: 'ready', error: 'No further replay bars are available' }, true)
+        }
+        return
+      }
+      if (drop) {
+        this.cursorIndex -= drop
+        this.startIndex = Math.max(0, this.startIndex - drop)
+        const retained = new Map<number, Map<string, FillEngineState>>()
+        for (const [index, fills] of this.fillSnapshots) if (index >= drop) retained.set(index - drop, fills)
+        this.fillSnapshots = retained
+      }
       this.source = merged
-      this.cursorIndex = merged.findIndex(cursorTs)
       if (this.snapshot.status === 'buffering' && !this.waitingForPeerData) this.setSnapshot({ status: 'ready', error: null }, true)
       if (this.resumeAfterSourcePrefetch && !this.waitingForPeerData) {
         this.resumeAfterSourcePrefetch = false
@@ -2291,16 +2880,30 @@ export class ReplayEngine {
     return promise
   }
 
-  private rebuildChart(): void {
+  private rebuildChart(): boolean {
     const source = this.source
     const symbol = this.snapshot.symbol
-    if (!source || !symbol || this.views.size() === 0) return
+    if (!source || !symbol || this.views.size() === 0) return false
+    this.abortViewportLoads()
     this.views.rebuildSymbol(this.rawHistory(), symbol, true)
     const last = source.at(this.cursorIndex)
     const cursorTs = last?.ts ?? this.snapshot.cursorTs
+    for (const view of this.views.all()) {
+      const previous = this.indicatorResultCursors.get(view.id)
+      if (previous && cursorTs < previous.cursorTs) this.clearIndicatorResults(view, true)
+    }
     this.rebuildPeerCharts(cursorTs, true)
+    const previous = this.snapshot.cursorTs
+    const newExposure = this.snapshot.replayMode === 'active' && !isEvalActive()
+      && cursorTs < previous && previous > (this.rewindFromTs ?? -1)
+    if (newExposure) this.rewindFromTs = previous
     this.snapshot = { ...this.snapshot, cursorTs, lastBar: last }
+    const targets = this.snapshot.status === 'seeking'
+      ? this.views.all().filter(view => view.symbol()?.symbol === symbol.symbol)
+      : this.views.all()
+    void this.restoreDisplayHistory(targets, cursorTs, true)
     this.syncChartTradingState()
+    return newExposure
   }
 
   private rebuildSimulation(): void {
@@ -2311,7 +2914,7 @@ export class ReplayEngine {
       const bar = this.source.at(index)
       if (bar) fill = stepFillEngine(fill, bar)
     }
-    this.snapshot = { ...this.snapshot, fill, stats: calculateTradeStats(fill.trades) }
+    this.snapshot = { ...this.snapshot, fill, stats: journalStats(fill.trades) }
   }
 
   private mutateFill(mutator: (state: FillEngineState) => FillEngineState): void {
@@ -2322,15 +2925,22 @@ export class ReplayEngine {
     if (!currentFill) return
     try {
       const tradesBeforeMutation = this.closedTradeCount()
-      const fill = mutator(currentFill)
+      const fill = identifyExecutions(currentFill, mutator(currentFill))
+      if (challengeRoute) checkChallengeOrder(fill,this.snapshot.lastBar?.closeTicks)
+      if (isEvent(currentFill, fill)) this.recordTimelineFrame(currentFill, fill, this.snapshot.lastBar?.ts ?? this.snapshot.cursorTs)
       this.symbolFills.set(symbol.symbol, fill)
       this.snapshot = { ...this.snapshot, fill, evalFill: isEvalActive() ? this.aggregateEvaluationFill() : null, error: null }
       // Orders placed while parked on this bar belong to this bar's state,
       // so a later step-back onto it restores them too.
       if (!isEvalActive()) this.fillSnapshots.set(this.cursorIndex, new Map(this.symbolFills))
+      this.scheduleSessionPersist()
       this.syncChartTradingState()
       this.emitSnapshot(true)
       if (this.closedTradeCount() > tradesBeforeMutation) this.captureWorkspaceRecoveryPoint('trade-close')
+      else if (isEvent(currentFill, fill)) {
+        this.saveActiveCheckpoint()
+        this.saveCrashPoint()
+      }
     } catch (error) {
       this.setSnapshot({ error: error instanceof Error ? error.message : 'Trading action failed' }, true)
     }
@@ -2356,15 +2966,6 @@ export class ReplayEngine {
     const fill = this.snapshot.fill
     const symbol = this.tradingSymbol()
     if (this.views.size() === 0 || !fill || !symbol) return
-    const fillTradeIds = new Set(fill.trades.map((trade) => trade.id))
-    const retainedTrades = isEvalActive()
-      ? []
-      : this.retainedSessionTrades.filter((trade) => (
-        trade.symbol === symbol.symbol
-        && trade.exitTs <= this.snapshot.cursorTs
-        && !fillTradeIds.has(trade.id)
-      ))
-    const retainedTradeKey = retainedTrades.map((trade) => `${trade.id}:${trade.exitTs}`).join('|')
     const positionQty = fill.position?.qty ?? null
     const positionPrice = fill.position?.avgPriceTicks ?? null
 
@@ -2378,29 +2979,42 @@ export class ReplayEngine {
     // such bar for a P&L number that only the position line displays.
     const tradesChanged = force
       || this.projectedTrades !== fill.trades
-      || this.projectedRetainedTradeKey !== retainedTradeKey
+      || this.projectedHistory !== this.retainedSessionTrades
+      || this.snapshot.cursorTs < this.projectedThrough || this.snapshot.cursorTs >= this.nextRetainedExit
       || this.projectedTradeSymbol !== symbol.symbol
     const linesChanged = tradesChanged
       || this.projectedOrders !== fill.orders
       || this.projectedPositionQty !== positionQty
       || this.projectedPositionPrice !== positionPrice
+      || this.projectedRisk !== (fill.position?.initialRiskTicks ?? null)
       || this.projectedUnrealizedCents !== fill.unrealizedCents
       || this.projectedOrderDraft !== this.orderDraft
     if (!linesChanged) return
 
     if (tradesChanged) {
       this.projectedTrades = fill.trades
-      this.projectedRetainedTradeKey = retainedTradeKey
+      this.projectedHistory = this.retainedSessionTrades
+      this.projectedThrough = this.snapshot.cursorTs
+      this.nextRetainedExit = Infinity
+      const retainedTrades: EngineTrade[] = []
+      if (this.retainedSessionTrades.length && !isEvalActive()) {
+        const ids = new Set(fill.trades.map((trade) => trade.id))
+        for (const trade of this.retainedSessionTrades) {
+          if (trade.symbol !== symbol.symbol || ids.has(trade.id)) continue
+          if (trade.exitTs <= this.snapshot.cursorTs) retainedTrades.push(trade)
+          else this.nextRetainedExit = Math.min(trade.exitTs, this.nextRetainedExit)
+        }
+      }
       this.projectedTradeSymbol = symbol.symbol
       const markers: TradeMarker[] = []
       const connections: TradeConnection[] = []
       const priceFormatter = this.priceFormatterFor(symbol.priceDecimals)
-      for (const trade of [...fill.trades, ...retainedTrades]) {
+      for (const trade of retainedTrades.length ? fill.trades.concat(retainedTrades) : fill.trades) {
         const entryPrice = trade.entryPriceTicks * symbol.tickSize
         const exitPrice = trade.exitPriceTicks * symbol.tickSize
         const tradeColor = trade.side === 'long' ? '#089981' : '#f23645'
-        markers.push({ time: trade.entryTs, price: entryPrice, text: `${trade.side === 'long' ? '+' : '-'}${trade.qty} @ ${priceFormatter.format(entryPrice)}`, color: tradeColor, shape: trade.side === 'long' ? 'arrowUp' : 'arrowDown' })
-        markers.push({ time: trade.exitTs, price: exitPrice, text: `${trade.side === 'long' ? '-' : '+'}${trade.qty} @ ${priceFormatter.format(exitPrice)}`, color: tradeColor, shape: 'circle' })
+        markers.push(executionMarker(trade.id, { time: trade.entryTs, price: entryPrice, text: `${trade.side === 'long' ? '+' : '-'}${trade.qty} @ ${priceFormatter.format(entryPrice)}`, color: tradeColor, shape: trade.side === 'long' ? 'arrowUp' : 'arrowDown' }))
+        markers.push(executionMarker(trade.id, { time: trade.exitTs, price: exitPrice, text: `${trade.side === 'long' ? '-' : '+'}${trade.qty} @ ${priceFormatter.format(exitPrice)}`, color: tradeColor, shape: 'circle' }))
         connections.push({
           entryTime: trade.entryTs,
           entryPrice,
@@ -2429,6 +3043,7 @@ export class ReplayEngine {
     this.projectedOrders = fill.orders
     this.projectedPositionQty = positionQty
     this.projectedPositionPrice = positionPrice
+    this.projectedRisk = fill.position?.initialRiskTicks ?? null
     this.projectedUnrealizedCents = fill.unrealizedCents
     this.projectedOrderDraft = this.orderDraft
     const lines: OrderLine[] = []
@@ -2474,17 +3089,25 @@ export class ReplayEngine {
       if (draft.takeProfitTicks !== null) lines.push(toLine('takeProfit', draft.takeProfitTicks, '#089981', 'Take Profit', 'takeProfit'))
       if (draft.stopLossTicks !== null) lines.push(toLine('stopLoss', draft.stopLossTicks, '#ff9800', 'Stop Loss', 'stopLoss'))
     }
+    const prefs = station()
+    const sealed = !!this.snapshot.sessionId && useSealedSessions.getState().has(this.snapshot.sessionId)
+    const privacy = useUiStore.getState().blindReplay || sealed ? 'hidden' : prefs.privacy
     if (fill.position) {
       const pnl = fill.unrealizedCents
+      const result = openResult(fill, symbol, privacy)
       lines.unshift({
         id: 'position', price: fill.position.avgPriceTicks * symbol.tickSize,
-        label: `${pnl >= 0 ? '+' : '−'}${(Math.abs(pnl) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${symbol.currency}`,
-        color: pnl >= 0 ? '#2962ff' : '#f23645', kind: 'position', editable: false,
+        side: fill.position.qty > 0 ? 'buy' : 'sell',
+        label: privacy === 'full'
+          ? `${pnl >= 0 ? '+' : '−'}${(Math.abs(pnl) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${symbol.currency}`
+          : result,
+        color: privacy === 'hidden' || result === '—' || pnl >= 0 ? '#2962ff' : '#f23645', kind: 'position', editable: false,
         role: 'position', stage: 'position', qty: Math.abs(fill.position.qty),
         priceLabel: (fill.position.avgPriceTicks * symbol.tickSize).toFixed(symbol.priceDecimals),
       })
     }
-    this.views.syncTrading(symbol.symbol, lines, this.projectedMarkers, this.projectedConnections)
+    const hide = privacy === 'hidden' || prefs.hideResults
+    this.views.syncTrading(symbol.symbol, lines, hide ? [] : this.projectedMarkers, hide ? [] : this.projectedConnections)
   }
 
   // The fill engine restarts clean on every seek, so eval trades recorded
@@ -2504,8 +3127,8 @@ export class ReplayEngine {
       const exitPrice = trade.exitPriceTicks * symbol.tickSize
       const tradeColor = trade.side === 'short' ? '#f23645' : '#089981'
       const qty = trade.qty ?? 1
-      markers.push({ time: entryTime, price: entryPrice, text: `${trade.side === 'short' ? '-' : '+'}${qty} @ ${priceFormatter.format(entryPrice)}`, color: tradeColor, shape: trade.side === 'short' ? 'arrowDown' : 'arrowUp' })
-      markers.push({ time: trade.exitTime, price: exitPrice, text: `${trade.side === 'short' ? '+' : '-'}${qty} @ ${priceFormatter.format(exitPrice)}`, color: tradeColor, shape: 'circle' })
+      markers.push(executionMarker(trade.id, { time: entryTime, price: entryPrice, text: `${trade.side === 'short' ? '-' : '+'}${qty} @ ${priceFormatter.format(entryPrice)}`, color: tradeColor, shape: trade.side === 'short' ? 'arrowDown' : 'arrowUp' }))
+      markers.push(executionMarker(trade.id, { time: trade.exitTime, price: exitPrice, text: `${trade.side === 'short' ? '+' : '-'}${qty} @ ${priceFormatter.format(exitPrice)}`, color: tradeColor, shape: 'circle' }))
       connections.push({
         entryTime,
         entryPrice,
@@ -2574,7 +3197,40 @@ export class ReplayEngine {
     }
   }
 
-  private async refreshPeerViewsAtCursor(cursorTs: number): Promise<void> {
+  private async replaceSessionHistory(view: ChartViewController, symbol: SymbolMeta, cursor: number): Promise<void> {
+    const session = this.marketSession
+    const timeframe = view.timeframe
+    const page = await this.loadInitialDisplayHistory(view.id, timeframe, symbol, [], cursor)
+    const source = this.sourceForSymbol(symbol.symbol)
+    if (!source || session !== this.marketSession || view !== this.views.get(view.id) || view.symbol() !== symbol ||
+      view.timeframe !== timeframe || this.snapshot.cursorTs < cursor || this.timeframeControllers.has(view.id)) return
+    const raw = this.rawHistoryFromSource(source, this.snapshot.cursorTs)
+    view.rebuild(raw, symbol, false, page)
+    view.syncEconomicEventMarkers(this.economicEventMarkers)
+    this.syncChartTradingState(true)
+  }
+
+  private async restoreDisplayHistory(views: ChartViewController[], cursorTs: number, preserveViewport: boolean): Promise<void> {
+    // A short raw window can cover just one RTH candle, even at intraday
+    // resolutions. Restore its prefix and the elapsed portion of this minute.
+    const session = this.marketSession
+    await Promise.all(views.map(async view => {
+      const { timeframe } = view
+      const symbol = view.symbol()
+      if (!symbol || !view.needsCursorHistory(this.pageSize(view.id))) return
+      const range = symbol.ranges[timeframe.endsWith('s') ? '5s' : '1m']
+      if (!range) return
+      const source = this.snapshot.symbol?.symbol === symbol.symbol ? this.source : this.peerSources.get(symbol.symbol)
+      if (!source || (source.firstTs <= range.from && cursorTs <= source.lastTs && source.findIndex(cursorTs) < MAX_VIEWPORT_RAW_BARS)) return
+      const page = await this.loadInitialDisplayHistory(view.id, timeframe, symbol, [], cursorTs)
+      if (!page || this.views.get(view.id) !== view || view.symbol() !== symbol || view.timeframe !== timeframe || this.marketSession !== session || this.snapshot.cursorTs < cursorTs) return
+      const raw = this.snapshot.symbol?.symbol === symbol.symbol ? this.rawHistory() : this.rawHistoryFromSource(source, this.snapshot.cursorTs)
+      if (this.snapshot.cursorTs > cursorTs && raw.length && raw[0].ts > cursorTs) return
+      view.rebuild(raw, symbol, preserveViewport, page)
+    }))
+  }
+
+  private async refreshPeerViewsAtCursor(cursorTs: number, signal?: AbortSignal): Promise<void> {
     const views = this.peerViews()
     if (views.length === 0) return
     const symbols = new Map<string, SymbolMeta>()
@@ -2585,18 +3241,38 @@ export class ReplayEngine {
     await Promise.all([...symbols.values()].map(async (symbol) => {
       const source = this.peerSources.get(symbol.symbol)
       if (source && cursorTs >= source.firstTs && cursorTs <= source.lastTs) return
-      const frame = await fetchBarsAt(symbol.symbol, replayBaseTimeframe(symbol), cursorTs, 3000, 10000)
+      const frame = await fetchBarsAt(symbol.symbol, replayBaseTimeframe(symbol), cursorTs, 3000, 10000, signal)
+      if (signal?.aborted) return
       this.peerSources.set(symbol.symbol, new BarSource(frame))
     }))
+    if (signal?.aborted) return
     await Promise.all(views.map(async (view) => {
       const symbol = view.symbol()
       const source = symbol ? this.peerSources.get(symbol.symbol) : undefined
       if (!symbol || !source) return
       const raw = this.rawHistoryFromSource(source, cursorTs)
-      const displayBars = await this.loadInitialDisplayHistory(view.id, view.timeframe, symbol, raw, cursorTs)
+      const timeframe = view.timeframe
+      const displayBars = await this.loadInitialDisplayHistory(view.id, timeframe, symbol, raw, cursorTs)
+      if (signal?.aborted || this.views.get(view.id) !== view || view.symbol() !== symbol || view.timeframe !== timeframe) return
       view.rebuild(raw, symbol, true, displayBars)
       view.syncEconomicEventMarkers(this.economicEventMarkers)
     }))
+  }
+
+  private pageSize(viewId: string): number {
+    // One screen plus a screen in reserve at the default eight-pixel density.
+    const width = this.views.get(viewId)?.element.clientWidth ?? 0
+    return Math.min(2000, Math.max(VIEWPORT_PAGE_BARS, Math.ceil(width / 4)))
+  }
+
+  private async fetchCursorHistory(timeframe: Timeframe, symbol: SymbolMeta, cursorTs: number, signal: AbortSignal, pageBars: number): Promise<CursorChartHistory> {
+    const throughTs = chartHistoryCutoff(timeframe, symbol, cursorTs)
+    const page = await this.viewportClient.load({
+      symbol: symbol.symbol, visibleTimeframe: timeframe, direction: 'before',
+      anchorTs: throughTs, pageBars, maxTs: throughTs,
+      tickSize: symbol.tickSize, marketSession: this.marketSession,
+    }, signal)
+    return { bars: page.bars.filter(bar => bar.time <= throughTs), throughTs }
   }
 
   private async loadInitialDisplayHistory(
@@ -2605,26 +3281,19 @@ export class ReplayEngine {
     symbol: SymbolMeta,
     raw: Bar1m[],
     cursorTs = this.snapshot.cursorTs,
-  ): Promise<DisplayBar[] | undefined> {
+  ): Promise<CursorChartHistory | undefined> {
     const estimatedBars = raw.length / Math.max(1, timeframeSeconds(timeframe) / timeframeSeconds(replayBaseTimeframe(symbol)))
-    if (estimatedBars >= VIEWPORT_PAGE_BARS) return undefined
+    const pageBars = this.pageSize(viewId)
+    if (this.marketSession === 'eth' && estimatedBars >= pageBars) return undefined
     const controller = new AbortController()
     this.timeframeControllers.get(viewId)?.abort()
     this.timeframeControllers.set(viewId, controller)
     try {
-      const page = await this.viewportClient.load({
-        symbol: symbol.symbol,
-        visibleTimeframe: timeframe,
-        direction: 'before',
-        anchorTs: cursorTs,
-        pageBars: VIEWPORT_PAGE_BARS,
-        maxTs: cursorTs,
-        tickSize: symbol.tickSize,
-        marketSession: this.marketSession,
-      }, controller.signal)
+      const page = await this.fetchCursorHistory(timeframe, symbol, cursorTs, controller.signal, pageBars)
       if (controller.signal.aborted || this.timeframeControllers.get(viewId) !== controller) return undefined
-      return page.bars.filter((bar) => bar.time <= cursorTs)
-    } catch {
+      return page
+    } catch (error) {
+      if (!controller.signal.aborted && !raw.length) this.setSnapshot({ eagerState: 'error', error: error instanceof Error ? error.message : 'Could not load chart history' }, true)
       return undefined
     } finally {
       if (this.timeframeControllers.get(viewId) === controller) this.timeframeControllers.delete(viewId)
@@ -2651,36 +3320,42 @@ export class ReplayEngine {
   }
 
   private abortViewportLoads(): void {
-    this.viewportControllers.forEach((controller) => controller.abort())
-    this.viewportControllers.clear()
+    this.viewportRequests.forEach(({ controller }) => controller.abort())
+    this.viewportRequests.clear()
   }
 
   private async handleViewportDemand(viewId: string, demand: ViewportDemand): Promise<void> {
     const view = this.views.get(viewId)
     const symbol = view?.symbol() ?? null
-    if (!view || this.views.active()?.id !== viewId || !symbol || this.snapshot.status !== 'ready') return
+    if (!view || !symbol || this.snapshot.status !== 'ready') return
     // Bound paging by whichever raw dataset this pane's own timeframe
     // aggregates from — a seconds-unit pane's earliest available bucket is
     // ranges['5s'], not ranges['1m'] (see bars.BaseTimeframe server-side).
     const range = symbol.ranges[parseTimeframe(view.timeframe)?.unit === 's' ? '5s' : '1m']
     if (!range) return
-    if (demand.direction === 'before' && demand.anchorTs <= range.from) return
-    if (demand.direction === 'after') {
-      const cursorBar = this.source?.at(this.cursorIndex)
-      const cursorBucket = cursorBar
-        ? aggregateRange([cursorBar], view.timeframe, symbol, symbol.tickSize)[0]?.time ?? this.snapshot.cursorTs
-        : this.snapshot.cursorTs
-      if (demand.anchorTs >= cursorBucket) return // current forming bucket / replay spoiler guard
+    if (demand.direction === 'before' && (demand.anchorTs <= range.from || view.historyStart === demand.anchorTs)) {
+      view.markHistoryStart(demand.anchorTs)
+      return
     }
+    if (demand.direction === 'after') {
+      if (view.atReplayEdge(demand.anchorTs)) return
+      // A weekly/monthly bucket can begin before the first actual trade.
+      const source = this.sourceForSymbol(symbol.symbol)
+      const bar = source && source.firstTs <= this.snapshot.cursorTs ? source.at(source.findIndex(this.snapshot.cursorTs)) : null
+      const forming = bar && aggregateRange([bar], view.timeframe, symbol, symbol.tickSize, this.marketSession)[0]
+      if (forming && demand.anchorTs >= forming.time) return
+    }
+    if (this.timeframeControllers.has(viewId)) return
 
-    const now = performance.now()
-    if (now - (this.viewportLastRequestAt.get(demand.direction) ?? -Number.MAX_SAFE_INTEGER) < 750) return
-    this.viewportLastRequestAt.set(demand.direction, now)
-
-    this.abortViewportLoads()
+    const pending = this.viewportRequests.get(viewId)
+    if (pending?.demand.direction === demand.direction && pending.demand.anchorTs === demand.anchorTs) return
+    pending?.controller.abort()
     const controller = new AbortController()
-    this.viewportControllers.set(demand.direction, controller)
-    const pageBars = VIEWPORT_PAGE_BARS
+    this.viewportRequests.set(viewId, { controller, demand })
+    const revision = view.historyRevision
+    const timeframe = view.timeframe
+    const marketSession = this.marketSession
+    const pageBars = Math.min(1500, Math.max(VIEWPORT_PAGE_BARS, Math.ceil(view.element.clientWidth / 2)))
     this.setSnapshot({ eagerState: 'loading' }, true)
     try {
       const page = await this.viewportClient.load({
@@ -2689,12 +3364,22 @@ export class ReplayEngine {
         direction: demand.direction,
         anchorTs: demand.anchorTs,
         pageBars,
-        maxTs: this.snapshot.cursorTs,
+        maxTs: chartHistoryCutoff(view.timeframe, symbol, this.snapshot.cursorTs),
         tickSize: symbol.tickSize,
         marketSession: this.marketSession,
       }, controller.signal)
-      if (controller.signal.aborted || view.symbol()?.symbol !== symbol.symbol) return
+      if (controller.signal.aborted || this.views.get(viewId) !== view || view.symbol() !== symbol || view.timeframe !== timeframe || this.marketSession !== marketSession) return
+      if (revision !== view.historyRevision) {
+        this.setSnapshot({ eagerState: 'ready' }, true)
+        return
+      }
+      if (demand.direction === 'after' && !page.hasMore && !page.bars.some(b => b.time > demand.anchorTs)) {
+        view.focusTime(this.snapshot.cursorTs)
+        this.setSnapshot({ eagerState: 'ready' }, true)
+        return
+      }
       const spoilerSafeBars = page.bars.filter((bar) => bar.time <= this.snapshot.cursorTs)
+      if (demand.direction === 'before' && !page.hasMore) view.markHistoryStart(spoilerSafeBars[0]?.time ?? demand.anchorTs)
       this.views.mergeViewportPage(viewId, spoilerSafeBars, demand.direction)
       this.reloadDrawingDocumentForView(symbol.symbol, viewId)
       this.setSnapshot({ eagerState: 'ready', viewportCachedBars: this.viewportCache.count }, true)
@@ -2702,40 +3387,83 @@ export class ReplayEngine {
       if (error instanceof DOMException && error.name === 'AbortError') return
       this.setSnapshot({ eagerState: 'error', error: error instanceof Error ? error.message : 'Could not load chart history' }, true)
     } finally {
-      if (this.viewportControllers.get(demand.direction) === controller) this.viewportControllers.delete(demand.direction)
+      if (this.viewportRequests.get(viewId)?.controller === controller) this.viewportRequests.delete(viewId)
     }
+  }
+
+  private readonly frameWrites = new Set<Promise<void>>()
+  private frameSerial = 0
+
+  private recordTimelineFrame(before: FillEngineState, after: FillEngineState, ts: number, review=false): void {
+    const { sessionId, sessionStatus } = this.snapshot
+    if (!sessionId || sessionStatus !== 'active' || challengeRoute || isEvalActive() || !this.views.size()) return
+    const source = this.sourceForSymbol(after.config.symbol)
+    if (!source || !source.count) return
+    const view = this.views.all().find(v => v.symbol()?.symbol === after.config.symbol)
+    const frame = { sessionId, source, ts, before, after, review, tf: view?.timeframe ?? this.snapshot.timeframe,
+      drawings: view?.adapter.getDrawings() ?? [], indicators: view ? this.indicatorsForView(view.id) : [] }
+    const write = takeFrames(frame, ++this.frameSerial).then(() => {
+      if (sessionId === this.snapshot.sessionId) window.dispatchEvent(new Event('replay:frames-saved'))
+    }, err => {
+      if (sessionId === this.snapshot.sessionId) this.setSnapshot({error: 'Screenshot not saved: ' + String(err)}, true)
+    }).finally(() => this.frameWrites.delete(write))
+    this.frameWrites.add(write)
   }
 
   private scheduleSessionPersist(): void {
     if (!this.snapshot.sessionId || this.snapshot.sessionStatus !== 'active') return
-    if (this.persistTimer) clearTimeout(this.persistTimer)
-    this.setSnapshot({ persistencePending: true }, false)
+    if (!this.snapshot.persistencePending) this.setSnapshot({ persistencePending: true }, false)
+    if (challengeRoute && !this.snapshot.playing) {
+      if (this.persistTimer) clearTimeout(this.persistTimer)
+      this.persistTimer = null
+      this.saveActiveCheckpoint()
+      return
+    }
+    if (this.persistTimer) return
     this.persistTimer = setTimeout(() => {
-      const { sessionId, cursorTs, fill, sessionStatus } = this.snapshot
-      if (!sessionId || !fill || sessionStatus !== 'active') return
-      void Promise.all([
-        patchSession(sessionId, { cursorTs, equityCents: fill.equityCents, status: 'active', config: serializeReplayRuntime(fill, this.snapshot.indicators) }),
-        this.persistJournal(sessionId, fill),
-      ])
-        .then(() => this.setSnapshot({ persistencePending: false }, true))
-        .catch(() => this.setSnapshot({ persistencePending: true }, true))
+      this.persistTimer = null
+      this.saveActiveCheckpoint()
     }, 1000)
   }
 
-  /**
-   * Sends the journal only when it actually changed. `fill.trades` is
-   * replaced wholesale by the immutable engine whenever a trade closes (or a
-   * step-back restores an earlier list), so reference identity is an exact
-   * change test — no per-trade bookkeeping needed.
-   */
-  private persistJournal(sessionId: string, fill: FillEngineState): Promise<unknown> {
-    if (this.persistedTrades === fill.trades) return Promise.resolve()
-    const journal = fill.trades
-    return putTrades(sessionId, journal.map((trade) => ({ ...trade, sessionId, createdAt: trade.exitTs })))
-      .then(() => {
-        this.persistedTrades = journal
-        this.retainedSessionTrades = journal
-      })
+  private saveActiveCheckpoint(): void {
+    const { sessionId, cursorTs, fill, sessionStatus } = this.snapshot
+    if (!sessionId || !fill || sessionStatus !== 'active') return
+    const write = this.enqueueCheckpoint(sessionId, cursorTs, fill, 'active')
+    void write.then(() => {
+      if (this.snapshot.sessionId === sessionId && this.writes === write && !this.persistTimer) {
+        this.setSnapshot({ persistencePending: false }, true)
+      }
+    }, () => {
+      if (this.snapshot.sessionId === sessionId) this.setSnapshot({ persistencePending: true, error: 'Journal sync failed. Pause to retry.' }, true)
+    })
+  }
+
+  private enqueueCheckpoint(sessionId: string, cursorTs: number, fill: FillEngineState, status: ReplaySession['status']): Promise<void> {
+    const journal = this.journal.collect(this.symbolFills)
+    const runtime = serializeReplayRuntime(fill, this.snapshot.indicators, this.serializeIndicatorsByView(), this.symbolFills)
+    const config = challengeRoute || isEvalActive() ? runtime : { ...runtime, checkpointId: this.checkpointId = crypto.randomUUID() }
+    const equityCents = this.aggregateEvaluationFill()?.equityCents ?? fill.equityCents
+    const rewindFromTs = this.snapshot.replayMode === 'inactive' ? undefined : this.rewindFromTs
+    // Append an unchanged immutable prefix by tail identity. A rewind, pane
+    // reorder or new owner needs a full reconciliation, not an append.
+    const save = async () => {
+      if (challengeRoute) return saveChallenge(sessionId,cursorTs,fill,status,config)
+      const before = this.persistedOwner === sessionId ? this.persistedTrades : null
+      const toRow = (trade: EngineTrade): ClosedTrade => ({ ...trade, sessionId, createdAt: trade.exitTs })
+      const patch = { cursorTs, equityCents, status, config, rewindFromTs }
+      if (before?.length && before.length < journal.length && before.every((trade, i) => trade === journal[i])) {
+        const journalAppend = { baseCount: before.length, afterId: before[before.length - 1].id, trades: journal.slice(before.length).map(toRow) }
+        await patchSession(sessionId, { ...patch, journalAppend })
+      } else {
+        if (before !== journal) await putTrades(sessionId, journal.map(toRow))
+        await patchSession(sessionId, patch)
+      }
+      this.persistedOwner = sessionId
+      this.persistedTrades = journal
+    }
+    this.writes = this.writes.then(save, save)
+    return this.writes
   }
 
   /**
@@ -2758,12 +3486,33 @@ export class ReplayEngine {
     }
   }
 
+  async pauseForNavigation(): Promise<boolean> {
+    if (this.snapshot.replayMode === 'active' || this.snapshot.playing) this.pause()
+    if (!await this.flushDrawingPersistence()) {
+      this.setSnapshot({ error: 'Could not save drawings. Please retry.' }, true)
+      return false
+    }
+    if (!this.snapshot.sessionId || isEvalActive()) return true
+    const owner = this.snapshot.sessionId
+    if (!await this.checkpointSession('active') || owner !== this.snapshot.sessionId || this.snapshot.playing || this.persistTimer) return false
+    this.setSnapshot({ persistencePending: false }, true)
+    return true
+  }
+
+  async flushReplayCheckpoint(): Promise<boolean> {
+    const owner = this.snapshot.sessionId
+    this.pause()
+    return await this.checkpointSession('paused') && owner === this.snapshot.sessionId
+  }
+
   private handlePageHide = (): void => {
+    // Flat sessions keep the last closed trade as their review anchor.
+    if (this.hasTradingRisk()) this.saveCrashPoint()
     this.flushHomeSave(true)
     void this.checkpointSession('paused')
   }
 
-  private async checkpointSession(status: 'paused' | 'stopped'): Promise<boolean> {
+  private async checkpointSession(status: ReplaySession['status']): Promise<boolean> {
     const { sessionId, cursorTs, fill } = this.snapshot
     if (!sessionId || !fill) return true
     if (this.persistTimer) {
@@ -2771,16 +3520,9 @@ export class ReplayEngine {
       this.persistTimer = null
     }
     try {
-      // The journal endpoint only accepts an active session. Persist it
-      // before changing the session status so the final trade cannot race
-      // the pause/stop request.
-      await this.persistJournal(sessionId, fill)
-      await patchSession(sessionId, {
-        cursorTs,
-        equityCents: fill.equityCents,
-        status,
-        config: serializeReplayRuntime(fill, this.snapshot.indicators),
-      })
+      await this.enqueueCheckpoint(sessionId, cursorTs, fill, status)
+      if (this.frameWrites.size) await Promise.all(this.frameWrites)
+      this.retainedSessionTrades = this.journal.collect(this.symbolFills)
       return true
     } catch {
       this.setSnapshot({ error: 'Session could not be saved. It remains open so you can retry.', persistencePending: true }, true)
@@ -2796,9 +3538,13 @@ export class ReplayEngine {
       snapshotOnExit?: boolean
       restoreHomeAfterExit?: boolean
       forceHomeRestore?: boolean
+      preserveRisk?: boolean
     } = {},
   ): Promise<void> {
     cancelAnimationFrame(this.animationFrame)
+    this.seekController?.abort()
+    this.resumeAfterSourcePrefetch = false
+    this.resumeAfterPeerPrefetch = false
     this.views.flushRawBars()
     const detachedSessionId = this.snapshot.sessionId
     const hadSession = detachedSessionId !== null
@@ -2808,15 +3554,23 @@ export class ReplayEngine {
       this.setSnapshot({ error: 'Session drawings could not be saved. The session remains open so you can retry.' }, true)
       return
     }
+    if (options.snapshotOnExit) {
+      for (const fill of this.symbolFills.values()) {
+        if (fill.trades.length) this.recordTimelineFrame(fill, fill, fill.lastTs, true)
+      }
+    }
+    if (!options.preserveRisk) this.cancelActiveOrders()
     if (options.snapshotOnExit) this.captureWorkspaceRecoveryPoint('explicit-exit')
-    this.cancelActiveOrders()
     if (!await this.checkpointSession(status)) return
+    if (options.preserveRisk) this.saveCrashPoint()
     this.createSessionOnSelection = false
     this.orderDraft = null
     this.setSnapshot({ playing: false, sessionStatus: hadSession ? status : null, replayMode: 'inactive', replayStartTs: null }, true)
     this.syncChartTradingState(true)
     this.views.setReplaySelection({ mode: 'inactive' })
     if (this.snapshot.sessionId === detachedSessionId && this.snapshot.sessionStatus === status) {
+      this.branchStart = null
+      this.checkpointId = undefined
       this.setSnapshot({ sessionId: null, sessionName: null, sessionStatus: null, persistencePending: false }, true)
     }
     if (options.returnToLatest) await this.resetChartToLatest()
@@ -2853,7 +3607,7 @@ export class ReplayEngine {
     }
   }
 
-  private async reconcileDrawings(viewId?: string): Promise<void> {
+  private async reconcileDrawings(viewId?: string, signal?: AbortSignal): Promise<void> {
     const requestedView = viewId ? this.views.get(viewId) : null
     const symbol = requestedView?.symbol() ?? this.snapshot.symbol
     if (!symbol) return
@@ -2863,9 +3617,10 @@ export class ReplayEngine {
     try {
       // No createdTf filter: the canonical drawing document belongs to the
       // symbol/session, then each pane projects epoch/price anchors to its TF.
-      const requests = [fetchDrawings(`global:${symbol.symbol}`, symbol.symbol, [])]
+      const requests = challengeRoute || this.branchStart !== null ? [] : [fetchDrawings(`global:${symbol.symbol}`, symbol.symbol, [])]
       if (this.snapshot.sessionId) requests.push(fetchDrawings(`session:${this.snapshot.sessionId}`, symbol.symbol, [], this.snapshot.cursorTs))
       const groups = await Promise.all(requests)
+      if (signal?.aborted) return
       const byId = new Map<string, PersistedDrawing>()
       for (const drawing of groups.flat()) {
         if (drawing.deleted) continue
@@ -2873,6 +3628,7 @@ export class ReplayEngine {
         byId.set(drawing.id, drawing)
       }
       const drawings = [...byId.values()].map((drawing) => JSON.parse(drawing.payload) as SerializedDrawing)
+      drawings.sort((a, b) => (a.options.zIndex ?? 0) - (b.options.zIndex ?? 0))
       const document: DrawingDocument = {
         buckets: new Map([...byId.values()].map((drawing) => [drawing.id, drawing.bucket])),
         previousIds: new Set(drawings.map((drawing) => drawing.id)),
@@ -2880,9 +3636,7 @@ export class ReplayEngine {
         drawings,
       }
       this.drawingDocuments.set(this.drawingDocumentKey(symbol.symbol), document)
-      this.syncingDrawings = true
-      for (const view of targets) view.adapter.loadDrawings(drawings)
-      this.syncingDrawings = false
+      for (const view of targets) this.reloadDrawingDocumentForView(symbol.symbol, view.id)
     } catch {
       this.syncingDrawings = false
       // Drawing persistence is non-blocking; local drawing remains available.
@@ -2892,10 +3646,14 @@ export class ReplayEngine {
   private reloadDrawingDocumentForView(symbol: string, viewId: string): boolean {
     const document = this.drawingDocuments.get(this.drawingDocumentKey(symbol))
     const view = this.views.get(viewId)
-    if (!document || !view) return false
+    if (!document || !view || view.symbol()?.symbol !== symbol) return false
     this.syncingDrawings = true
-    view.adapter.loadDrawings(document.drawings)
-    this.syncingDrawings = false
+    try {
+      view.adapter.loadDrawings(paneDrawings(document, view.timeframe, this.syncFlags))
+    } finally {
+      this.syncingDrawings = false
+    }
+    if (this.views.active() === view) notifyDrawingObjects()
     return true
   }
 
@@ -2909,41 +3667,52 @@ export class ReplayEngine {
     this.timeframeControllers.delete(viewId)
   }
 
+  drawingObjects(): SerializedDrawing[] {
+    const view = this.views.active()
+    const symbol = view?.symbol()
+    const document = symbol && this.drawingDocuments.get(this.drawingDocumentKey(symbol.symbol))
+    return view && document ? paneDrawings(document, view.timeframe, this.syncFlags) : []
+  }
+
+  replaceDrawingObjects(drawings: SerializedDrawing[]): void {
+    const view = this.views.active()
+    if (view) this.commitDrawingObjects(view, drawings, true)
+  }
+
   private handleViewDrawingsChanged(viewId: string, drawingId?: string): void {
     if (this.syncingDrawings) return
     const source = this.views.get(viewId)
-    if (!source) return
-    const projected = source.adapter.getDrawings()
+    if (source) this.commitDrawingObjects(source, source.adapter.getDrawings(), false, drawingId)
+  }
+
+  private commitDrawingObjects(source: ChartViewController, drawings: SerializedDrawing[], reloadSource: boolean, drawingId?: string): void {
     const symbol = source.symbol()
-    let serialized = projected
-    if (symbol) {
-      const key = this.drawingDocumentKey(symbol.symbol)
-      const existing = this.drawingDocuments.get(key) ?? this.emptyDrawingDocument()
-      if (drawingId) {
-        const canonical = new Map(existing.drawings.map((drawing) => [drawing.id, drawing]))
-        const changed = projected.find((drawing) => drawing.id === drawingId)
-        if (changed) canonical.set(drawingId, changed)
-        else canonical.delete(drawingId)
-        existing.drawings = [...canonical.values()]
-      } else {
-        existing.drawings = projected
-      }
-      serialized = existing.drawings
-      this.drawingDocuments.set(key, existing)
+    if (!symbol) return
+    const key = this.drawingDocumentKey(symbol.symbol)
+    const document = this.drawingDocuments.get(key) ?? this.emptyDrawingDocument()
+    const updated = mergePaneDrawings(document, drawings, source.timeframe, this.syncFlags, drawingId)
+    if (drawingId) {
+      if (!document.createdTimeframes.has(drawingId)) document.createdTimeframes.set(drawingId, source.timeframe)
+    } else {
+      for (const d of updated) if (!document.createdTimeframes.has(d.id)) document.createdTimeframes.set(d.id, source.timeframe)
     }
-    this.syncingDrawings = true
+    this.drawingDocuments.set(key, { ...document, drawings: updated })
     for (const view of this.views.all()) {
-      if (view.id !== viewId && view.symbol()?.symbol === symbol?.symbol) view.adapter.loadDrawings(serialized)
+      if (view === source && !reloadSource) continue
+      if (this.syncFlags.drawings === false && source.timeframe !== view.timeframe) continue
+      if (view.symbol()?.symbol === symbol.symbol) this.reloadDrawingDocumentForView(symbol.symbol, view.id)
     }
-    this.syncingDrawings = false
-    this.scheduleDrawingPersist(viewId)
+    if (!reloadSource && source === this.views.active()) notifyDrawingObjects()
+    this.scheduleDrawingPersist(source.id)
     this.scheduleHomeSave()
   }
 
   private scheduleDrawingPersist(viewId: string): void {
+    if (challengeRoute) return
     if (this.snapshot.replayMode === 'active' && !isEvalActive() && !this.snapshot.sessionId) return
     if (this.drawingTimer) clearTimeout(this.drawingTimer)
     this.pendingDrawingViewId = viewId
+    this.saveCrashPoint()
     this.drawingTimer = setTimeout(() => {
       const pending = this.pendingDrawingViewId
       this.drawingTimer = null
@@ -2975,7 +3744,7 @@ export class ReplayEngine {
     const deltas: PersistedDrawing[] = current.map((drawing) => {
       const anchor = drawing.anchors[0]
       const bucket = document.buckets.get(drawing.id)
-        ?? (this.snapshot.drawingMode === 'analysis' ? `global:${symbol.symbol}` : `session:${this.snapshot.sessionId ?? 'offline'}`)
+        ?? (this.branchStart === null && this.snapshot.drawingMode === 'analysis' ? `global:${symbol.symbol}` : `session:${this.snapshot.sessionId ?? 'offline'}`)
       document.buckets.set(drawing.id, bucket)
       return {
         id: drawing.id, bucket, symbol: symbol.symbol, anchorTs: Number(anchor?.time ?? this.snapshot.cursorTs),
@@ -3017,8 +3786,7 @@ export class ReplayEngine {
    * does no percentile work: the previous version copied and sorted the
    * whole 120-sample window on every animation frame, which measured 17 µs
    * per frame — by far the largest fixed cost in the replay loop, and
-   * entirely wasted, since the metrics are only ever read by a listener
-   * that fires at most 10x/s.
+   * entirely wasted until the next snapshot publication.
    */
   private recordFrame(duration: number): void {
     this.frameSamples[this.frameSampleCursor] = duration
@@ -3046,6 +3814,7 @@ export class ReplayEngine {
   }
 
   private setSnapshot(patch: Partial<ReplaySnapshot>, immediate: boolean): void {
+    if (patch.playing === false || patch.indicators || patch.speed || patch.stepTimeframe || (patch.status && patch.status !== 'ready')) this.cancelPlaybackBatch()
     this.snapshot = { ...this.snapshot, ...patch }
     if ('error' in patch || patch.status === 'error') {
       if (this.transientErrorTimer) clearTimeout(this.transientErrorTimer)
@@ -3062,6 +3831,11 @@ export class ReplayEngine {
     this.emitSnapshot(immediate)
   }
   private emitSnapshot(immediate: boolean): void {
+    const journal = this.journal.collect(this.symbolFills)
+    const sessionEquityCents = this.snapshot.sessionId ? this.aggregateEvaluationFill()?.equityCents : undefined
+    if (this.snapshot.journal !== journal || this.snapshot.sessionEquityCents !== sessionEquityCents) {
+      this.snapshot = { ...this.snapshot, journal, sessionEquityCents }
+    }
     this.scheduleHomeSave()
     const now = performance.now()
     if (!immediate && now - this.lastEmitAt < 100) return

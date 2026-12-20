@@ -6,11 +6,14 @@ import (
 	"market-replay/internal/model"
 )
 
-// executionCostModelSource is a fixed descriptive string for the response's
-// audit.costModelSource — cost tick values always come from the registered
-// symbol config (bars.Registry via MarketData), never a client-supplied
-// number, so this is a constant, not a computed field.
-const executionCostModelSource = "symbol-config"
+func executionCostSource(trades []model.Trade) string {
+	for _, t := range trades {
+		if t.FillTickValueCents > 0 {
+			return "recorded-fill-with-symbol-fallback"
+		}
+	}
+	return "symbol-config"
+}
 
 // ExecutionAudit is the Execution & Discipline report's eligibility audit.
 // ExcludedNoCostConfig and UnknownExitReasonTrades are additive beyond the
@@ -59,8 +62,8 @@ func BuildExecutionReport(ctx context.Context, req ExecutionReportRequest) (Exec
 	sorted := sortClosedTrades(req.Trades)
 
 	execution, execAudit := AnalyzeExecutionQuality(req.Trades, req.MarketData, req.CostModel)
-	displayTickValueCents := 0.0
-	if req.MarketData != nil {
+	displayTickValueCents := execution.CostModel.TickValueBySymbol[req.Session.Symbol]
+	if displayTickValueCents == 0 && req.MarketData != nil {
 		displayTickValueCents, _ = req.MarketData.TickValueCents(req.Session.Symbol)
 	}
 	// Assigned field-by-field, not as a struct literal, so it doesn't wipe
@@ -93,7 +96,7 @@ func BuildExecutionReport(ctx context.Context, req ExecutionReportRequest) (Exec
 		ExcludedNoInitialRisk:     execAudit.ExcludedNoInitialRisk,
 		ExcludedNoCostConfig:      execAudit.ExcludedNoCostConfig,
 		ProtectionTelemetryTrades: totalTrades, // every trade carries (possibly empty) protection-adjustment telemetry
-		CostModelSource:           executionCostModelSource,
+		CostModelSource:           executionCostSource(req.Trades),
 		MarketDataCoverageTrades:  eligibleExecutionTrades,
 		UnknownExitReasonTrades:   execAudit.UnknownExitReason,
 	}

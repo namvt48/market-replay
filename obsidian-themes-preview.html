@@ -1,0 +1,834 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Obsidian Prop-Firm — 5 Chart Theme Previews (NQ 1m)</title>
+  <style>
+    :root {
+      --bg: #07090d;
+      --panel: #10141d;
+      --border: #1e2534;
+      --ink: #e2e8f0;
+      --muted: #8b95a7;
+      --accent: #3b82f6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px 16px 24px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    header {
+      width: 100%;
+      margin: 0 auto 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .subtitle {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .theme-pills {
+      width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .pill {
+      background: var(--panel);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all .12s;
+    }
+    .pill:hover { border-color: #364156; color: var(--ink); }
+    .pill.active {
+      border-color: var(--accent);
+      background: rgba(59,130,246,.18);
+      color: #f8fafc;
+      font-weight: 600;
+    }
+    .pill-dots {
+      display: inline-flex;
+      gap: 2px;
+    }
+    .pill-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+      border: 1px solid rgba(255,255,255,.2);
+    }
+    .ctrl-btn {
+      background: var(--panel);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 11px;
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: border-color .15s, background .15s;
+    }
+    .ctrl-btn:hover { border-color: #364156; background: #151b27; }
+    .ctrl-btn.active { border-color: var(--accent); background: rgba(59,130,246,.14); color: #bfdbfe; }
+
+    .grid {
+      width: 100%;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 24px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, .38);
+    }
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      background: #0d1119;
+    }
+    .card-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .badge {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 5px;
+      background: #1a2233;
+      color: #cbd5e1;
+      border: 1px solid #2a354d;
+    }
+    .card-title h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .card-title span.tag {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .swatches {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .swatch {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 11px;
+      color: #cbd5e1;
+      background: #141925;
+      border: 1px solid #222b3d;
+      padding: 3px 7px;
+      border-radius: 5px;
+    }
+    .dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+      border: 1px solid rgba(255,255,255,.22);
+      flex-shrink: 0;
+    }
+    .copy-btn {
+      background: #172033;
+      color: #dbeafe;
+      border: 1px solid #2b3c5e;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { background: #1e2b45; }
+
+    .canvas-wrap {
+      position: relative;
+      width: 100%;
+      background: #0b0e14;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: calc(100vh - 215px);
+      min-height: 540px;
+    }
+    .grid.scroll-all canvas {
+      height: calc(100vh - 150px);
+      min-height: 580px;
+    }
+    .card-foot {
+      padding: 10px 16px;
+      border-top: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      background: #0c1018;
+    }
+    .hex-line {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 11.5px;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>15 Bộ Màu Chart Độc Bản — Full-Screen Preview (NQ 1m)</h1>
+      <p class="subtitle">Click nút <b>A → O</b> bên dưới hoặc bấm phím <b>← / →</b> để lướt nhanh full màn hình như đổi theme thật.</p>
+    </div>
+    <div class="controls">
+      <button id="prevBtn" class="ctrl-btn" type="button">← Trước</button>
+      <button id="nextBtn" class="ctrl-btn" type="button">Sau →</button>
+      <button id="toggleIndicators" class="ctrl-btn active" type="button">● Indicators: ON</button>
+      <button id="toggleGrid" class="ctrl-btn" type="button">○ Grid: OFF</button>
+      <button id="toggleLayout" class="ctrl-btn" type="button">☰ Cuộn cả 15</button>
+    </div>
+  </header>
+
+  <nav id="themePills" class="theme-pills"></nav>
+  <main id="grid" class="grid"></main>
+
+  <script>
+    const THEMES = [
+      {
+        id: 'A',
+        name: 'Cobalt & Graphite',
+        vibe: 'ICT Futures / Tâm lý lạnh — không màu đỏ',
+        note: 'Nến tăng xanh cobalt sắc nét, nến giảm than chì có viền xám. Cực hợp scalping NQ/ES vì đỡ kích thích FOMO/cắt non.',
+        bg: '#0b0e14',
+        text: '#9aa4b2',
+        grid: '#151a24',
+        upBody: '#3b82f6',
+        downBody: '#1c222e',
+        upWick: '#60a5fa',
+        downWick: '#64748b',
+        upBorder: '#60a5fa',
+        downBorder: '#64748b',
+      },
+      {
+        id: 'B',
+        name: 'Platinum & Copper',
+        vibe: 'Luxury Desk / Editorial — tương phản cực cao',
+        note: 'Nến tăng trắng bạch kim, nến giảm đồng cháy ấm. Nhìn cực sang, đọc hướng nến tức thì mà không chói mắt.',
+        bg: '#0b0e14',
+        text: '#9aa4b2',
+        grid: '#151a24',
+        upBody: '#e2e8f0',
+        downBody: '#c97a4b',
+        upWick: '#cbd5e1',
+        downWick: '#b86b3f',
+        upBorder: '#e2e8f0',
+        downBorder: '#d98a5c',
+      },
+      {
+        id: 'C',
+        name: 'Ice Cyan & Slate',
+        vibe: 'Quant / Orderflow — hiện đại, không đụng màu indicator',
+        note: 'Xanh băng nổi bật trên nền tối và tách biệt hoàn toàn khỏi POC đỏ, VAL/GIP vàng của GB Range 69.',
+        bg: '#0b0e14',
+        text: '#9aa4b2',
+        grid: '#151a24',
+        upBody: '#38bdf8',
+        downBody: '#262e3d',
+        upWick: '#7dd3fc',
+        downWick: '#64748b',
+        upBorder: '#38bdf8',
+        downBorder: '#525e75',
+      },
+      {
+        id: 'D',
+        name: 'Champagne & Steel',
+        vibe: 'Bloomberg / Private Fund — dịu mắt backtest dài',
+        note: 'Vàng champagne kết hợp thép xanh xám — khí chất quỹ định lượng, ngồi replay 3–4 tiếng không mỏi mắt.',
+        bg: '#0b0e14',
+        text: '#9aa4b2',
+        grid: '#151a24',
+        upBody: '#e5b869',
+        downBody: '#475569',
+        upWick: '#d4a656',
+        downWick: '#64748b',
+        upBorder: '#e5b869',
+        downBorder: '#64748b',
+      },
+      {
+        id: 'E',
+        name: 'Seafoam & Dusty Plum',
+        vibe: 'Modern Quant — tinh tế, giữ nhẹ nhịp nóng/lạnh',
+        note: 'Ngọc nhạt kết hợp mận khói trầm — thanh lịch, thoát khỏi xanh-đỏ phổ thông nhưng vẫn phân tách lực mua/bán cực nhanh.',
+        bg: '#0b0e14',
+        text: '#9aa4b2',
+        grid: '#151a24',
+        upBody: '#5eead4',
+        downBody: '#b56576',
+        upWick: '#2dd4bf',
+        downWick: '#9e5363',
+        upBorder: '#5eead4',
+        downBorder: '#c97b8b',
+      },
+      {
+        id: 'F',
+        name: 'Arctic White & Wine Crimson',
+        vibe: 'Japanese Ink / Momentum sắc bén',
+        note: 'Nến tăng trắng tuyết sạch tuyệt đối, nến giảm đỏ rượu vang trầm — lực xả/hút hiện lên cực rõ mà không chói kiểu đỏ neon.',
+        bg: '#0b0e14',
+        text: '#9aa4b2',
+        grid: '#151a24',
+        upBody: '#f1f5f9',
+        downBody: '#9f1239',
+        upWick: '#cbd5e1',
+        downWick: '#e11d48',
+        upBorder: '#f1f5f9',
+        downBorder: '#e11d48',
+      },
+      {
+        id: 'G',
+        name: 'Jade & Hollow Obsidian',
+        vibe: 'Sierra Chart / Orderflow Hollow Down-Bars',
+        note: 'Nến tăng xanh ngọc bích lì, nến giảm rỗng trùng màu nền chỉ giữ viền xám — chart cực thoáng, nhìn cấu trúc sóng siêu dễ.',
+        bg: '#0d1015',
+        text: '#94a3b8',
+        grid: '#171c26',
+        upBody: '#10b981',
+        downBody: '#0d1015',
+        upWick: '#34d399',
+        downWick: '#64748b',
+        upBorder: '#34d399',
+        downBorder: '#5b6577',
+      },
+      {
+        id: 'H',
+        name: 'Bloomberg Amber & Carbon',
+        vibe: 'Terminal cổ điển nâng cấp — cực kỳ cá tính',
+        note: 'Nến tăng hổ phách ấm, nến giảm carbon tối viền xám — đậm chất terminal tài chính Phố Wall.',
+        bg: '#0a0c10',
+        text: '#9ca3af',
+        grid: '#161a22',
+        upBody: '#f59e0b',
+        downBody: '#171b24',
+        upWick: '#fbbf24',
+        downWick: '#6b7280',
+        upBorder: '#fbbf24',
+        downBorder: '#64748b',
+      },
+      {
+        id: 'I',
+        name: 'Lavender & Deep Indigo',
+        vibe: 'Night Quant / Giảm căng thẳng thị giác',
+        note: 'Tím oải hương nhạt đi với chàm sâu — tông màu hiếm gặp, rất êm mắt cho phiên tối hoặc backtest đêm.',
+        bg: '#0b0d17',
+        text: '#9aa2ba',
+        grid: '#161a2e',
+        upBody: '#c4b5fd',
+        downBody: '#312e81',
+        upWick: '#ddd6fe',
+        downWick: '#818cf8',
+        upBorder: '#c4b5fd',
+        downBorder: '#6366f1',
+      },
+      {
+        id: 'J',
+        name: 'Sage & Terracotta',
+        vibe: 'Nordic Editorial — nền than ấm, không gắt',
+        note: 'Xanh xô thơm lì kết hợp đất nung trầm trên nền than #121417 — cảm giác rất dịu, tự nhiên, nhìn lâu không mệt.',
+        bg: '#121417',
+        text: '#9ca3af',
+        grid: '#1d2026',
+        upBody: '#84a98c',
+        downBody: '#c86d51',
+        upWick: '#a3c4aa',
+        downWick: '#d9846a',
+        upBorder: '#84a98c',
+        downBorder: '#c86d51',
+      },
+      {
+        id: 'K',
+        name: 'Electric Lime & Gunmetal',
+        vibe: 'High-Speed Scalping / Futures DOM',
+        note: 'Xanh chanh sắc nét đi với xám súng trầm — bật tốc độ phản xạ khi replay 1m/5s, không hề bị lẫn với level xanh dương hay đỏ.',
+        bg: '#0c0f12',
+        text: '#94a3b8',
+        grid: '#161c22',
+        upBody: '#a3e635',
+        downBody: '#272e38',
+        upWick: '#bef264',
+        downWick: '#64748b',
+        upBorder: '#a3e635',
+        downBorder: '#5c6675',
+      },
+      {
+        id: 'L',
+        name: 'Glacier Sky & Coral Clay',
+        vibe: 'Navy Desk — cân bằng nóng/lạnh tinh tế',
+        note: 'Nền xanh navy sâu #0d1320 (khớp hoàn hảo TopBar), nến tăng xanh băng, nến giảm san hô đất dịu mắt.',
+        bg: '#0d1320',
+        text: '#94a3b8',
+        grid: '#172136',
+        upBody: '#7dd3fc',
+        downBody: '#d96b6b',
+        upWick: '#bae6fd',
+        downWick: '#e58a8a',
+        upBorder: '#7dd3fc',
+        downBorder: '#d96b6b',
+      },
+      {
+        id: 'M',
+        name: 'Warm Ivory & Espresso',
+        vibe: 'Zero Blue-Light / Late-Night Tape Reading',
+        note: 'Nền đen ấm #141210, nến tăng ngà voi, nến giảm nâu espresso viền đồng nhạt — cực êm cho mắt vào ban đêm.',
+        bg: '#141210',
+        text: '#a89f96',
+        grid: '#211d1a',
+        upBody: '#e7dfd5',
+        downBody: '#4a3f38',
+        upWick: '#f5efe8',
+        downWick: '#8c7a6b',
+        upBorder: '#e7dfd5',
+        downBorder: '#8c7a6b',
+      },
+      {
+        id: 'N',
+        name: 'Matte Silver & Onyx',
+        vibe: '100% Pure Price Action — vô cảm tuyệt đối',
+        note: 'Thuần đơn sắc bạc mờ và đen onyx — triệt tiêu hoàn toàn thiên kiến màu sắc, chỉ tập trung vào cấu trúc HH/HL và liquidity.',
+        bg: '#0e0f12',
+        text: '#9ca3af',
+        grid: '#1a1c22',
+        upBody: '#d4d4d8',
+        downBody: '#18181b',
+        upWick: '#e4e4e7',
+        downWick: '#71717a',
+        upBorder: '#d4d4d8',
+        downBorder: '#52525b',
+      },
+      {
+        id: 'O',
+        name: 'Teal Steel & Burnt Sienna',
+        vibe: 'Institutional Prop-Desk — cặp màu bổ túc chuẩn',
+        note: 'Xanh thép ngọc kết hợp nâu cam cháy trên nền slate navy #0f151d — khác biệt hoàn toàn xanh-đỏ thường mà vẫn cực dễ đọc.',
+        bg: '#0f151d',
+        text: '#94a3b8',
+        grid: '#1a2330',
+        upBody: '#14b8a6',
+        downBody: '#b45309',
+        upWick: '#2dd4bf',
+        downWick: '#d97706',
+        upBorder: '#2dd4bf',
+        downBorder: '#d97706',
+      },
+    ];
+
+    // Realistic deterministic NQ 1m candles inspired by the user's Nov 26 screenshot
+    function generateCandles() {
+      const candles = [];
+      let seed = 4219;
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        return seed / 4294967296;
+      };
+      // Waypoints: selloff from 26318 -> 26256 -> bounce 26286 -> grind down to 26220 -> 18:00 jump to 26274 -> chop 26232..26254 -> 26244
+      const targets = [
+        [0, 26316], [10, 26262], [18, 26287], [28, 26258], [35, 26273],
+        [48, 26245], [58, 26254], [69, 26221], [77, 26229], [80, 26223],
+        [81, 26272], [85, 26258], [91, 26234], [97, 26253], [104, 26237], [112, 26245]
+      ];
+      const interp = (i) => {
+        for (let k = 0; k < targets.length - 1; k++) {
+          const [x0, y0] = targets[k];
+          const [x1, y1] = targets[k + 1];
+          if (i >= x0 && i <= x1) {
+            if (x1 === x0) return y1;
+            return y0 + ((i - x0) / (x1 - x0)) * (y1 - y0);
+          }
+        }
+        return 26244;
+      };
+
+      let prevClose = 26312;
+      for (let i = 0; i <= 112; i++) {
+        const target = interp(i);
+        const isJump = i === 81;
+        const open = isJump ? 26242 : prevClose + (rand() - 0.5) * 2.2;
+        const drift = (target - open) * 0.68 + (rand() - 0.5) * 9.5;
+        const close = isJump ? 26272.5 : open + drift;
+        const bodyHi = Math.max(open, close);
+        const bodyLo = Math.min(open, close);
+        const high = bodyHi + 1.5 + rand() * (isJump ? 8 : 6.5);
+        const low = bodyLo - 1.5 - rand() * 6.5;
+        candles.push({ i, open, high, low, close });
+        prevClose = close;
+      }
+      return candles;
+    }
+
+    const CANDLES = generateCandles();
+    const LEVELS = [
+      { price: 26322.5, label: 'pRTH High', color: '#9598a1', dash: [3, 3], width: 1 },
+      { price: 26318.0, label: 'GB1-GIP', color: '#d4a359', dash: [], width: 1.1 },
+      { price: 26300.5, label: 'POC', color: '#ef5350', dash: [], width: 1.25 },
+      { price: 26278.5, label: '-R1', color: '#26a69a', dash: [], width: 1.25, bold: true },
+      { price: 26261.5, label: 'VAL', color: '#d4a359', dash: [], width: 1.1 },
+      { price: 26240.0, label: '• NY OPEN (9:30)', color: '#788496', dash: [2, 3], width: 1 },
+      { price: 26237.2, label: '▶ NY EQ', color: '#64b5f6', dash: [], width: 1.2, bold: true },
+      { price: 26233.5, label: 'GB1-EQ', color: '#64b5f6', dash: [], width: 0.85, labelOffset: 10 },
+      { price: 26214.0, label: 'pRTH Low', color: '#9598a1', dash: [3, 3], width: 1 },
+    ];
+
+    let showIndicators = true;
+    let showGrid = false;
+    let scrollAll = false;
+    let activeIndex = 0;
+
+    const gridEl = document.getElementById('grid');
+    const pillsEl = document.getElementById('themePills');
+
+    function buildPills() {
+      pillsEl.innerHTML = '';
+      THEMES.forEach((t, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pill' + (idx === activeIndex && !scrollAll ? ' active' : '');
+        btn.innerHTML = `
+          <span class="pill-dots">
+            <span class="pill-dot" style="background:${t.upBody}"></span>
+            <span class="pill-dot" style="background:${t.downBody}; border-color:${t.downBorder}"></span>
+          </span>
+          <span><b>${t.id}</b> · ${t.name}</span>
+        `;
+        btn.addEventListener('click', () => {
+          activeIndex = idx;
+          if (scrollAll) {
+            const target = gridEl.querySelector(`[data-card="${t.id}"]`);
+            target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          } else {
+            buildPills();
+            buildCards();
+            renderAll();
+          }
+        });
+        pillsEl.appendChild(btn);
+      });
+    }
+
+    function buildCards() {
+      gridEl.innerHTML = '';
+      gridEl.classList.toggle('scroll-all', scrollAll);
+      const list = scrollAll ? THEMES : [THEMES[activeIndex]];
+      for (const t of list) {
+        const card = document.createElement('section');
+        card.className = 'card';
+        card.dataset.card = t.id;
+        card.innerHTML = `
+          <div class="card-head">
+            <div class="card-title">
+              <span class="badge">${t.id}</span>
+              <div>
+                <h2>${t.name}</h2>
+                <span class="tag">${t.vibe}</span>
+              </div>
+            </div>
+            <div class="swatches">
+              <span class="swatch"><span class="dot" style="background:${t.upBody}"></span>Up ${t.upBody}</span>
+              <span class="swatch"><span class="dot" style="background:${t.downBody}; border-color:${t.downBorder}"></span>Down ${t.downBody}</span>
+              <span class="swatch"><span class="dot" style="background:${t.bg}"></span>BG ${t.bg}</span>
+              <button class="copy-btn" type="button" data-copy="${t.id}">Copy Hex</button>
+            </div>
+          </div>
+          <div class="canvas-wrap">
+            <canvas data-theme="${t.id}"></canvas>
+          </div>
+          <div class="card-foot">
+            <span>${t.note}</span>
+            <span class="hex-line">Wick: ${t.upWick} / ${t.downWick} · Border: ${t.upBorder} / ${t.downBorder}</span>
+          </div>
+        `;
+        gridEl.appendChild(card);
+      }
+
+      gridEl.querySelectorAll('[data-copy]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const t = THEMES.find((x) => x.id === btn.dataset.copy);
+          const text = [
+            `Theme ${t.id} — ${t.name}`,
+            `Body up: ${t.upBody} | Body down: ${t.downBody}`,
+            `Wick up: ${t.upWick} | Wick down: ${t.downWick}`,
+            `Border up: ${t.upBorder} | Border down: ${t.downBorder}`,
+            `Background: ${t.bg} | Text: ${t.text} | Grid: ${t.grid}`,
+          ].join('\n');
+          navigator.clipboard?.writeText(text);
+          const orig = btn.textContent;
+          btn.textContent = 'Copied ✓';
+          setTimeout(() => (btn.textContent = orig), 1300);
+        });
+      });
+    }
+
+    function drawChart(canvas, t) {
+      const dpr = Math.max(window.devicePixelRatio || 1, 2);
+      const rect = canvas.getBoundingClientRect();
+      const W = rect.width;
+      const H = rect.height;
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const padL = 12;
+      const padR = 68;
+      const padT = 26;
+      const padB = 26;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const candleAreaW = plotW * 0.72;
+
+      const minP = 26206;
+      const maxP = 26330;
+      const yOf = (p) => padT + ((maxP - p) / (maxP - minP)) * plotH;
+      const stepX = candleAreaW / (CANDLES.length + 2);
+      const xOf = (i) => padL + (i + 1) * stepX;
+
+      // Background
+      ctx.fillStyle = t.bg;
+      ctx.fillRect(0, 0, W, H);
+
+      // Grid
+      if (showGrid) {
+        ctx.strokeStyle = t.grid;
+        ctx.lineWidth = 1;
+        for (let p = 26210; p <= 26330; p += 15) {
+          const y = Math.round(yOf(p)) + 0.5;
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(W - padR, y);
+          ctx.stroke();
+        }
+        for (let i = 0; i <= 112; i += 16) {
+          const x = Math.round(xOf(i)) + 0.5;
+          ctx.beginPath();
+          ctx.moveTo(x, padT);
+          ctx.lineTo(x, H - padB);
+          ctx.stroke();
+        }
+      }
+
+      // Indicator levels
+      if (showIndicators) {
+        for (const lv of LEVELS) {
+          const y = Math.round(yOf(lv.price)) + 0.5;
+          const lineEndX = lv.label === '-R1' ? padL + candleAreaW + 24 : padL + candleAreaW + 64;
+          ctx.save();
+          ctx.strokeStyle = lv.color;
+          ctx.lineWidth = lv.width;
+          ctx.setLineDash(lv.dash);
+          ctx.globalAlpha = lv.bold ? 0.92 : 0.72;
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(Math.min(lineEndX, W - padR - 8), y);
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.save();
+          ctx.fillStyle = lv.color;
+          ctx.font = `${lv.bold ? '600 12px' : '500 11px'} Inter, -apple-system, sans-serif`;
+          ctx.textBaseline = 'middle';
+          const lx = Math.min(lineEndX + 6, W - padR - 86);
+          ctx.fillText(lv.label, lx, y + (lv.labelOffset || 0));
+          ctx.restore();
+        }
+      }
+
+      // Candles
+      const bodyW = Math.max(3.6, Math.min(9.5, stepX * 0.68));
+      for (const c of CANDLES) {
+        const up = c.close >= c.open;
+        const x = Math.round(xOf(c.i)) + 0.5;
+        const yHi = yOf(c.high);
+        const yLo = yOf(c.low);
+        const yO = yOf(c.open);
+        const yC = yOf(c.close);
+        const top = Math.min(yO, yC);
+        const bot = Math.max(yO, yC);
+        const h = Math.max(1.4, bot - top);
+
+        // Wick
+        ctx.strokeStyle = up ? t.upWick : t.downWick;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(x, yHi);
+        ctx.lineTo(x, yLo);
+        ctx.stroke();
+
+        // Body
+        ctx.fillStyle = up ? t.upBody : t.downBody;
+        ctx.fillRect(x - bodyW / 2, top, bodyW, h);
+
+        // Border
+        ctx.strokeStyle = up ? t.upBorder : t.downBorder;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x - bodyW / 2 + 0.25, top + 0.25, bodyW - 0.5, Math.max(1, h - 0.5));
+      }
+
+      // Last price dotted line & price pill
+      const last = CANDLES[CANDLES.length - 1];
+      const yLast = Math.round(yOf(last.close)) + 0.5;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(226,232,240,0.45)';
+      ctx.setLineDash([2, 3]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, yLast);
+      ctx.lineTo(W - padR, yLast);
+      ctx.stroke();
+      ctx.restore();
+
+      // Right price axis
+      ctx.strokeStyle = '#1b2230';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(W - padR + 0.5, 0);
+      ctx.lineTo(W - padR + 0.5, H - padB);
+      ctx.moveTo(0, H - padB + 0.5);
+      ctx.lineTo(W, H - padB + 0.5);
+      ctx.stroke();
+
+      ctx.fillStyle = t.text;
+      ctx.font = '11px "JetBrains Mono", ui-monospace, monospace';
+      ctx.textBaseline = 'middle';
+      for (let p = 26210; p <= 26330; p += 15) {
+        const y = yOf(p);
+        ctx.fillText(p.toFixed(2), W - padR + 7, y);
+      }
+
+      // Last price tag
+      ctx.fillStyle = t.upBody;
+      ctx.fillRect(W - padR + 2, yLast - 9, padR - 4, 18);
+      ctx.fillStyle = t.id === 'A' ? '#f8fafc' : '#0b0e14';
+      ctx.font = '600 11px "JetBrains Mono", ui-monospace, monospace';
+      ctx.fillText(last.close.toFixed(2), W - padR + 7, yLast + 0.5);
+
+      // Bottom time axis
+      const timeLabels = ['11:15', '11:45', '12:15', '12:45', '18:00', '18:15', '18:30', '19:00', '19:30'];
+      ctx.fillStyle = t.text;
+      ctx.font = '11px "JetBrains Mono", ui-monospace, monospace';
+      ctx.textBaseline = 'middle';
+      timeLabels.forEach((lbl, idx) => {
+        const x = padL + (idx / (timeLabels.length - 1)) * (plotW - 40);
+        ctx.fillText(lbl, x, H - padB / 2 + 1);
+      });
+
+      // Top OHLC header
+      ctx.font = '600 12px Inter, -apple-system, sans-serif';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText('NQ · 1m', padL + 4, 14);
+      ctx.font = '11.5px "JetBrains Mono", ui-monospace, monospace';
+      ctx.fillStyle = '#9aa4b2';
+      ctx.fillText(`O ${last.open.toFixed(2)}  H ${last.high.toFixed(2)}  L ${last.low.toFixed(2)}  C ${last.close.toFixed(2)}`, padL + 66, 14);
+    }
+
+    function renderAll() {
+      document.querySelectorAll('canvas[data-theme]').forEach((canvas) => {
+        const t = THEMES.find((x) => x.id === canvas.dataset.theme);
+        if (t) drawChart(canvas, t);
+      });
+    }
+
+    buildPills();
+    buildCards();
+    renderAll();
+    window.addEventListener('resize', renderAll);
+
+    function stepTheme(delta) {
+      scrollAll = false;
+      btnLayout.classList.remove('active');
+      btnLayout.textContent = '☰ Cuộn cả 15';
+      activeIndex = (activeIndex + delta + THEMES.length) % THEMES.length;
+      buildPills();
+      buildCards();
+      renderAll();
+    }
+
+    document.getElementById('prevBtn').addEventListener('click', () => stepTheme(-1));
+    document.getElementById('nextBtn').addEventListener('click', () => stepTheme(1));
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); stepTheme(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); stepTheme(1); }
+    });
+
+    const btnInd = document.getElementById('toggleIndicators');
+    btnInd.addEventListener('click', () => {
+      showIndicators = !showIndicators;
+      btnInd.classList.toggle('active', showIndicators);
+      btnInd.textContent = showIndicators ? '● Indicators: ON' : '○ Indicators: OFF';
+      renderAll();
+    });
+
+    const btnGrid = document.getElementById('toggleGrid');
+    btnGrid.addEventListener('click', () => {
+      showGrid = !showGrid;
+      btnGrid.classList.toggle('active', showGrid);
+      btnGrid.textContent = showGrid ? '● Grid: ON' : '○ Grid: OFF';
+      renderAll();
+    });
+
+    const btnLayout = document.getElementById('toggleLayout');
+    btnLayout.addEventListener('click', () => {
+      scrollAll = !scrollAll;
+      btnLayout.classList.toggle('active', scrollAll);
+      btnLayout.textContent = scrollAll ? '▭ Xem 1 chart full' : '☰ Cuộn cả 15';
+      buildPills();
+      buildCards();
+      renderAll();
+    });
+  </script>
+</body>
+</html>

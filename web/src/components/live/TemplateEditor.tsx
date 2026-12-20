@@ -66,41 +66,41 @@ export function TemplateEditor({ onClose }: Props) {
           aria-label="Template name"
           value={name}
           onChange={(e) => { setName(e.target.value); setDirty(true) }}
-          className="w-full bg-transparent text-lg font-semibold text-ink outline-none focus-visible:ring-1 focus-visible:ring-active"
+          className="field-input w-full font-semibold text-ink"
         />
       }
       status={
         <>
-          <button type="button" className="primary-button h-8" disabled={!dirty} onClick={save}>Save</button>
-          <button type="button" className="secondary-button h-8" onClick={onClose}>Cancel</button>
+          <button type="button" className="primary-button" disabled={!dirty} onClick={save}>Save</button>
+          <button type="button" className="secondary-button" onClick={onClose}>Cancel</button>
         </>
       }
       onClose={onClose}
     >
-      <div className="grid gap-2 p-4">
-        <div className="flex flex-wrap gap-2">
+      <div className="grid gap-3 p-4">
+        {blocks.length === 0 && <h3 className="mt-6 text-center text-ui-title font-semibold text-ink">Add your first block</h3>}
+        <div role="group" aria-label="Add template block" className={`flex flex-wrap gap-2 ${blocks.length === 0 ? 'justify-center pb-6' : ''}`}>
           {(['equity', 'stat', 'image', 'text'] as const).map((kind) => (
-            <button key={kind} type="button" className="tool-button" onClick={() => { setBlocks((prev) => [...prev, newBlock(kind)]); setDirty(true) }}>
-              <Plus size={14} /> Add {kind}
+            <button key={kind} type="button" className="secondary-button whitespace-nowrap" onClick={() => { setBlocks((prev) => [...prev, newBlock(kind)]); setDirty(true) }}>
+              <Plus size={14} /> { { equity: 'Equity curve', stat: 'Statistic', image: 'Image', text: 'Text' }[kind] }
             </button>
           ))}
         </div>
-        {blocks.length === 0 && <p className="py-8 text-center text-ui-body text-muted">No blocks yet — add equity, stat, image or text blocks.</p>}
-        <ul className="space-y-2">
+        <ul className="divide-y divide-line border-y border-line">
           {blocks.map((block, index) => (
-            <li key={block.id} className="flex flex-wrap items-center gap-2 rounded-control border border-line bg-surface-0 p-2">
-              <span className="w-24 shrink-0 text-ui-meta font-semibold uppercase tracking-[0.08em] text-muted">{block.kind}</span>
-              <input className="field-input h-8 min-w-32 flex-1" value={block.label} onChange={(e) => patchBlock(block.id, { label: e.target.value })} aria-label={`${block.kind} label`} />
+            <li key={block.id} className="flex flex-wrap items-center gap-2 bg-surface-1 p-3">
+              <span className="w-20 shrink-0 text-ui-table font-semibold capitalize text-muted">{block.kind}</span>
+              <input className="field-input min-w-32 flex-1" value={block.label} onChange={(e) => patchBlock(block.id, { label: e.target.value })} aria-label={`${block.kind} label`} />
               {block.kind === 'stat' && (
-                <select className="field-input h-8" value={block.metric} onChange={(e) => patchBlock(block.id, { metric: e.target.value as LiveStatMetric })} aria-label="Metric">
+                <select className="field-input" value={block.metric} onChange={(e) => patchBlock(block.id, { metric: e.target.value as LiveStatMetric })} aria-label="Metric">
                   {METRICS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                 </select>
               )}
               {block.kind === 'text' && (
-                <textarea className="field-input h-8 min-w-48 flex-1" value={block.text ?? ''} onChange={(e) => patchBlock(block.id, { text: e.target.value })} aria-label="Text content" />
+                <textarea className="field-input min-h-20 min-w-48 flex-1 py-2 text-ui-journal" value={block.text ?? ''} onChange={(e) => patchBlock(block.id, { text: e.target.value })} aria-label="Text content" />
               )}
-              <button type="button" className="tool-button" onClick={() => moveBlock(index, -1)} aria-label={`Move ${block.label} up`}><ArrowUp size={14} /></button>
-              <button type="button" className="tool-button" onClick={() => moveBlock(index, 1)} aria-label={`Move ${block.label} down`}><ArrowDown size={14} /></button>
+              <button type="button" className="tool-button disabled:opacity-40" disabled={index === 0} onClick={() => moveBlock(index, -1)} aria-label={`Move ${block.label} up`}><ArrowUp size={14} /></button>
+              <button type="button" className="tool-button disabled:opacity-40" disabled={index === blocks.length - 1} onClick={() => moveBlock(index, 1)} aria-label={`Move ${block.label} down`}><ArrowDown size={14} /></button>
               <button type="button" className="tool-button text-loss-bright" onClick={() => { setBlocks((prev) => prev.filter((b) => b.id !== block.id)); setDirty(true) }} aria-label={`Delete ${block.label}`}><Trash2 size={14} /></button>
             </li>
           ))}

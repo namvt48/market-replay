@@ -2,6 +2,9 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LwcAdapter } from './lwc-adapter'
 import type { IndicatorDrawIntent, IndicatorPlotPoint, SymbolMeta } from '../api/types'
 import type { IndicatorRenderResult } from './chart-adapter'
+import { ChartViewController } from './chart-view-controller'
+import { DEFAULT_CHART_PANE_SETTINGS } from './chart-settings-store'
+import { HoverBarStore } from './hover-bar-store'
 
 // A dedicated mock rather than lwc-adapter.test.ts's: that file tracks only
 // its price line and spacer. Here every LineSeries call gets a fresh spy
@@ -21,10 +24,12 @@ const chartMocks = vi.hoisted(() => ({
     options: Record<string, unknown>
     setData: ReturnType<typeof vi.fn>
     update: ReturnType<typeof vi.fn>
+    attachPrimitive: ReturnType<typeof vi.fn>
   }>,
   addSeries: vi.fn(),
   removeSeries: vi.fn(),
   setPaneHeight: vi.fn(),
+  setIndicatorRange: vi.fn(),
 }))
 
 vi.mock('lightweight-charts-drawing', () => ({
@@ -73,19 +78,20 @@ vi.mock('lightweight-charts', () => {
     kind, options,
     setData: vi.fn(), update: vi.fn(), pop: vi.fn(), applyPrimitive: vi.fn(),
   })
-  chartMocks.addSeries.mockImplementation((kind: string, options: Record<string, unknown> = {}) => {
+  chartMocks.addSeries.mockImplementation((kind: string, options: Record<string, unknown> = {}, paneIndex = 0) => {
     const series = makeSeries(kind, options)
     const api = {
       ...series,
       attachPrimitive: vi.fn(),
+      detachPrimitive: vi.fn(),
       applyOptions: vi.fn(),
       coordinateToPrice: (y: number) => y,
       priceToCoordinate: (price: number) => price,
-      getPane: () => panes[Number(chartMocks.addSeries.mock.calls.at(-1)?.[2] ?? 0)] ?? panes[0],
+      getPane: () => panes[paneIndex] ?? panes[0],
       priceScale: () => ({
         applyOptions: vi.fn(), getVisibleRange: () => ({ from: 90, to: 110 }),
         options: () => ({ autoScale: true, invertScale: false, mode: 0 }),
-        setAutoScale: vi.fn(), setVisibleRange: vi.fn(),
+        setAutoScale: vi.fn(), setVisibleRange: chartMocks.setIndicatorRange,
       }),
     }
     chartMocks.series.push(api)
@@ -170,6 +176,14 @@ describe('LwcAdapter.setIndicators', () => {
     expect(series[0].setData).toHaveBeenCalledTimes(1)
     const data = series[0].setData.mock.calls[0][0] as Array<{ time: number; value: number }>
     expect(data.map((point) => point.time)).toEqual([1_700_000_000, 1_700_000_060, 1_700_000_120])
+  })
+
+  it('preserves native fractional stroke widths when changing an existing study', async () => {
+    const adapter = await mount(), points = plots('ema21', 4)
+    for (const width of [1.4, 1.6]) {
+      adapter.setIndicators([result('EMA', points.map(p => ({ ...p, lineWidth: width })))])
+      expect(indicatorSeries().at(-1)?.options.lineWidth).toBe(width)
+    }
   })
 
   it('does nothing at all when a refresh carries the same content in new objects', async () => {
@@ -386,6 +400,42 @@ describe('LwcAdapter.setIndicators', () => {
   })
 })
 describe('indicator pane assignment', () => {
+  it('blanks stale data on rewind without rebuilding resized study panes, but removes them on dismissal', async () => {
+    const host = document.createElement('div'), shell = document.createElement('div')
+    shell.append(host)
+    const adapter = new LwcAdapter()
+    const view = new ChartViewController({ id: 'stack', element: host, adapter, timeframe: '1m',
+      settings: DEFAULT_CHART_PANE_SETTINGS, marketSession: 'eth', hoverStore: new HoverBarStore() })
+    await view.initialize(symbol)
+    const pane = { ...result('rsi', plots('rsi', 4)), onMainPanel: false }
+    const levels = { ...result('levels', [], [ray(1, 100)]), onMainPanel: false }
+    const calendar = { ...result('calendar', [], [ray(2, 0, { tvTopPane: true })]), onMainPanel: false }
+    view.syncIndicators([pane, levels, calendar])
+    const [line, drawHost] = indicatorSeries()
+    const primitive = drawHost.attachPrimitive.mock.calls[0][0]
+    const canvas = shell.querySelector<HTMLCanvasElement>('canvas[aria-label="calendar"]')!
+    canvas.parentElement!.style.height = '83px' // user's calendar separator drag
+
+    view.invalidateIndicatorData()
+    expect(shell.contains(canvas)).toBe(true)
+    expect(line.setData.mock.lastCall?.[0]).toEqual([])
+    expect(primitive.draws).toEqual([])
+    expect(canvas.width).toBe(0)
+    view.syncIndicators([{ ...pane, plots: pane.plots.slice(0, 2) }, levels, calendar])
+    expect(line.setData.mock.lastCall?.[0].map((p: { time: number }) => p.time)).toEqual(pane.plots.slice(0, 2).map(p => p.time))
+    expect(primitive.draws).toEqual(levels.draws)
+    expect(shell.querySelector('canvas')).toBe(canvas)
+    expect(canvas.parentElement!.style.height).toBe('83px')
+    expect(chartMocks.removeSeries).not.toHaveBeenCalled()
+
+    view.invalidateIndicatorData()
+    view.syncIndicators([])
+    expect(shell.contains(canvas)).toBe(false)
+    expect(chartMocks.removeSeries).toHaveBeenCalledWith(line)
+    expect(chartMocks.removeSeries).toHaveBeenCalledWith(drawHost)
+    adapter.destroy()
+  })
+
   it('places sub-panel indicator plots in a separate auto-sized pane', async () => {
     const adapter = await mount()
     adapter.setIndicators([{ ...result('rsi', plots('rsi', 3)), onMainPanel: false }])
@@ -393,7 +443,6 @@ describe('indicator pane assignment', () => {
     expect(series).toHaveLength(1)
     expect(chartMocks.addSeries.mock.calls.at(-1)?.[2]).toBe(2)
     expect(series[0].setData).toHaveBeenCalledOnce()
-    expect(chartMocks.setPaneHeight).toHaveBeenCalledWith(120)
   })
 
   it('recreates the indicator series when its panel assignment changes', async () => {
@@ -406,5 +455,47 @@ describe('indicator pane assignment', () => {
 
     expect(chartMocks.removeSeries).toHaveBeenCalledOnce()
     expect(chartMocks.addSeries.mock.calls.at(-1)?.[2]).toBe(0)
+  })
+
+  it('moves a draw-only overlay with its scale and never leaves a copy on the price pane', async () => {
+    const adapter = await mount()
+    const draw = { id: 1, kind: 'screenText' as const, t0: 0, y0: 0, style: { tvLevels: { rows: [2] } } }
+    const pane = { ...result('levels', [], [draw]), onMainPanel: false, paneHeight: 76, paneRange: { min: 0, max: 4 } }
+    adapter.setIndicators([pane])
+    const host = indicatorSeries()[0]
+    const primitive = host.attachPrimitive.mock.calls[0][0]
+    adapter.setDisplayTimezone({ kind: 'offset', minutes: 330 })
+    expect(primitive.chartTimezone).toBe('+05:30')
+    expect(adapter.indicatorDrawingsPrimitive.chartTimezone).toBe('+05:30')
+    expect(primitive.draws).toEqual([draw])
+    expect(adapter.indicatorDrawingsPrimitive.draws).toEqual([])
+    expect(chartMocks.setIndicatorRange).toHaveBeenCalledWith({ from: 0, to: 4 })
+    const changed = { ...draw, style: { tvLevels: { rows: [3] } } }
+    adapter.setIndicators([{ ...pane, draws: [changed] }])
+    expect(primitive.draws).toEqual([changed])
+    adapter.setIndicators([{ ...pane, onMainPanel: true }])
+    expect(chartMocks.removeSeries).toHaveBeenCalledWith(host)
+    expect(adapter.indicatorDrawingsPrimitive.draws).toEqual([draw])
+  })
+
+  it('leaves session breaks invisible without dropping the first segment of the next session', async () => {
+    const adapter = await mount()
+    const colors = plots('vwap', 4).map(point => ({ ...point, color: '#13af29' }))
+    adapter.setIndicators([result('vwap', colors.slice(0, 2))])
+    adapter.setIndicators([result('vwap', [colors[0], colors[1], { ...colors[2], breakBefore: true }, colors[3]])])
+    expect(indicatorSeries()[0].setData.mock.lastCall?.[0].map((point: {color: string}) => point.color))
+      .toEqual(['#13af29', 'transparent', '#13af29', '#13af29'])
+  })
+
+  it('switches a colorized histogram to separate dots when the plot mode changes', async () => {
+    const adapter = await mount()
+    const hist = plots('series', 2).map((p, i) => ({ ...p, color: i ? 'red' : 'green', kind: 'histogram' as const }))
+    adapter.setIndicators([result('mode', hist)])
+    const bars = chartMocks.series.at(-1)!
+    expect(bars.kind).toBe('HistogramSeries')
+    expect(bars.setData.mock.lastCall?.[0].map((point: {color: string}) => point.color)).toEqual(['green', 'red'])
+    adapter.setIndicators([result('mode', hist.map(point => ({ ...point, kind: 'circle' })))])
+    expect(chartMocks.removeSeries).toHaveBeenCalledWith(bars)
+    expect(indicatorSeries().at(-1)?.options).toMatchObject({ lineVisible: false, pointMarkersVisible: true })
   })
 })

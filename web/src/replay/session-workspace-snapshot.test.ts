@@ -214,6 +214,21 @@ describe('fetchRemoteWorkspaceSnapshot', () => {
     expect(result?.snapshot).toMatchObject({ cursorTs: 300 })
   })
 
+  it('filters stale script IDs at every local and remote workspace boundary', async () => {
+    const kept = { id: 'rsi', scriptId: 'RSI', name: 'RSI', inputs: { period: 12 }, visible: false }
+    const old = { ...snapshot(owner, 300), indicators: [kept, { ...kept, id: 'instance-2', scriptId: 'rsi' }] }
+    const key = 'market-replay:session-workspace-snapshots:v1'
+    localStorage.setItem(key, JSON.stringify({ version: 1, snapshots: { 'replay:session-1': old } }))
+    expect(loadSessionWorkspaceSnapshot(owner)?.indicators).toEqual([kept])
+    api.fetchWorkspaceSnapshot.mockResolvedValue({ revision: 4, capturedAt: old.capturedAt, snapshot: old })
+    expect((await fetchRemoteWorkspaceSnapshot(owner))?.snapshot.indicators).toEqual([kept])
+
+    expect(saveSessionWorkspaceSnapshot(old)).toBe(true)
+    expect(JSON.parse(localStorage.getItem(key)!).snapshots['replay:session-1'].indicators).toEqual([kept])
+    syncWorkspaceSnapshot(old)
+    expect(api.putWorkspaceSnapshot).toHaveBeenCalledWith('replay', 'session-1', { ...old, indicators: [kept] })
+  })
+
   it('returns null when there is no remote snapshot yet', async () => {
     api.fetchWorkspaceSnapshot.mockResolvedValue(null)
     expect(await fetchRemoteWorkspaceSnapshot(owner)).toBeNull()

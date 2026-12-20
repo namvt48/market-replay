@@ -6,6 +6,7 @@ import (
 
 	"market-replay/internal/analytics"
 	"market-replay/internal/bars"
+	"market-replay/internal/model"
 )
 
 // barsMarketData adapts bars.Registry to analytics.MarketData, so the
@@ -13,19 +14,34 @@ import (
 // locking.
 type barsMarketData struct {
 	registry *bars.Registry
+	session  model.Session
 }
 
-// withDataset uses the source timeframe when it exists. Replay sessions can
-// also use client-side aggregate timeframes (5m, 1h, ...), while the server
-// stores raw analytics data at 1m. Falling back to that finer dataset keeps
-// intrabar simulations accurate instead of treating every aggregated-source
-// trade as uncovered market data.
+// Use the same raw feed as replay. A 1m candle is not a substitute for an
+// elapsed 5s bar: its high and low may still be in the future.
 func (m *barsMarketData) withDataset(symbol, timeframe string, fn func(f *bars.BarFile, cal *bars.Calendar, tag string) error) error {
-	err := m.registry.WithDataset(symbol, timeframe, fn)
+	if m.session.Kind != model.SessionKindLive {
+		err := m.registry.WithDataset(symbol, "5s", fn)
+		if !errors.Is(err, bars.ErrUnknownSymbolTF) {
+			return err
+		}
+	}
+	err := m.registry.WithDataset(symbol, "1m", fn)
 	if !errors.Is(err, bars.ErrUnknownSymbolTF) || timeframe == "1m" {
 		return err
 	}
-	return m.registry.WithDataset(symbol, "1m", fn)
+	return m.registry.WithDataset(symbol, timeframe, fn)
+}
+
+func (m *barsMarketData) window(f *bars.BarFile, w analytics.TimeWindow) bars.Window {
+	if m.session.Kind == model.SessionKindReplay || m.session.Kind == model.SessionKindEval {
+		w.ToTs = min(w.ToTs, m.session.CursorTs)
+	}
+	if w.FromTs > w.ToTs {
+		return bars.Window{}
+	}
+	win, _ := f.RangeWindow(w.FromTs, w.ToTs, f.Count())
+	return win
 }
 
 func (m *barsMarketData) TickValueCents(symbol string) (float64, bool) {
@@ -46,7 +62,7 @@ func (m *barsMarketData) ForwardExtremesBatch(symbol, timeframe string, windows 
 	out := make([]analytics.ForwardExtreme, len(windows))
 	_ = m.withDataset(symbol, timeframe, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
 		for i, w := range windows {
-			win, _ := f.RangeWindow(w.FromTs, w.ToTs, f.Count())
+			win := m.window(f, w)
 			if win.Len() == 0 {
 				continue
 			}
@@ -76,7 +92,7 @@ func (m *barsMarketData) PriceBarsBatch(symbol, timeframe string, windows []anal
 	out := make([]analytics.PriceWindow, len(windows))
 	_ = m.withDataset(symbol, timeframe, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
 		for i, w := range windows {
-			win, _ := f.RangeWindow(w.FromTs, w.ToTs, f.Count())
+			win := m.window(f, w)
 			if win.Len() == 0 {
 				continue
 			}
@@ -84,6 +100,7 @@ func (m *barsMarketData) PriceBarsBatch(symbol, timeframe string, windows []anal
 			for j := win.From; j < win.To; j++ {
 				priceBars = append(priceBars, analytics.PriceBar{
 					Ts:        f.TsAt(j),
+					OpenTicks: int64(f.OpenAt(j)), HasOpen: true,
 					HighTicks: int64(f.HighAt(j)),
 					LowTicks:  int64(f.LowAt(j)),
 				})

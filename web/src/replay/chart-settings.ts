@@ -4,6 +4,7 @@ const hexColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i)
 
 export const chartAppearanceSchema = z.object({
   chartType: z.enum(['candles', 'line']).default('candles'),
+  lineColor: hexColorSchema.default('#089981'),
   upColor: hexColorSchema,
   downColor: hexColorSchema,
   wickUpColor: hexColorSchema,
@@ -23,6 +24,7 @@ export type ChartAppearanceSettings = z.infer<typeof chartAppearanceSchema>
 
 export const DEFAULT_CHART_APPEARANCE: ChartAppearanceSettings = {
   chartType: 'candles',
+  lineColor: '#089981',
   upColor: '#089981',
   downColor: '#f23645',
   wickUpColor: '#089981',
@@ -30,10 +32,10 @@ export const DEFAULT_CHART_APPEARANCE: ChartAppearanceSettings = {
   borderUpColor: '#089981',
   borderDownColor: '#f23645',
   borderVisible: false,
-  backgroundColor: '#131722',
+  backgroundColor: '#101318',
   textColor: '#a3a6af',
   showGrid: true,
-  verticalGridColor: '#2a2e39',
+  verticalGridColor: '#202532',
   horizontalGridColor: '#2a2e39',
   showVolume: true,
 }

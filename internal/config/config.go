@@ -17,20 +17,16 @@ import (
 )
 
 // Limits mirrors config.yaml's limits: section. A zero field means "not
-// set" — each consuming package (httpapi.ApplyLimits, indicators.ApplyLimits,
-// econ.ApplyLimits) keeps its own hardcoded default in that case, so a
-// config.yaml overriding one value never zeroes out the rest.
+// set" — httpapi.ApplyLimits and econ.ApplyLimits keep their defaults in
+// that case, so overriding one value never zeroes out the rest.
 type Limits struct {
 	GzipMinBytes                  int `yaml:"gzip_min_bytes"`
 	PreferencePayloadBytes        int `yaml:"preference_payload_bytes"`
-	IndicatorRunPayloadBytes      int `yaml:"indicator_run_payload_bytes"`
 	DrawingTemplatePayloadBytes   int `yaml:"drawing_template_payload_bytes"`
 	WorkspaceSnapshotPayloadBytes int `yaml:"workspace_snapshot_payload_bytes"`
 	SimulationPayloadBytes        int `yaml:"simulation_payload_bytes"`
 	EconLineBytes                 int `yaml:"econ_line_bytes"`
 	MaxJournalTrades              int `yaml:"max_journal_trades"`
-	IndicatorCacheSize            int `yaml:"indicator_cache_size"`
-	IndicatorRunTimeoutSeconds    int `yaml:"indicator_run_timeout_seconds"`
 }
 
 // Config is validated once at startup so a missing/invalid setting fails

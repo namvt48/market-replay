@@ -1,0 +1,15 @@
+@media (min-width:640px) {
+  .mr-window { resize:both; min-width:min(24rem,94vw); min-height:min(12rem,86vh); max-width:calc(100vw - 1rem); max-height:calc(100dvh - 1rem) }
+  .mr-window > header { cursor:move; user-select:none; touch-action:none }
+  .mr-window.mr-placed { position:fixed; margin:0; inset:auto }
+}
+.mr-hint { position:fixed; z-index:10000; pointer-events:none; max-width:min(24rem,90vw); padding:.32rem .6rem; color:var(--color-ink); background:var(--color-surface-2); border:1px solid var(--color-line-strong); box-shadow:var(--shadow-overlay); border-radius:var(--radius-control); font:500 var(--text-ui-meta)/1.5 var(--font-sans); overflow-wrap:anywhere }
+:where([class*="overflow"], .lab-scroll, .lab-table, .station-body):is(:hover,:focus-within) { scrollbar-color:var(--color-muted) var(--color-surface-1) }
+.lab-trail { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; font-size:var(--text-ui-meta); color:var(--color-muted); overflow-wrap:anywhere }
+.lab-trail > :last-child {color:var(--color-ink)}
+mark {background:var(--ui-selection);color:var(--color-active-bright)}
+html:lang(vi) .desk-nav nav { overflow-x:auto; min-width:0 }
+html:lang(vi) .station-choices label {flex-wrap:wrap;gap:.3rem}
+html:lang(vi) .station-presets button {flex-wrap:wrap}
+html:lang(vi) .station-presets button kbd {white-space:nowrap}
+html:lang(vi) .lab-tool-item button {white-space:normal;overflow-wrap:anywhere}

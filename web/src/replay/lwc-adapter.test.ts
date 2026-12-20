@@ -107,9 +107,10 @@ const chartMocks = vi.hoisted(() => {
     volumeUpdate: vi.fn(),
     candles: null as object | null,
     linePrice: null as object | null,
-    crosshairHandler: null as ((params: { time?: number; point?: { x: number; y: number } | null; seriesData: Map<object, unknown> }) => void) | null,
+    crosshairHandler: null as ((params: { time?: number; paneIndex?: number; point?: { x: number; y: number } | null; seriesData: Map<object, unknown> }) => void) | null,
     logicalRangeHandler: null as ((range: { from: number; to: number } | null) => void) | null,
     timeRangeHandler: null as ((range: { from: number; to: number } | null) => void) | null,
+    getVisibleLogicalRange: vi.fn(() => ({ from: 10, to: 20 })),
     setVisibleLogicalRange: vi.fn(),
     setVisibleRange: vi.fn(),
     timeScaleApplyOptions: vi.fn(),
@@ -136,7 +137,7 @@ vi.mock('lightweight-charts', () => {
     coordinateToTime: (x: number) => Math.round(x),
     coordinateToLogical: (x: number) => x,
     getVisibleRange: () => ({ from: 0, to: 100 }),
-    getVisibleLogicalRange: () => ({ from: 10, to: 20 }),
+    getVisibleLogicalRange: chartMocks.getVisibleLogicalRange,
     fitContent: chartMocks.fitContent,
     setVisibleLogicalRange: chartMocks.setVisibleLogicalRange,
     setVisibleRange: chartMocks.setVisibleRange,
@@ -291,6 +292,49 @@ describe('LwcAdapter lifecycle', () => {
     expect(container.querySelector('.chart-cursor-indicator')).toBeNull()
   })
 
+  it('switches cursor to ns-resize or ew-resize while dragging price or time axis and hides dot indicator over axes', async () => {
+    const container = document.createElement('div')
+    container.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 400, width: 600, height: 400, toJSON: () => ({}) })
+    const adapter = new LwcAdapter()
+    await adapter.init(container, symbol, '1m')
+
+    const priceAxisCell = document.createElement('div')
+    priceAxisCell.style.cursor = 'ns-resize'
+    const priceCanvas = document.createElement('canvas')
+    priceAxisCell.append(priceCanvas)
+
+    const timeAxisCell = document.createElement('td')
+    timeAxisCell.style.cursor = 'ew-resize'
+    const timeCanvas = document.createElement('canvas')
+    timeAxisCell.append(timeCanvas)
+
+    container.append(priceAxisCell, timeAxisCell)
+
+    adapter.setCursorMode('dot')
+    container.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 120, clientY: 90 }))
+    expect(container.querySelector('.chart-cursor-indicator')).not.toBeNull()
+
+    priceCanvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 570, clientY: 90 }))
+    expect(container.querySelector('.chart-cursor-indicator')).toBeNull()
+
+    priceCanvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 11, clientX: 570, clientY: 90 }))
+    expect(container).toHaveClass('chart-axis-dragging-price')
+    expect(container.style.cursor).toBe('ns-resize')
+
+    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 11 }))
+    expect(container).not.toHaveClass('chart-axis-dragging-price')
+    expect(container.style.cursor).toBe('none')
+
+    adapter.setCursorMode('cross')
+    timeCanvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 12, clientX: 250, clientY: 385 }))
+    expect(container).toHaveClass('chart-axis-dragging-time')
+    expect(container.style.cursor).toBe('ew-resize')
+
+    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 12 }))
+    expect(container).not.toHaveClass('chart-axis-dragging-time')
+    expect(container.style.cursor).toBe('crosshair')
+  })
+
   it('erases the drawing under the pointer without selecting or dragging it', async () => {
     const container = document.createElement('div')
     container.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 400, width: 600, height: 400, toJSON: () => ({}) })
@@ -399,7 +443,9 @@ describe('LwcAdapter lifecycle', () => {
     adapter.setHistory([
       { time: 0, open: 1, high: 2, low: 0, close: 1, volume: 1 },
       { time: 60, open: 1, high: 2, low: 0, close: 1, volume: 1 },
-    ])
+    ], { timeframe: '15s' })
+    expect(chartMocks.chartApplyOptions).not.toHaveBeenCalledWith(expect.objectContaining({ timeScale: expect.objectContaining({ secondsVisible: false }) }))
+    adapter.setHistory([], { timeframe: '1m' })
     expect(chartMocks.chartApplyOptions).toHaveBeenCalledWith(expect.objectContaining({ timeScale: expect.objectContaining({ secondsVisible: false }) }))
     adapter.destroy()
   })
@@ -1452,6 +1498,7 @@ describe('LwcAdapter drawing preview', () => {
     const createdSeries = chartMocks.addSeries.mock.calls.length
     const hiddenAppearance = {
       chartType: 'candles',
+      lineColor: '#111111',
       upColor: '#111111', downColor: '#222222', wickUpColor: '#333333', wickDownColor: '#444444',
       borderUpColor: '#555555', borderDownColor: '#666666', borderVisible: true,
       backgroundColor: '#777777', textColor: '#aaaaaa', showGrid: false, verticalGridColor: '#888888', horizontalGridColor: '#999999', showVolume: false,
@@ -1670,6 +1717,25 @@ describe('LwcAdapter drawing preview', () => {
     now.mockRestore()
   })
 
+  it('pages a stationary zoom across multiple left edges within one throttle window', async () => {
+    const adapter = new LwcAdapter()
+    await adapter.init(document.createElement('div'), symbol, '1m')
+    const demand = vi.fn()
+    adapter.onViewportDemand(demand)
+    const bars = Array.from({ length: 600 }, (_, i) => ({ time: i * 60, open: 1, high: 2, low: 0, close: 1, volume: 1 }))
+    adapter.setHistory(bars.slice(400))
+    await Promise.resolve()
+    chartMocks.logicalRangeHandler?.({ from: 120, to: 199 })
+    chartMocks.logicalRangeHandler?.({ from: -260, to: 199 })
+    expect(demand).toHaveBeenLastCalledWith({ direction: 'before', anchorTs: 400 * 60 })
+
+    chartMocks.getVisibleLogicalRange.mockReturnValueOnce({ from: -260, to: 199 })
+    adapter.setHistory(bars.slice(200), { preserveViewport: true })
+    chartMocks.getVisibleLogicalRange.mockReturnValueOnce({ from: -60, to: 399 })
+    await vi.waitFor(() => expect(demand).toHaveBeenLastCalledWith({ direction: 'before', anchorTs: 200 * 60 }))
+    adapter.destroy()
+  })
+
   it('does not let a timeframe reset throttle the first real pan at the history edge', async () => {
     const now = vi.spyOn(performance, 'now').mockReturnValue(100)
     const adapter = new LwcAdapter()
@@ -1718,10 +1784,41 @@ describe('LwcAdapter drawing preview', () => {
     handler?.({ time: 60, seriesData: new Map([[chartMocks.candles ?? {}, { open: 100, high: 104, low: 98, close: 103 }]]) })
     if (frame) (frame as FrameRequestCallback)(0)
     expect(store.getSnapshot()).toMatchObject({ time: 60, high: 104, hovered: true })
+    const onSync = vi.fn()
+    adapter.onCrosshairSync(onSync)
+    await Promise.resolve() // Real pointer input arrives after the history-reset sync guard clears.
+    handler?.({ paneIndex: 1, time: 60, point: { x: 20, y: 12 }, seriesData: new Map() })
+    expect(onSync).toHaveBeenLastCalledWith({ time: 60, price: 101 })
+    if (frame) (frame as FrameRequestCallback)(1)
+    expect(store.getSnapshot()).toMatchObject({ time: 60, close: 101, hovered: true })
+
+    adapter.setCrosshairSync(null)
+    if (frame) (frame as FrameRequestCallback)(2)
+    expect(store.getSnapshot()?.hovered).toBe(false)
+    adapter.setCrosshairSync({ time: 60, price: 101 })
+    if (frame) (frame as FrameRequestCallback)(3)
+    expect(store.getSnapshot()).toMatchObject({ time: 60, close: 101, hovered: true })
 
     handler?.({ seriesData: new Map() })
     if (frame) (frame as FrameRequestCallback)(1)
     expect(store.getSnapshot()).toMatchObject({ time: 60, close: 101, hovered: false })
+
+    // Replay can advance or rewind between the crosshair callback and the next paint.
+    const next = { time: 120, open: 101, high: 115, low: 101, close: 115, volume: 8 }
+    handler?.({ time: 60, seriesData: new Map() })
+    adapter.pushBar(next)
+    if (frame) (frame as FrameRequestCallback)(4)
+    expect(store.getSnapshot()).toMatchObject({ time: 60, hovered: true })
+    handler?.({ time: 120, seriesData: new Map() })
+    adapter.truncateTo(60)
+    if (frame) (frame as FrameRequestCallback)(5)
+    expect(store.getSnapshot()).toMatchObject({ time: 60, close: 101, hovered: false })
+
+    handler?.({ time: 60, seriesData: new Map() })
+    adapter.setSymbol({ ...symbol, symbol: 'NQ' })
+    adapter.setHistory([{ time: 60, open: 27418, high: 27422, low: 27417, close: 27420, volume: 8 }])
+    if (frame) (frame as FrameRequestCallback)(6)
+    expect(store.getSnapshot()).toMatchObject({ time: 60, close: 27420, hovered: false })
   })
 
   it('publishes and applies canonical crosshair and viewport synchronization', async () => {

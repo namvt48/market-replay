@@ -59,11 +59,11 @@ export function ChartPanel() {
 
   return (
     <section id="chart-workspace" className="relative min-h-[300px] min-w-0 flex-1 overflow-hidden bg-chart" aria-label="Market chart">
-      <div data-chart-host="primary" tabIndex={0} aria-label="Primary interactive market chart" className="absolute inset-0 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-active" />
-      <div className="pointer-events-none absolute left-14 right-12 top-2 z-20 flex min-w-0 items-start">
-        <OhlcLegend store={hoverStore} precision={replay.priceDecimals} textColor={settings.appearance.textColor} />
+      <div data-chart-host="primary" tabIndex={0} aria-label="Primary interactive market chart" style={{ marginTop: 'var(--calendar-pane-height, 0px)' }} className="absolute inset-0 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-active" />
+      <div style={{ marginTop: 'var(--calendar-pane-height, 0px)' }} className="pointer-events-none absolute left-14 right-12 top-2 z-20 flex min-w-0 items-start">
+        <OhlcLegend timezone={settings.timezone} store={hoverStore} precision={replay.priceDecimals} textColor={settings.appearance.textColor} />
       </div>
-      <button type="button" onClick={() => setSettingsOpen(true)} className="tool-button absolute right-2 top-2 z-30 border border-line bg-surface-1/95" aria-label="Chart settings" title="Chart settings"><Settings size={16} strokeWidth={1.75} /></button>
+      <button type="button" onClick={() => setSettingsOpen(true)} style={{ marginTop: 'var(--calendar-pane-height, 0px)' }} className="tool-button absolute right-2 top-2 z-30 border border-line bg-surface-1/95" aria-label="Chart settings" title="Chart settings"><Settings size={16} strokeWidth={1.75} /></button>
       {replay.status === 'loading' || replay.status === 'idle' ? (
         <div className="absolute inset-0 z-30 grid place-items-center bg-chart/90 text-ui-title text-muted">
           <div className="flex items-center gap-2"><LoaderCircle className="animate-spin text-active-bright" size={18} /> Loading local market data…</div>

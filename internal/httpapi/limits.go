@@ -3,12 +3,11 @@ package httpapi
 // Limits collects every request-size and journal cap this package enforces,
 // sourced from config.yaml's limits: section (internal/config) by
 // cmd/server. Each field mirrors one of this package's own tunable vars —
-// see compression.go, preferences.go, indicators.go, drawing_templates.go,
+// see compression.go, preferences.go, drawing_templates.go,
 // workspace_snapshots.go, and sessions.go for where each is actually used.
 type Limits struct {
 	GzipMinBytes                  int
 	PreferencePayloadBytes        int
-	IndicatorRunPayloadBytes      int
 	DrawingTemplatePayloadBytes   int
 	WorkspaceSnapshotPayloadBytes int
 	SimulationPayloadBytes        int
@@ -26,9 +25,6 @@ func ApplyLimits(l Limits) {
 	}
 	if l.PreferencePayloadBytes > 0 {
 		maxPreferencePayload = l.PreferencePayloadBytes
-	}
-	if l.IndicatorRunPayloadBytes > 0 {
-		maxIndicatorRunPayload = l.IndicatorRunPayloadBytes
 	}
 	if l.DrawingTemplatePayloadBytes > 0 {
 		maxDrawingTemplatePayload = l.DrawingTemplatePayloadBytes

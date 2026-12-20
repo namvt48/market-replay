@@ -32,11 +32,11 @@ var (
 // it from config.yaml's limits.gzip_min_bytes at startup.
 var minGzipSize = 1 << 10
 
-// poolForResponse routes the hot chart-bars JSON endpoint and binary RBR1
+// poolForResponse routes large journal and chart responses and binary RBR1
 // frames to BestSpeed. Unknown/absent types keep the text level: guessing
 // "fast" for real frontend assets would cost bandwidth on every load.
 func poolForResponse(path, contentType string) *sync.Pool {
-	if path == "/api/v1/chart-bars/at" || strings.HasPrefix(contentType, bars.ContentType) {
+	if path == "/api/v1/chart-bars/at" || (strings.HasPrefix(path, "/api/v1/sessions/") && strings.HasSuffix(path, "/trades")) || strings.HasPrefix(contentType, bars.ContentType) {
 		return &gzipBinaryPool
 	}
 	return &gzipTextPool

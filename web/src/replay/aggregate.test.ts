@@ -23,6 +23,19 @@ describe('aggregateRange', () => {
     expect(result[0]).toMatchObject({ time: 0, open: 100, high: 102, low: 99, close: 101.5, volume: 30 })
     expect(result[1]).toMatchObject({ time: 300, open: 101.5, close: 102, volume: 30 })
   })
+  it.each([
+    ['eth', '2026-08-10T22:00:00Z', '2026-08-12T22:00:00Z'],
+    ['rth', '2026-08-11T13:30:00Z', '2026-08-13T13:30:00Z'],
+  ] as const)('groups 2d bars by session dates in %s, independent of the first loaded day', (session, start, next) => {
+    const raw = bars.map((bar, i) => ({ ...bar, ts: Date.UTC(2026, 7, 11 + i, 14) / 1000 }))
+    const grouped = aggregateRange(raw, '2d', symbol, symbol.tickSize, session)
+    expect(grouped).toMatchObject([
+      { time: Date.parse(start) / 1000, open: 100, high: 102, low: 99, close: 101.5, volume: 30 },
+      { time: Date.parse(next) / 1000, close: 102, volume: 30 },
+    ])
+    expect(aggregateRange(raw.slice(1), '2d', symbol, symbol.tickSize, session)[0]?.time).toBe(grouped[0].time)
+  })
+
 
   it('aggregates a custom intraday resolution', () => {
     const result = aggregateRange(bars, '2m', symbol, symbol.tickSize)

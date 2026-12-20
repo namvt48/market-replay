@@ -56,11 +56,15 @@ func (s *Server) handleSimulationStopLoss(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if dynamicCosts(sess.Config) {
+		http.Error(w, "This simulation requires fixed execution costs; it cannot reprice delayed or variable fills.", http.StatusUnprocessableEntity)
+		return
+	}
 	result, err := analytics.BuildStopLossSimulation(r.Context(), analytics.StopLossRequest{
 		Trades:              trades,
 		Timeframe:           sess.Tf,
 		InitialBalanceCents: analytics.ResolveInitialBalanceCents(sess, trades),
-		MarketData:          &barsMarketData{registry: s.Registry},
+		MarketData:          &barsMarketData{registry: s.Registry, session: sess},
 		ReductionsPercent:   reductions,
 	})
 	if err != nil {

@@ -79,6 +79,9 @@ func (s *Store) UpdateSession(ctx context.Context, id string, patch model.Sessio
 		return fmt.Errorf("sqlite: update session %s: begin tx: %w", id, err)
 	}
 	defer tx.Rollback()
+	if err := rejectChallengeMutation(ctx, tx, id); err != nil {
+		return err
+	}
 
 	row := tx.QueryRowContext(ctx, `
 		SELECT id, name, symbol, tf, start_ts, cursor_ts, equity_cents, status, kind, initial_balance_cents, config_json, created_at, updated_at
@@ -92,6 +95,11 @@ func (s *Store) UpdateSession(ctx context.Context, id string, patch model.Sessio
 		return fmt.Errorf("sqlite: update session %s: read: %w", id, err)
 	}
 
+	if current.Status == model.SessionStopped && (patch.Status != nil || patch.Config != nil || patch.EquityCents != nil || patch.CursorTs != nil || patch.JournalAppend != nil) {
+		if err := rejectFinishedSample(ctx, tx, id); err != nil {
+			return err
+		}
+	}
 	previousCursor := current.CursorTs
 	if patch.Name != nil {
 		current.Name = *patch.Name
@@ -107,6 +115,22 @@ func (s *Store) UpdateSession(ctx context.Context, id string, patch model.Sessio
 	}
 	if patch.Config != nil {
 		current.Config = *patch.Config
+	}
+	if current.Kind == model.SessionKindReplay {
+		if err := checkBranchBoundary(ctx, tx, id, current.CursorTs); err != nil {
+			return err
+		}
+		if err := checkStudyCheckpoint(ctx, tx, id, current.Status, current.Config); err != nil {
+			return err
+		}
+	}
+	if patch.JournalAppend != nil {
+		if current.Kind == model.SessionKindLive || current.CursorTs < previousCursor {
+			return storage.ErrJournalConflict
+		}
+		if err := appendJournal(ctx, tx, id, *patch.JournalAppend, current.CursorTs); err != nil {
+			return err
+		}
 	}
 	current.UpdatedAt = time.Now().Unix()
 
@@ -129,6 +153,17 @@ func (s *Store) UpdateSession(ctx context.Context, id string, patch model.Sessio
 	`, current.Name, current.CursorTs, current.EquityCents, current.Status, string(current.Config), current.UpdatedAt, id); err != nil {
 		return fmt.Errorf("sqlite: update session %s: %w", id, err)
 	}
+	// The cursor trigger created or advanced this row. A round trip within
+	// one checkpoint interval is invisible to OLD.cursor_ts and NEW.cursor_ts.
+	if ts := patch.RewindFromTs; ts != nil {
+		if current.Kind != model.SessionKindReplay || patch.CursorTs == nil {
+			return storage.ErrJournalConflict
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE replay_observation SET furthest=max(furthest,?), rewound=1
+			WHERE session_id=? AND (rewound=0 OR furthest<?)`, *ts, id, *ts); err != nil {
+			return fmt.Errorf("sqlite: record replay rewind: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("sqlite: update session %s: commit: %w", id, err)
 	}
@@ -138,7 +173,7 @@ func (s *Store) UpdateSession(ctx context.Context, id string, patch model.Sessio
 // DeleteSession archives one replay session. Its journal and private drawings
 // remain intact so settings can restore the session in place.
 func (s *Store) DeleteSession(ctx context.Context, id string) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE sessions SET deleted_at = unixepoch(), status = ?, updated_at = unixepoch() WHERE id = ? AND deleted_at IS NULL`, model.SessionStopped, id)
+	result, err := s.db.ExecContext(ctx, `UPDATE sessions SET deleted_at = unixepoch(), status = ?, updated_at = unixepoch() WHERE id = ? AND deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM replay_branches WHERE parent_id=sessions.id) AND NOT EXISTS(SELECT 1 FROM challenge_days WHERE session_id=sessions.id) AND NOT EXISTS(SELECT 1 FROM journal_records j WHERE j.kind='research' AND j.key='session-'||sessions.id)`, model.SessionStopped, id)
 	if err != nil {
 		return fmt.Errorf("sqlite: archive session %s: %w", id, err)
 	}
@@ -164,6 +199,9 @@ func (s *Store) PermanentlyDeleteSession(ctx context.Context, id string) error {
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM trades WHERE session_id = ?`, id); err != nil {
 		return fmt.Errorf("sqlite: delete session %s trades: %w", id, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM journal_images WHERE session_id = ?`, id); err != nil {
+		return fmt.Errorf("sqlite: delete archived session images: %w", err)
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ? AND deleted_at IS NOT NULL`, id)
 	if err != nil {
@@ -216,7 +254,13 @@ func (s *Store) DeleteEmptySessions(ctx context.Context) (int64, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id FROM sessions
 		WHERE deleted_at IS NULL AND status <> ? AND cursor_ts = start_ts
+        AND NOT EXISTS(SELECT 1 FROM replay_branches WHERE session_id=sessions.id OR parent_id=sessions.id)
+        AND NOT EXISTS(SELECT 1 FROM challenge_days WHERE session_id=sessions.id)
 		AND NOT EXISTS (SELECT 1 FROM trades WHERE trades.session_id = sessions.id)
+        AND NOT EXISTS (SELECT 1 FROM journal_records WHERE kind='research' AND json_extract(payload,'$.sessionId')=sessions.id)
+        AND NOT EXISTS (SELECT 1 FROM journal_revisions WHERE session_id=sessions.id)
+        AND NOT EXISTS (SELECT 1 FROM journal_images WHERE session_id=sessions.id)
+		AND NOT EXISTS (SELECT 1 FROM replay_observation WHERE session_id=sessions.id AND rewound)
 		AND NOT EXISTS (SELECT 1 FROM drawings WHERE drawings.bucket = 'session:' || sessions.id AND drawings.deleted = 0)
 	`, model.SessionActive)
 	if err != nil {
@@ -266,7 +310,7 @@ func (s *Store) GetSession(ctx context.Context, id string) (model.Session, error
 func (s *Store) ListSessions(ctx context.Context) ([]model.Session, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, symbol, tf, start_ts, cursor_ts, equity_cents, status, kind, initial_balance_cents, config_json, created_at, updated_at
-		FROM sessions WHERE deleted_at IS NULL ORDER BY created_at DESC
+		FROM sessions WHERE deleted_at IS NULL AND id NOT IN (SELECT session_id FROM replay_branches) AND id NOT IN (SELECT session_id FROM challenge_days WHERE session_id IS NOT NULL) ORDER BY created_at DESC
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list sessions: %w", err)
@@ -317,11 +361,17 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanSession(row rowScanner) (model.Session, error) {
+func scanSession(row rowScanner, extra ...any) (model.Session, error) {
 	var sess model.Session
 	var configJSON string
 	var initialBalanceCents sql.NullInt64
-	if err := row.Scan(&sess.ID, &sess.Name, &sess.Symbol, &sess.Tf, &sess.StartTs, &sess.CursorTs, &sess.EquityCents, &sess.Status, &sess.Kind, &initialBalanceCents, &configJSON, &sess.CreatedAt, &sess.UpdatedAt); err != nil {
+	fields := make([]any, 0, 13+len(extra))
+	fields = append(fields,
+		&sess.ID, &sess.Name, &sess.Symbol, &sess.Tf, &sess.StartTs, &sess.CursorTs,
+		&sess.EquityCents, &sess.Status, &sess.Kind, &initialBalanceCents,
+		&configJSON, &sess.CreatedAt, &sess.UpdatedAt,
+	)
+	if err := row.Scan(append(fields, extra...)...); err != nil {
 		return model.Session{}, err
 	}
 	if initialBalanceCents.Valid {

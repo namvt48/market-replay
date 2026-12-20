@@ -1,8 +1,7 @@
 import { z } from 'zod'
 import type { IndicatorDescriptor, IndicatorInputDescriptor, IndicatorInputValue } from '../api/types'
 import { preferenceStorage, type PreferenceStorage } from '../store/preference-sync'
-
-export const INDICATOR_INPUT_SETTINGS_STORAGE_KEY = 'market-replay:indicator-settings:v1'
+import { cleanIndicatorSettings, INDICATOR_INPUT_SETTINGS_STORAGE_KEY, isRetiredIndicatorScript } from './retired-indicators'
 
 const colorSchema = z.object({
   r: z.number().int().min(0).max(255),
@@ -19,12 +18,37 @@ const settingsSchema = z.object({
 
 type IndicatorInputSettings = z.infer<typeof settingsSchema>['indicators']
 
+type Inputs = Record<string, IndicatorInputValue>
+
+// Giá trị dành riêng cho giao diện, không truyền vào calculator hay khóa cache của worker.
+export const textSizeField = {
+  key: 'mrTextSizePct', label: 'Font size (%)', kind: 'int', default: 100, min: 60, max: 200,
+} as const satisfies IndicatorInputDescriptor
+
+export function textSizePercent(inputs: Inputs): number {
+  const value = inputs[textSizeField.key]
+  return typeof value === 'number' && validInputValue(textSizeField, value) ? value : textSizeField.default
+}
+
+export function calculationInputs(inputs: Inputs): Inputs {
+  if (!(textSizeField.key in inputs)) return inputs
+  const { [textSizeField.key]: _size, ...parameters } = inputs
+  return parameters
+}
+
+export function onlyTextSizeChanged(before: Inputs, after: Inputs): boolean {
+  if (textSizePercent(before) === textSizePercent(after)) return false
+  for (const key in before) if (key !== textSizeField.key && before[key] !== after[key]) return false
+  for (const key in after) if (key !== textSizeField.key && !(key in before)) return false
+  return true
+}
+
 function readSettings(storage: Pick<PreferenceStorage, 'getItem'>): IndicatorInputSettings {
   try {
     const raw = storage.getItem(INDICATOR_INPUT_SETTINGS_STORAGE_KEY)
     if (!raw) return {}
     const candidate: unknown = JSON.parse(raw)
-    const parsed = settingsSchema.safeParse(candidate)
+    const parsed = settingsSchema.safeParse(cleanIndicatorSettings(candidate))
     return parsed.success ? parsed.data.indicators : {}
   } catch {
     return {}
@@ -57,10 +81,13 @@ export function mergeIndicatorInputs(
   descriptor: IndicatorDescriptor,
   saved: Record<string, IndicatorInputValue>,
 ): Record<string, IndicatorInputValue> {
-  return Object.fromEntries(descriptor.inputs.map((input) => {
+  const inputs: Inputs = Object.fromEntries(descriptor.inputs.map((input) => {
     const value = saved[input.key]
     return [input.key, validInputValue(input, value) ? value : input.default]
   }))
+  const size = textSizePercent(saved)
+  if (size !== textSizeField.default) inputs[textSizeField.key] = size
+  return inputs
 }
 
 export function saveIndicatorInputs(
@@ -68,6 +95,7 @@ export function saveIndicatorInputs(
   inputs: Record<string, IndicatorInputValue>,
   storage: Pick<PreferenceStorage, 'getItem' | 'setItem'> = preferenceStorage,
 ): void {
+  if (isRetiredIndicatorScript(scriptId)) return
   const parsed = inputsSchema.safeParse(inputs)
   if (!parsed.success) return
   const settings = readSettings(storage)

@@ -4,9 +4,8 @@ import { replayEngine, type ReplaySnapshot } from './replay-engine'
 /**
  * Subscribes to the whole engine snapshot. Every emit re-renders the
  * caller, so prefer useReplaySelector unless a component genuinely reads
- * most of the snapshot: while replay is playing the engine emits ~10x a
- * second, and `cursorTs`/`fill`/`lastBar`/`stats` change on every one of
- * them whether or not the caller looks at them.
+ * most of the snapshot: cursor commits notify every subscriber, even when
+ * the caller does not use cursorTs, fill, lastBar or stats.
  */
 export function useReplaySnapshot(): ReplaySnapshot {
   return useSyncExternalStore(replayEngine.subscribe, replayEngine.getSnapshot, replayEngine.getSnapshot)
@@ -35,7 +34,7 @@ function isEquivalentSelection(previous: unknown, next: unknown): boolean {
  * The engine replaces its snapshot object on every mutation, so a plain
  * whole-snapshot subscription re-renders every consumer at emit rate — which
  * is how the entire workspace tree (top bar, chart tiles, drawing toolbar,
- * sidebar) ended up re-rendering ~10x/s during replay.
+ * sidebar) ended up re-rendering on every replay tick.
  *
  * `selector` must be pure; it may be an inline arrow, since it is read
  * through a ref rather than used as a subscription key.

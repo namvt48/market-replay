@@ -11,16 +11,17 @@ function memoryStorage(initial: string | null = null): Storage {
 
 describe('timeframe preferences', () => {
   it('recovers defaults from corrupt persisted state', () => {
-    expect(loadTimeframePreferences(memoryStorage('{bad json'))).toMatchObject({ starredTimeframes: ['1m', '5m', '15m', '1h', '1d'], customTimeframes: [] })
+    expect(loadTimeframePreferences(memoryStorage('{bad json'))).toMatchObject({ starredTimeframes: ['1m', '5m', '15m', '1h'], customTimeframes: [] })
   })
 
   it('adds canonical custom values and prevents normalized duplicates', () => {
     const storage = memoryStorage()
     const store = new TimeframePreferenceStore(storage)
-    expect(store.addCustom('7m')).toEqual({ ok: true, value: '7m' })
-    expect(store.addCustom(' 7M ')).toEqual({ ok: true, value: '7M' })
-    expect(store.addCustom('60m')).toEqual({ ok: false, error: '1h already exists' })
-    expect(new TimeframePreferenceStore(storage).getSnapshot().customTimeframes).toEqual(['7m', '7M'])
+    expect(store.applyInterval('7m', false)).toEqual({ ok: true, value: '7m' })
+    expect(store.applyInterval(' 7 min ', false)).toEqual({ ok: true, value: '7m' })
+    expect(store.applyInterval('60m', false)).toEqual({ ok: true, value: '1h' })
+    expect(store.applyInterval('15s', true)).toEqual({ ok: true, value: '15s' })
+    expect(new TimeframePreferenceStore(storage).getSnapshot().customTimeframes).toEqual(['7m'])
   })
 
   it('persists star and unstar actions', () => {
@@ -29,6 +30,6 @@ describe('timeframe preferences', () => {
     store.toggleStar('5m')
     expect(store.getSnapshot().starredTimeframes).not.toContain('5m')
     store.toggleStar('45m')
-    expect(new TimeframePreferenceStore(storage).getSnapshot().starredTimeframes).toEqual(['1m', '15m', '45m', '1h', '1d'])
+    expect(new TimeframePreferenceStore(storage).getSnapshot().starredTimeframes).toEqual(['1m', '15m', '45m', '1h'])
   })
 })

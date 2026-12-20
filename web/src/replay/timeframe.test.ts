@@ -27,7 +27,7 @@ describe('timeframe domain', () => {
     expect(normalizeTimeframe('3M')).toBe('3M')
   })
 
-  it.each(['0s', '7s', '60s', '0m', '1441m', '0h', '13h', '2d', '0w', '53w', '0M', '13M', 'm5', '', '1.5h'])('rejects %s', (input) => {
+  it.each(['0s', '7s', '60s', '0m', '1441m', '0h', '13h', '366d', '0w', '53w', '0M', '13M', 'm5', '', '1.5h'])('rejects %s', (input) => {
     expect(parseTimeframe(input)).toBeNull()
     expect(timeframeSchema.safeParse(input).success).toBe(false)
   })
