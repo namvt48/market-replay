@@ -1,5 +1,8 @@
 import deltaPath from './delta-path.json'
-import { bigIds, blocks, footprintIds, levelIds, profileIds, tapeIds, type Block } from './index'
+import { bigIds, blocks, closedMinute, footprintIds, levelIds, profileIds, tapeIds, type Block } from './index'
+import { loadFeed as loadOptions } from '../feed-options'
+import { archiveFor, asOf, nyDay } from '../options/archive'
+import { projectLevels } from '../options/project-levels.js'
 import { sessStart } from '../flow/format.js'
 import { nyMinute } from '../technical/clock.js'
 import type { ChartBarTicks } from '../../../api/types'
@@ -64,6 +67,16 @@ function valueArea(rows:PriceRow[]) {
   while(got<.7*total){if((volume[hi+1]??-1)>=(volume[lo-1]??-1))got+=volume[++hi];else got+=volume[--lo]}
   return [rows[poc][0],rows[hi][0],rows[lo][0]]
 }
+// Chỉ dùng báo giá đã phát hành ở cursor và giá NQ ghi cùng phút, không kéo dài snapshot.
+async function optionLevels(at:number, t:number):Promise<[number,string][]> {
+  const released=await loadOptions('TV_LEVELS','NQ','1m',at,t)
+  const archive=archiveFor(released?.options,'NQ'), closes=archive?.conversionCloses
+  if(!archive || closes?.symbol!=='NQ')return []
+  const quote=archive.days.find(d=>d.date===nyDay(t))?.snapshots?.findLast(q=>q.qo1 && q.spot && Math.floor(q.at/60)*60===t)
+  const anchor=asOf(closes.rows,row=>row[0],t)
+  if(!quote || anchor?.[0]!==t)return []
+  return projectLevels({...quote,ticker:archive.ticker},anchor[1]).map(l=>[l.y,l.name])
+}
 async function marketLevels(t:number) {
   const levels:[number,string][]=[]
   const [eth,rth]=await Promise.all([sessionPart(t,false),sessionPart(t,true)])
@@ -126,7 +139,8 @@ const calendar=recent(async(_from,t)=>{
   }
   return {days:days.filter(d=>d.t+23*3600<=t),weeks:completed}
 })
-export async function load(id: string, t: number, from: number): Promise<Record<string,unknown>> {
+export async function load(id: string, at: number, from: number, estimates: boolean): Promise<Record<string,unknown>> {
+  const t=closedMinute(at)
   const fp=blocks('fp',t,t)[0], tape=blocks('tape',t,t)[0], cal=blocks('calendar',t,t)[0]
   const notes=['TrueVision NQ · closed 1m'], data:Record<string,unknown>={flowMinute:t}
   const jobs:Promise<unknown>[]=[]
@@ -139,14 +153,14 @@ export async function load(id: string, t: number, from: number): Promise<Record<
     }))
     return {...data,flowVwap}
   }
-  if (id==='TV_MAXLV' || id==='TV_PROFILE' || id==='TV_PROFILE2') {
+  if (!estimates && (id==='TV_MAXLV' || id==='TV_PROFILE' || id==='TV_PROFILE2')) {
     jobs.push(Promise.all([sessionPart(t,false),sessionPart(t,true)]).then(([eth,rth])=>{data.profileSnapshot={asOf:t,eth,rth}}))
   }
   const needFP=footprintIds.has(id)||profileIds.has(id)||['DC_CONFL','TV_OFPLAN','TV_PLAN','DC_STATS'].includes(id)
   const fpStart=fp ? blocks('fp',-Infinity,t)[0].start : Infinity
   const tapeStart=tape ? blocks('tape',-Infinity,t)[0].start : Infinity
   const start=Math.max(from,footprintIds.has(id)?fpStart:tapeIds.has(id)?tapeStart:bigIds.has(id)?blocks('big',t,t)[0].start:-Infinity)
-  if (needFP && fp) {
+  if (!estimates && needFP && fp) {
     const composite=['TV_HVN','DC_CONFL','TV_OFPLAN'].includes(id)
     const begin=composite?fpStart:id==='TV_PLAN'?sessionStart(t,false):start
     jobs.push(footprintWindow(begin,t).then(rows=>{data.footprintByTime=rows}))
@@ -167,12 +181,14 @@ export async function load(id: string, t: number, from: number): Promise<Record<
   }
   if(bigIds.has(id)) jobs.push(orders(t).then(rows=>{data.big=rows;data.bigMin=50}))
   if(id==='TV_BIG3'){
-    jobs.push(marketLevels(t).then(levels=>{if(levels.length)data.levels=levels}))
-    notes.push('reference levels: available market session stats only; no recorded option walls/flip')
+    jobs.push(Promise.all([optionLevels(at,t),marketLevels(t)]).then(([options,market])=>{
+      if(options.length || market.length)data.levels=options.length ? options.concat(market) : market
+      notes.push(options.length ? 'reference levels: recorded options and available session stats' : 'reference levels: available market session stats only; no recorded option walls/flip')
+    }))
   }
-  if(cal && (levelIds.has(id)||profileIds.has(id))) jobs.push(calendar(cal.start,t).then(v=>{Object.assign(data,v)}))
-  if(levelIds.has(id)) notes.push(!cal?'recorded footprints, no historical daily profile snapshot':id==='TV_PLAN'?'closed-day profiles and current-session footprint through cursor':'closed-day profiles; active week uses recorded OHLC only')
-  if(levelIds.has(id) || id==='TV_BIG'){
+  if(cal && (levelIds.has(id)||(!estimates && profileIds.has(id)))) jobs.push(calendar(cal.start,t).then(v=>{Object.assign(data,v)}))
+  if(levelIds.has(id)) notes.push(!cal?'no historical daily profile snapshot':id==='TV_PLAN'?'closed-day profiles and current-session footprint through cursor':'closed-day profiles; active week uses recorded OHLC only')
+  if(levelIds.has(id) || id==='TV_BIG' || (estimates && (id==='TV_PROFILE' || id==='TV_PROFILE2'))){
     // Native S.ohlc for odds, IB and session bands is independent of the displayed chart's history depth.
     const beginning=id==='TV_BIG' ? blocks('big',t,t)[0].start : blocks('bars',-Infinity,t)[0].start
     jobs.push(sourceWindow(beginning,t).then(v=>{data.flowMinuteBars=v.flowSourceBars}))

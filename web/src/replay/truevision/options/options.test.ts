@@ -86,7 +86,18 @@ describe('TrueVision historical options boundary', () => {
   })
   it('resets signed totals by NY day; a missing minute is not a zero net flow bar',()=>{
     const t=time('09:30'), prev=t-86400, c=ctx({ticker:'QQQ',days:[{date:'2026-12-03',signed:[[prev,1e6,4e6,0]]},{date:day,signed:[[t,3e6,1e6,0],[t+120,-2e6,-1e6,0]]}]},[...bars(prev,1),...bars(t,3)])
-    expect(run('TV_UWFLOW',c).plots.filter(p=>p.key==='net').map(p=>p.value)).toEqual([-3,2,-1]); expect(run('TV_UWDRIFT',c).plots.filter(p=>p.key==='net').map(p=>p.value)).toEqual([-3,2,2,1])
+    const net = (id:string, cursor:number) => run(id,{...c,supplemental:{...c.supplemental,cursorTs:cursor}})
+      .plots.filter(p=>p.key==='net').map(p=>[p.time,p.value])
+    for (const id of ['TV_UWFLOW','TV_UWDRIFT']) {
+      expect(net(id,t-1)).toEqual([[prev,-3]])
+      expect(net(id,t+120)).toEqual(id==='TV_UWFLOW' ? [[t,2],[t+120,-1]] : [[t,2],[t+60,2],[t+120,1]])
+      expect(net(id,prev+59)).toEqual([[prev,-3]])
+    }
+  })
+  it('uses the Sunday ETH open as the next bar even though it is not an options day',()=>{
+    const fri=time('15:59'), sun=nyEpoch('2026-12-06','18:00')
+    const c=ctx({ticker:'QQQ',days:[{date:day,signed:[[fri,1e6,0,0]]}]},[...bars(fri,1),...bars(sun,1)],sun)
+    expect(run('TV_UWDRIFT',c).plots).toEqual([])
   })
   it('projects signed exposure and call/put gamma from separate columns, not net gamma',()=>{
     const t=time('09:40'), c=ctx({ticker:'QQQ',days:[{date:day,surface:{slices:[['09:40',{'650':[2,0,0,-9,0,-15],'660':[-3,0,0,12,18,0]}]],spot:[['09:40',660]]}}]},bars(t,1,660));c.symbol='QQQ';c.inputs={values:false,labels:false,stamp:false}

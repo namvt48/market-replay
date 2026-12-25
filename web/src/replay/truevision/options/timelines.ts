@@ -50,7 +50,7 @@ export function minutes(day: OptionDay, cutoff: number, slices: Slice[]): Minute
 }
 export const paneIDs = new Set(['TV_NETGEX', 'TV_PREMFLOW', 'TV_NETDRIFT', 'TV_UWFLOW', 'TV_UWDRIFT'])
 type Bar = { timestamp: number }
-function calculateDay(id: string, day: OptionDay, bars: Bar[], opts: Settings, until: number, span: number, ticker: string) {
+function calculateDay(id: string, day: OptionDay, bars: Bar[], opts: Settings, until: number, span: number, ticker: string, nextOpen?: number) {
   let rows: number[][] | Minute[] = []
   if (id.startsWith('TV_UW')) {
     if (ticker === 'GLD') return []
@@ -62,7 +62,8 @@ function calculateDay(id: string, day: OptionDay, bars: Bar[], opts: Settings, u
   } else rows = minutes(day, until, datedSlices(day, until))
   if (!rows.length) return []
   const calculations = paneCalcs({ optsOf: () => opts, nyDay, optTimeline: () => rows, uwfRows: () => rows,
-    barEnd: (list: Bar[], i: number) => (list[i + 1]?.timestamp / 1000 || list[i].timestamp / 1000 + span) - 1 })
+    // UW dùng bar kế tiếp trên chart để kiểm tra độ cũ, kể cả qua đêm.
+    barEnd: (list: Bar[], i: number) => ((list[i + 1]?.timestamp ?? nextOpen ?? (list[i].timestamp + span * 1000)) / 1000) - 1 })
   return calculations[id](bars) as Record<string, number>[]
 }
 function plotColor(id: string, key: string, value: number, o: Settings) {
@@ -89,11 +90,13 @@ export function runPane(id: string, ctx: TVContext, opts: Settings, archive: Opt
     const bar = { timestamp: b.time * 1000 }
     if (list) list.push(bar); else byDay.set(key, [bar])
   }
-  const want = id.startsWith('TV_UW') ? [...byDay.keys()].filter(d => new Date(d + 'T12:00Z').getUTCDay() % 6).slice(-Number(opts.days)) : [...byDay.keys()]
+  const signed = id.startsWith('TV_UW'), dates = [...byDay.keys()]
+  const want = signed ? dates.filter(d => new Date(d + 'T12:00Z').getUTCDay() % 6).slice(-Number(opts.days)) : dates
   const archiveDays = new Map(archive.days.map(d => [d.date, d])), plots: IndicatorRunResult['plots'] = []
   for (const date of want) {
     const day = archiveDays.get(date); if (!day) continue
-    const bars = byDay.get(date)!, data = calculateDay(id, day, bars, opts, cutoff, span, archive.ticker)
+    const nextOpen = signed ? byDay.get(dates[dates.indexOf(date) + 1])?.[0].timestamp : undefined
+    const bars = byDay.get(date)!, data = calculateDay(id, day, bars, opts, cutoff, span, archive.ticker, nextOpen)
     const prev = new Map<string, number>()
     for (const [i, row] of data.entries()) for (const [key, value] of Object.entries(row)) {
       if (!Number.isFinite(value)) continue

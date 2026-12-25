@@ -38,6 +38,13 @@ describe('pinned TrueVision NQ source: exact projected strokes, box geometry, la
 })
 
 describe('replay confirmation and distinct feeds',()=>{
+  it('uses only the latest midnight open for a saved zero-day CB MOR preset',()=>{
+    const rows = ['2026-12-02T05:00Z','2026-12-03T05:00Z'].map((iso,i)=>[Date.parse(iso)/1000,100+i,102,99,101,5])
+    const latest = {t:rows[1][0]*1000,base:101}
+    const payload = (days:number)=>run('IXR_CBMOR',rows,{days}).draws[0].style.tvRange
+    expect(payload(0)).toMatchObject({state:[latest]})
+    expect(payload(2)).toMatchObject({state:[{t:rows[0][0]*1000,base:100},latest]})
+  })
   it('DTT backs the glyph to the pivot but cannot know it before the second right-hand candle',()=>{
     expect(state('TV_DTT',baseRows.slice(0,11)).marks).toEqual([])
     expect(state('TV_DTT',baseRows.slice(0,12)).marks[0]).toMatchObject({i:9,side:1})

@@ -99,6 +99,17 @@ describe('verified TrueVision NQ profiles', () => {
     const packet={...c,supplemental:{profileSnapshot:{asOf:bar.time,eth}}}
     expect(run('TV_PROFILE',packet,{rowTicks:8,vaPct:95}).legend).toContain('POC 27402.00 · VA 27402.00–27402.00')
   })
+  it('excludes both session snapshots and price rows when comparing with candle-only replay',()=>{
+    const t=rth[0][0], c=context([[t,100,103,99,103,10,0,0,[[100,5,5]]]])
+    const packet={...c,supplemental:{...c.supplemental,session:'rth',profileSnapshot:{asOf:t,rth:{start:t,profile:[[100,5,5]]}}}}
+    const inputs={range:'session',sessMode:'rth',rowTicks:1}
+    const estimated=prep<{reconstructed:P}>('TV_PROFILE',packet,{...inputs,useFootprint:false})
+    expect(estimated.reconstructed.poc).toBe(101.75)
+    expect(prep<{snapshot:P}>('TV_PROFILE',packet,inputs).snapshot.poc).toBe(100)
+    for(const id of ['TV_PROFILE2','TV_PANEL_VP','TV_PANEL_VP2']) {
+      expect(run(id,packet,{useFootprint:false}).legend).toContain('OHLCV estimate')
+    }
+  })
   it('reconstructs a mixed replay session from observed footprints and tick-rounded HLC3, not a uniform candle range', () => {
     const t=rth[0][0], c=context([[t,100,101,99,100,2,0,0,[[100,0,2]]],
       [t+60,100,103,99,103,5,5,0,[]], [t+120,200,200,200,200,200,0,0,[[200,100,100]]]])

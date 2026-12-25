@@ -112,7 +112,7 @@ export const fields: Record<StudyID, IndicatorInputDescriptor[]> = {
   IXR_CBMOR: [
     {"key":"tz","label":"System time zone","kind":"str","options":["America/New_York","Europe/London","Europe/Berlin"],"group":"Time zone","default":"America/New_York"},
     {"key":"todayOnly","label":"Today only (from 00:00 to the last bar)","kind":"bool","group":"Display","default":false},
-    {"key":"days","label":"Days of history","kind":"int","min":1,"max":60,"step":1,"group":"Display","default":10},
+    {"key":"days","label":"Days of history (0 = latest)","kind":"int","min":0,"max":60,"step":1,"group":"Display","default":10},
     {"key":"labels","label":"Labels","kind":"bool","group":"Display","default":true},
     {"key":"open","label":"Base Open","kind":"bool","group":"Levels","default":true},
     {"key":"r1","label":"R1 (0.4375 %)","kind":"bool","group":"Levels","default":true},

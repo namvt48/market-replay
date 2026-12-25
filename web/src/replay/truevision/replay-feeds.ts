@@ -6,7 +6,7 @@ import { feedSymbol } from './feed-clock'
 
 interface ReplayFeed {
   feedStatus(id: string, symbol: string, tf: string, at: number): 'ready' | 'partial' | undefined
-  loadFeed(id: string, symbol: string, tf: string, at: number, from: number): Promise<Record<string, unknown> | undefined>
+  loadFeed(id: string, symbol: string, tf: string, at: number, from: number, useFootprint?: boolean): Promise<Record<string, unknown> | undefined>
   feedExample?(id: string, symbol: string, tf: string): number | undefined
 }
 

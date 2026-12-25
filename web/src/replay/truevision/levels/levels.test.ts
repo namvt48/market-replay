@@ -126,6 +126,9 @@ describe('TrueVision historical inputs',()=>{
     const r=scene<{zones:Zone[];gex:{list:unknown[]}}>('TV_OFPLAN',c).data
     expect(r.zones.map(z=>[z.lo,z.hi,z.score,z.grade])).toEqual([[27425,27434,5,'R'],[27400,27422,14,'A'],[27318,27319.5,1,'ĐƠN'],[27278,27302,5,'C']]);expect(r.gex.list).toEqual([])
     expect(painted('TV_OFPLAN',c).texts).toContain('Z2 A 14')
+    const limited=ctx(dec3,{closedSessions:2,useFootprint:false},{days:[days[2],days[0],days[1]],footprintByTime:{[dec3[0].time]:[[27450,2000,3000]]}})
+    expect(scene('TV_OFPLAN',limited).data).toEqual(scene('TV_OFPLAN',ctx(dec3,{},{days:days.slice(-2)})).data)
+    expect(run('TV_OFPLAN',limited).legend).toContain('OHLCV estimate · 2 closed sessions')
     const noProf=ctx(dec3,{}, {days:days.map(({t,eth,rth,ovn})=>({t,eth,rth,ovn}))})
     expect(run('TV_OFPLAN',noProf).legend).toContain('historical ETH profiles unavailable')
     expect(scene<{gex:{list:unknown[]}}>('TV_OFPLAN',noProf).data.gex.list).toEqual([])

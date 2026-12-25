@@ -34,8 +34,9 @@ export function feedExample(id: string, symbol: string, tf: string) {
   }
 }
 
-export async function loadFeed(id: string, symbol: string, tf: string, at: number, from: number): Promise<Record<string, unknown> | undefined> {
+export async function loadFeed(id: string, symbol: string, tf: string, at: number, from: number, useFootprint = true): Promise<Record<string, unknown> | undefined> {
   if (!feedStatus(id,symbol,tf,at) || !Number.isFinite(from) || from > closedMinute(at)) return
   // Worker-only decoding; menu discovery must never import the data-chunk registry.
-  return (await import('./load')).load(id,closedMinute(at),from)
+  const estimates = !useFootprint && ['TV_PROFILE','TV_PROFILE2','TV_PANEL_VP','TV_PANEL_VP2','TV_OFPLAN'].includes(id)
+  return (await import('./load')).load(id,at,from,estimates)
 }

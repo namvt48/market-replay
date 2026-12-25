@@ -71,10 +71,17 @@ describe('source-locked NQ supplemental pack v1',()=>{
       const r=run('TV_VWAP',await captured('TV_VWAP',{...c,supplemental:{session}}));expect(r.legend).toBe(legend);expect(r.plots.find(p=>p.key==='vwap').value).toBe(100)
     }
   })
-  it('recovers the Big3 market proximity surface at exactly 10:10, without invented option walls',async()=>{
-    const p=await loadFeed('TV_BIG3','NQ','1m',pin+55,pin)
-    expect(p.levels).toEqual([[27400.61,'ETH VWAP'],[27450,'ETH POC'],[27533.25,'ETH VAH'],[27340,'ETH VAL'],[27420.79,'RTH VWAP'],[27438.5,'RTH POC'],[27552.25,'RTH VAH'],[27366.5,'RTH VAL'],[27553,'RTH IB high'],[27290.5,'RTH IB low']])
-    expect(p.feedNote).toContain('no recorded option walls/flip')
+  it('scores Big3 against merged option strikes before session levels only during the released window',async()=>{
+    const market=[[27400.61,'ETH VWAP'],[27450,'ETH POC'],[27533.25,'ETH VAH'],[27340,'ETH VAL'],[27420.79,'RTH VWAP'],[27438.5,'RTH POC'],[27552.25,'RTH VAH'],[27366.5,'RTH VAL'],[27553,'RTH IB high'],[27290.5,'RTH IB low']]
+    const options=[[27970,'CW ALL'],[27764.25,'OI C'],[27558.5,'CW · GAMMA C'],[27522.5,'FLIP'],[27448,'ZERO G'],[27353,'GAMMA P'],[27270.75,'MAX PAIN'],[27147.25,'PW · MAGNET'],[26736,'OI P · PW ALL']]
+    for(const offset of [55,60,54,59]) {
+      const p=await loadFeed('TV_BIG3','NQ','1m',pin+offset,pin-60)
+      if(offset===55 || offset===59) expect(p.levels).toEqual([...options,...market])
+      else {
+        expect(p.levels.every(([,label])=>/^(ETH|RTH) /.test(label))).toBe(true)
+        expect(p.feedNote).toContain('no recorded option walls/flip')
+      }
+    }
   })
   it('keeps released daily profiles and previous-week identity without replaying a future weekly close',async()=>{
     const c=native([[pin,27410.5,27422,27398.75,27407.25,1857]])

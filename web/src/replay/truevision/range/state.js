@@ -23,7 +23,7 @@ export function calculateRange(id, o, ctx, minutes) {
       if (prev !== d.key && d.mm < 60) state.push({ t: b.time * 1000, base: b.openTicks * tick });
       prev = d.key;
     }
-    return { state: state.slice(-(o.todayOnly ? 1 : o.days)) };
+    return { state: state.slice(-(o.todayOnly ? 1 : Math.max(1, o.days))) };
   }
   if (id === 'IXR_GBR69' || id === 'IXR_SDR69') return baseRange(id, ctx, minutes, cursor, o);
   const l = bars.map(b => chartBar(b, tick));

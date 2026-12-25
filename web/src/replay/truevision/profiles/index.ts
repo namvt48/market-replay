@@ -18,8 +18,10 @@ function calculate(id: string, fields: IndicatorInputDescriptor[], ctx: TVContex
   const last = ctx.bars[ctx.bars.length - 1], cut = Number(ctx.supplemental?.cursorTs ?? last.time)
   const sess = ctx.supplemental?.session === 'rth' ? 'rth' : 'eth'
   const through = Math.min(cut, last.time + span - 1)
-  const S = snapshot(ctx.supplemental?.profileSnapshot, through, through)
-  const fp = id === 'TV_TPO' ? undefined : footprints(ctx.supplemental?.footprintByTime, through)
+  // Snapshot phiên cũng được tổng hợp từ footprint, không dùng lại khi so với nến.
+  const measured = options.useFootprint !== false
+  const S = snapshot(measured ? ctx.supplemental?.profileSnapshot : undefined, through, through)
+  const fp = id === 'TV_TPO' || !measured ? undefined : footprints(ctx.supplemental?.footprintByTime, through)
   const list = priceBars(ctx), args = { options, tick, span, sess, fp, S }, math = profileMath(args)
   if (id === 'TV_DYN') {
     const values = math.dynamic(list)

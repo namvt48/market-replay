@@ -1,6 +1,7 @@
 // Offline port of named chart functions only. No page runtime, transport, timers or storage.
 import { CameraLabels } from '../../camera-labels'
 import { drawStudyLabel } from '../study-text'
+import { projectLevels } from './project-levels.js'
 import { px, rgba, FONT, idxOf, label, lowerBound, tlAt, gexLevels, tagLabel } from './drawing-math.js'
 
 // Số nằm trong bubble phải giữ nguyên tâm. Ưu tiên block lớn khi các số trùng nhau.
@@ -47,31 +48,13 @@ function drawPrintTags(ctx, bounding, marks, colour, slots) {
 export function boardPainters({S,replay,optsOf,tickOf,barSec,gexOf,gexSlices,gexSpotAt,etfRatio,optTimeline,ivwEtf,dpDay,nyDay,stripW,stripBar,noteFor,light}) {
 const tagAt = (...args) => tagLabel(stripW(), ...args);
 const COL = { up: "#22ab94", down: "#f23645", amber: "#f5c542", violet: "#a78bfa", vwap: "#e6e9ef", ema: "#f0a14a", poc: "#e05ad7" };
-const NAMES = { cw: "CW", pw: "PW", flip: "FLIP", gc: "GAMMA C", gp: "GAMMA P", dc: "DEX C", dp: "DEX P", zg: "ZERO G", mp: "MAX PAIN", mag: "MAGNET",
-                oic: "OI C", oip: "OI P", cwa: "CW ALL", pwa: "PW ALL", hfl: "HAU FLIP", hsg: "HAU SHORT", hlg: "HAU LONG" };
-const SKIP = new Set(["p", "net", "iv", "ch", "hf", "pin", "key", "vol", "em"]);
 const lvColor = k => /^(cw|gc|pos|cwa|oic|hlg)$/.test(k) ? COL.up : /^(pw|gp|neg|pwa|oip|hsg)$/.test(k) ? COL.down : /^(flip|zg|hfl)$/.test(k) ? COL.amber : /^(dc|dp)$/.test(k) ? COL.violet : "#8b93a3";
 const tvNow = () => S.tv;
 function tvLevels() {
   const tv = tvNow();
   if (!tv?.qo1 || !S.ohlc?.length) return [];
   const at = tv.at, bar = S.ohlc[lowerBound(S.ohlc, Math.floor(at) + 1) - 1];
-  if (!bar) return [];
-  const r = bar[4] / tv.spot, out = [];
-  for (const t of tv.qo1.split("|").slice(6)) {
-    const i = t.indexOf("="); if (i <= 0) continue;
-    const key = t.slice(0, i).toLowerCase(), val = t.slice(i + 1);
-    if (SKIP.has(key)) continue;
-    if (key === "l") { for (const e of val.split(",")) { const [nm, v, kind] = e.split(":"); const k = parseFloat(v); if (isFinite(k) && kind) out.push({ key: nm === "Call Wall" ? "cw" : nm === "Put Wall" ? "pw" : kind, name: nm.toUpperCase(), k }); } }
-    else if (!val.includes(":")) { const vs = val.split(",").map(parseFloat).filter(isFinite); vs.forEach((k, j) => out.push({ key, k, name: key === "top" ? `#${j + 1}` : (NAMES[key] || key.toUpperCase()) + (vs.length > 1 ? ` ${j + 1}` : "") })); }
-  }
-  const merged = [];
-  for (const l of out) {
-    if (Math.abs(l.k / tv.spot - 1) > 0.15) continue;
-    const y = Math.round(l.k * r * 4) / 4, m = merged.find(x => Math.abs(x.y - y) < 0.01);
-    m ? (m.name += " · " + l.name) : merged.push({ ...l, y });
-  }
-  return merged.sort((a, b) => b.y - a.y).map(l => ({ ...l, etf: tv.ticker }));
+  return bar ? projectLevels(tv, bar[4]) : [];
 }
 function strikeLine(ctx, bounding, yAxis, k, r, color, text, dash, width = 1) {
   const tick = tickOf(), p = Math.round(k * r / tick) * tick, y = yAxis.convertToPixel(p); if (y < 0 || y > bounding.height) return;

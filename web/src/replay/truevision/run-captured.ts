@@ -12,7 +12,7 @@ export async function runCaptured(study: IndicatorDescriptor, input: TVContext):
   const selected = replayFeed(study.id, symbol, input.timeframe, at)
   const start = input.bars[0]?.time
   const data = selected && start !== undefined
-    ? await selected.provider.loadFeed(study.id, symbol, input.timeframe, at, start) : undefined
+    ? await selected.provider.loadFeed(study.id, symbol, input.timeframe, at, start, input.inputs.useFootprint !== false) : undefined
   const hasVix = input.symbol !== referenceSymbol && study.meta.requiredSymbol === 'VIX' && Array.isArray(input.supplemental?.vixRows) && input.supplemental.vixRows.length > 0
   const required = requiredFeed(study.id, input.symbol, study.meta.requires)
   if (required && !data && !hasVix) {

@@ -97,10 +97,13 @@ export function prepare(id,ctx,o) {
     }
     case 'TV_OFPLAN': {
       if(!/^M?NQ/i.test(ctx.symbol)) return empty();
-      const withProfile=S.days.filter(d=>d.prof&&Object.keys(d.prof).length).length;
+      const days=o.closedSessions ? S.days.filter(d=>d.eth).sort((a,b)=>a.t-b.t).slice(-o.closedSessions) : S.days;
+      const withProfile=days.filter(d=>d.prof&&Object.keys(d.prof).length).length;
       if(!withProfile) coverage='partial: historical ETH profiles unavailable (no composite, weekly or prior-ETH profile levels)';
-      else if(withProfile<S.days.length) coverage='partial: incomplete historical ETH profiles';
-      const r=orderflowPlan(S,footprints(sup,cutoff),replay,o);if(r.err)return unavailable(r.err);
+      else if(withProfile<days.length) coverage='partial: incomplete historical ETH profiles';
+      const useFP=o.useFootprint!==false;
+      coverage=[coverage,!useFP && 'Bar profiles: OHLCV estimate',o.closedSessions>0 && (days.length+' closed sessions')].filter(Boolean).join(' · ');
+      const r=orderflowPlan(days===S.days?S:{...S,days},useFP?footprints(sup,cutoff):undefined,replay,o);if(r.err)return unavailable(r.err);
       data={zones:r.zones,targets:r.targets,gex:r.gex,last:S.last};break;
     }
   }

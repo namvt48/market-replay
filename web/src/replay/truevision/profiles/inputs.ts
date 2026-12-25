@@ -34,6 +34,9 @@ export function descriptors(id: string): IndicatorInputDescriptor[] {
   // The web terminal saves these keys from its canvas context menu; replay settings persist a text field.
   if (id.startsWith('TV_PROFILE') || id.startsWith('TV_FE_')) out.push({ kind: 'str', key: 'merges',
     label: 'Merge these session/leg starts into the previous profile (Unix seconds, comma-separated)', group: 'Merge / split', default: '' })
+  if (['TV_PROFILE','TV_PROFILE2','TV_PANEL_VP','TV_PANEL_VP2'].includes(id)) {
+    out.push({key:'useFootprint', label:'Use recorded footprint', group:'Replay data', kind:'bool', default:true})
+  }
   return out
 }
 
