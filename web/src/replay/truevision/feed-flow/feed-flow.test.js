@@ -145,6 +145,21 @@ describe('source-locked NQ supplemental pack v1',()=>{
     expect(after.prints).toHaveLength(t.ticks.length);expect(after.prints.at(-1)[0]).toBeLessThan(cut)
     expect(await loadFeed('TV_TAPE','NQ','1m',cut+55,t.bars[0][0])).toBeUndefined()
   })
+  it('uses recorded M1 prices and matched grouped orders, not the first minute masquerading as H1',async()=>{
+    const base=Math.floor(pin/3600)*3600
+    const chart={...native([[base,1,1,1,1,1]]),timeframe:'1h'}
+    const packet=await loadFeed('TV_BIG','NQ','1h',pin+55,base)
+    const ctx=alignFeedContext('TV_BIG',{...chart,supplemental:{...packet,cursorTs:pin+55}})
+    const p=flow(run('TV_BIG',ctx)), minutes=packet.flowSourceBars
+    expect(p.list).toMatchObject([{timestamp:base*1000,open:minutes[0].openTicks/4,close:minutes.at(-1).closeTicks/4,
+      volume:minutes.reduce((sum,m)=>sum+m.volume,0)}])
+    expect(p.feed.ohlc.at(-1)[0]).toBe(pin)
+    const orders=packet.big.filter(r=>r[0]>=base && r[0]<pin+60)
+    expect(orders.length).toBeGreaterThan(0)
+    expect(p.feed.big).toEqual(orders)
+    expect(feedStatus('TV_BIG','NQ','1d',pin+55)).toBeUndefined()
+    expect(feedStatus('TV_BIG','NQ','5s',pin+55)).toBeUndefined()
+  })
   it('preserves prior market orders with multiplicity and releases only the sorted native prefix',async()=>{
     const rows=fixture.all,ctx=native(rows),t=rows.at(-1)[0],limit=t+60
     const expected=fixture.orders.filter(row=>row[0]<limit).sort((a,b)=>a[0]-b[0])

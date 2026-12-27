@@ -1,6 +1,6 @@
 // Offline port of named chart functions only. No page runtime, transport, timers or storage.
 import { drawStudyLabel } from '../study-text'
-import { px, rgba, FONT, idxOf, gexLevels, tagLabel } from './drawing-math.js'
+import { px, rgba, FONT, idxOf, pxgWalls, tagLabel } from './drawing-math.js'
 export function surfacePainters({S,replay,optsOf,tickOf,barSec,gexOf,gexSlices,gexSpotAt,etfRatio,TOP_TAGS,stripW,stripBar,noteFor}) {
 const tagAt = (...args) => tagLabel(stripW(), ...args);
 const GEX_METRIC = { gex: 0, vex: 1, cex: 2, dex: 3 };   // slice row: [gex, vex, cex, dex] in $M
@@ -39,21 +39,6 @@ function gexSide(ctx, bounding, yAxis) {
   if (o.stamp) { ctx.fillStyle = rgba(o.textColor, 0.8); ctx.font = `${10 * bounding.scale}px ${FONT}`; ctx.textAlign = "right"; ctx.textBaseline = "top"; ctx.fillText(`${g.ticker} ${o.metric.toUpperCase()} · ${g.date} ${new Date(slices[slices.length - 1][0] * 1000).toLocaleTimeString("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" })} NY · ×${r.toFixed(3)}`, right, 4); }
 }
 const GREEK_NAME = { gex: "GEX", dex: "DEX", vex: "VEX", cex: "CEX" };
-function pxgWalls(snap, spot, g) {
-  let gc = null, gp = null, dc = null, dp = null, cw = null, pw = null;
-  const at = (k, i) => snap[k]?.[i] ?? null;
-  for (const k of Object.keys(snap)) {
-    const v = at(k, 0), d = at(k, 3), c = at(k, 4), p = at(k, 5);
-    if (v > 0 && (gc == null || v > at(gc, 0))) gc = k;
-    if (v < 0 && (gp == null || v < at(gp, 0))) gp = k;
-    if (d > 0 && (dc == null || d > at(dc, 3))) dc = k;
-    if (d < 0 && (dp == null || d < at(dp, 3))) dp = k;
-    if (c > 0 && (cw == null || c > at(cw, 4))) cw = k;
-    if (p < 0 && (pw == null || p < at(pw, 5))) pw = k;
-  }
-  const n = k => k == null ? null : +k;
-  return { cw: n(cw), pw: n(pw), flip: spot ? gexLevels(snap, spot).flip : null, gc: n(gc), gp: n(gp), dc: n(dc), dp: n(dp) };
-}
 const gexLoading=()=>false;
 return {
 TV_GEXHEAT: ({ ctx, kLineDataList, barSpace, bounding, xAxis, yAxis }) => {
@@ -153,7 +138,7 @@ TV_PXGAMMA: ({ ctx, kLineDataList, barSpace, bounding, xAxis, yAxis }) => {
       }
     }
     // the walls of the newest slice (in Replay: the slice at the bar played)
-    const tNow = sl[sl.length - 1][0], spot = g.spot ? gexSpotAt(g, tNow) : S?.tv?.spot || (S.last ? S.last / r : null), W = pxgWalls(last, spot, g);
+    const tNow = sl[sl.length - 1][0], spot = g.spot ? gexSpotAt(g, tNow) : S?.tv?.spot || (S.last ? S.last / r : null), W = pxgWalls(last, spot);
     const rows = [["C WALL", W.cw, o.cw, o.cwColor], ["P WALL", W.pw, o.pw, o.pwColor], ["FLIP", W.flip, o.flip, o.flipColor], ["GAMMA C", W.gc, o.gamma_c, o.gcColor],
       ["GAMMA P", W.gp, o.gamma_p, o.gpColor], ["DEX C", W.dc, o.dex_c, o.dcColor], ["DEX P", W.dp, o.dex_p, o.dpColor]].filter(x => x[1] != null && x[2]).map(([n, k, , c]) => ({ n, k, c, y: yOf(k) }));
     ctx.setLineDash(o.lineStyle === "solid" ? [] : o.lineStyle === "dashed" ? [6, 4] : [2, 3]); ctx.lineWidth = o.lineWidth;   // each wall its own colour, the tag's

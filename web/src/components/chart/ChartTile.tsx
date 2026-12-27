@@ -68,7 +68,9 @@ export function ChartTile({ pane, active, removable, maximized, onActivate, onTo
   const [awaitingEnd, setAwaitingEnd] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const legendKey = 'market-replay:indicator-legend:' + pane.id
-  const [legendOpen, setLegendOpen] = useState(() => preferenceStorage.getItem(legendKey) !== 'closed')
+  const compact = theme.interfaceMode === 'minimal' && !challengeRoute
+  const [legendPreference, setLegendPreference] = useState(() => preferenceStorage.getItem(legendKey))
+  const legendOpen = legendPreference ? legendPreference === 'open' : display.appearance.legendOpen ?? !compact
   const [identityOpen, setIdentityOpen] = useState(false)
   const [contextMenu, setContextMenu] = useState<ChartTarget | null>(null)
   const identityMenuRef = useRef<HTMLDivElement>(null)
@@ -158,6 +160,7 @@ export function ChartTile({ pane, active, removable, maximized, onActivate, onTo
       className="chart-tile relative h-full min-h-0 min-w-0 overflow-hidden bg-chart ring-1 ring-inset ring-line"
       data-active-chart={active}
       data-chart-capture-root
+      style={{ backgroundColor: display.appearance.backgroundColor }}
       aria-label={`${pane.timeframe} market chart${active ? ', active' : ''}`}
     >
       <div
@@ -172,7 +175,6 @@ export function ChartTile({ pane, active, removable, maximized, onActivate, onTo
         }}
         tabIndex={0}
         aria-label={`${paneSymbol || 'Market'} ${pane.timeframe} interactive chart`}
-        style={{ marginTop: 'var(--calendar-pane-height, 0px)' }}
         className="absolute inset-0 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-active"
       />
       {active && removable ? (
@@ -183,7 +185,7 @@ export function ChartTile({ pane, active, removable, maximized, onActivate, onTo
       ) : null}
       <div className="chart-hud" style={{ color: display.appearance.textColor, ['--pane-background' as string]: display.appearance.backgroundColor }}>
         <div className="chart-header">
-          <div className="chart-identity">
+          <div className="chart-identity" data-single={compact && !removable && !detached}>
             <div ref={identityMenuRef} className="pointer-events-auto relative shrink-0">
               <button ref={identityTrigger} type="button" onClick={() => setIdentityOpen((open) => !open)} aria-label={`${paneSymbol || 'No symbol'} ${pane.timeframe} chart symbol and timeframe`} aria-expanded={identityOpen} aria-haspopup="dialog" className="chart-identity-trigger flex h-7 items-center gap-1.5 rounded-control px-1 text-inherit">
                 <strong className="text-base leading-none font-semibold tracking-tight">{paneSymbol || '—'}</strong>
@@ -220,12 +222,12 @@ export function ChartTile({ pane, active, removable, maximized, onActivate, onTo
                 </div>
               ) : null}
             </div>
-            <IndicatorLegendToggle viewId={pane.id} open={legendOpen} onToggle={() => {
-              setLegendOpen(!legendOpen)
+            <IndicatorLegendToggle compact={compact} viewId={pane.id} open={legendOpen} onToggle={() => {
+              setLegendPreference(legendOpen ? 'closed' : 'open')
               preferenceStorage.setItem(legendKey, legendOpen ? 'closed' : 'open')
             }} />
           </div>
-          <OhlcLegend store={hoverStore} precision={paneSymbolMeta?.priceDecimals ?? replay.priceDecimals} textColor={display.appearance.textColor} timezone={pane.settings.timezone} seconds={parseTimeframe(pane.timeframe)?.unit === 's'} />
+          <OhlcLegend compact={compact} store={hoverStore} precision={paneSymbolMeta?.priceDecimals ?? replay.priceDecimals} textColor={display.appearance.textColor} timezone={pane.settings.timezone} seconds={parseTimeframe(pane.timeframe)?.unit === 's'} />
           <ChartActions timeframe={pane.timeframe} split={removable} maximized={maximized} detached={detached} onMaximize={onToggleMaximize} onSettings={() => setSettingsOpen(true)} onRemove={onRemove} onPopOut={onPopOut} />
         </div>
         {volumeTop !== undefined && <VolumeLegend store={hoverStore} top={volumeTop} />}
@@ -233,7 +235,7 @@ export function ChartTile({ pane, active, removable, maximized, onActivate, onTo
       </div>
       {awaitingEnd && <div role="status" className="pointer-events-none absolute bottom-8 left-2 z-20 rounded-control bg-surface-1/95 px-2 py-1 text-xs text-ink">Choose end point · Esc to cancel</div>}
       {active && replay.replayMode === 'selecting' ? (
-        <div aria-hidden="true" className="pointer-events-none absolute left-1/2 top-11 z-30 flex -translate-x-1/2 items-center gap-2 rounded-control border border-active/50 bg-surface-2/95 px-3 py-2 text-ui-body font-medium text-ink shadow-overlay">
+        <div aria-hidden="true" className="chart-select-hint pointer-events-none absolute left-1/2 top-11 z-30 flex -translate-x-1/2 items-center gap-2 rounded-control border border-active/50 bg-surface-2/95 px-3 py-2 text-ui-body font-medium text-ink shadow-overlay">
           <MousePointer2 size={14} className="text-active-bright" />
           <span>Click a candle to start replay</span>
           <kbd className="hidden rounded-[3px] border border-line-strong bg-surface-3 px-1.5 py-0.5 font-mono text-ui-meta text-muted sm:inline">←/→ + Enter</kbd>

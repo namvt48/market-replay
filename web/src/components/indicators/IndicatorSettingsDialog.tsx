@@ -3,7 +3,6 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { createPortal } from 'react-dom'
 import type { ActiveIndicator, IndicatorDescriptor, IndicatorInputValue } from '../../api/types'
 import { mergeIndicatorInputs, textSizeField, textSizePercent } from '../../replay/indicator-input-settings'
-import { uiText } from '../../locale/text'
 import { changeStudyTemplate, DEFAULT_STUDY_TEMPLATE, studyTemplates } from '../../replay/indicator-templates'
 import { preferenceStorage } from '../../store/preference-sync'
 import { IndicatorSettingsField } from './IndicatorSettingsField'
@@ -51,7 +50,7 @@ export function IndicatorSettingsDialog({ indicator, descriptor, onApply, onVisi
   const [tab, setTab] = useState<Tab>(() => [...groups.keys()].some(g => sectionTab(g) === 'Inputs') ? 'Inputs'
     : 'Style')
   const query = q.trim().toLowerCase()
-  const sizeLabel = uiText(textSizeField.label)
+  const sizeLabel = textSizeField.label
   const showSize = query ? [sizeLabel, textSizeField.label, 'text size', 'Style'].some(s => s.toLowerCase().includes(query)) : tab === 'Style'
   const shown = [...groups].filter(([group]) => query || sectionTab(group) === tab)
     .map(([group, fields]) => ({ group, fields: !query || group.toLowerCase().includes(query) ? fields

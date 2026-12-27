@@ -56,8 +56,8 @@ type slot struct {
 // never hardcodes a symbol or timeframe (docs N5) — the key set is
 // whatever's actually on disk at construction time.
 type Registry struct {
-	dataDir string
-	slots   map[key]*slot
+	remote *remoteData
+	slots  map[key]*slot
 
 	// mu guards symbols and warnings, both of which Reload replaces. The
 	// slice is swapped rather than mutated in place, so a reader that already
@@ -311,7 +311,6 @@ func NewRegistry(dataDir string) (*Registry, error) {
 		return nil, fmt.Errorf("bars: glob bin dir: %w", err)
 	}
 	sort.Strings(binPaths)
-
 	datasets := openDatasets(binPaths, symbols)
 	// Report the first failure in path order, not whichever goroutine lost
 	// the race, so the same broken directory always produces the same error.
@@ -327,7 +326,7 @@ func NewRegistry(dataDir string) (*Registry, error) {
 		return nil, dataset.err
 	}
 
-	r := &Registry{dataDir: dataDir, slots: make(map[key]*slot)}
+	r := &Registry{slots: make(map[key]*slot)}
 	for _, dataset := range datasets {
 		r.slots[key{dataset.symbol, dataset.tf}] = &slot{
 			file: dataset.file, cal: dataset.cal,

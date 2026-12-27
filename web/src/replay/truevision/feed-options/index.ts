@@ -44,11 +44,11 @@ export function feedStatus(id: string, symbol: string, tf: string, at: number): 
 export function feedExample(id: string, symbol: string, tf: string): number|undefined {
   return windows.find(w => w.symbol === symbol && w.tf === tf && w.ids.includes(id))?.example
 }
-export async function loadFeed(id: string, symbol: string, tf: string, at: number, from: number): Promise<Record<string,unknown>|undefined> {
+export async function loadFeed(id: string, symbol: string, tf: string, at: number, from: number, _useFootprint = true, vps = false): Promise<Record<string,unknown>|undefined> {
   const w = windowAt(id,symbol,tf,at)
   if (!w || !Number.isFinite(from) || from > at) return undefined
   // This is the worker-only half of a registry shared by the menu; a static
   // import would send all option schema dependencies to every menu visitor.
   const { releasedFeed } = await import('./validate')
-  return releasedFeed(w, id, at)
+  return releasedFeed(w, id, at, vps)
 }

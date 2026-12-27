@@ -94,7 +94,7 @@ function pnlLabel(realizedCents: number): string {
 }
 
 function sideLabel(side: TradeHistoryTableRecord['side']): string {
-  return side?.toUpperCase() ?? '—'
+  return side ? (side === 'long' ? 'LONG' : 'SHORT') : '—'
 }
 
 export function TradeHistoryTable({ trades, loading = false, headingId, timezone = DEFAULT_CHART_TIMEZONE, fullBleed = false, onTradeClick }: TradeHistoryTableProps): ReactElement {
@@ -105,7 +105,7 @@ export function TradeHistoryTable({ trades, loading = false, headingId, timezone
     return {
       timezone,
       date: new Intl.DateTimeFormat('en-US', { ...options, year: 'numeric', month: 'short', day: 'numeric' }),
-      clock: new Intl.DateTimeFormat('en-US', { ...options, hour: '2-digit', minute: '2-digit', hour12: false }),
+      clock: new Intl.DateTimeFormat('en-US', { ...options, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
       dayKey: new Intl.DateTimeFormat('en-US', { ...options, year: 'numeric', month: '2-digit', day: '2-digit' }),
     }
   }, [timezone])

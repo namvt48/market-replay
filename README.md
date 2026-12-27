@@ -5,11 +5,11 @@ Self-hosted market replay and trading journal platform.
 [![Go Version](https://img.shields.io/github/go-mod/go-version/namvt48/market-replay)](https://go.dev/)
 [![Release](https://img.shields.io/github/v/release/namvt48/market-replay)](https://github.com/namvt48/market-replay/releases/latest)
 
-market-replay replays pre-compiled bar data bar by bar on your own machine. It never calls an external market data API at runtime; everything is served from `.bin` files mapped into memory and from a local SQLite database. The server is a single static Go binary (CGO_ENABLED=0, pure-Go SQLite) with the React web UI embedded. It bundles a multi-chart replay workspace with drawing tools, a JavaScript indicator engine, a trading journal, analytics with trade simulations, and an economic calendar synced to the chart.
+market-replay replays pre-compiled bar data bar by bar on your own machine. Use local `.bin` files or stream historical data from a private market service over SSH. The journal stays in local SQLite. The server is a single static Go binary (CGO_ENABLED=0, pure-Go SQLite) with the React web UI embedded. It bundles a multi-chart replay workspace with drawing tools, a JavaScript indicator engine, a trading journal, analytics with trade simulations, and an economic calendar synced to the chart.
 
 ## Features
 
-- **Bar-by-bar market replay** over pre-compiled OHLCV bar data, with no live feed and no external data dependency.
+- **Bar-by-bar market replay** over pre-compiled OHLCV bar data, with no live feed. Local datasets work offline.
 - **Multi-chart workspace** with an automatically saved Home snapshot for layout, pane timeframes, viewport, drawings, indicators, fill state, and replay cursor—without a named Session or Eval; named Session and Eval state remain separate.
 - **Drawing tools** from a vendored fork of `lightweight-charts-drawing` (`web/vendor/lightweight-charts-drawing`, wired in as a `file:` dependency with its build output committed, so no extra build step).
 - **Local replay indicators** run the TrueVision catalog in a dedicated browser Web Worker, using bar history from the server. There is no server-side script execution API.
@@ -26,6 +26,10 @@ market-replay replays pre-compiled bar data bar by bar on your own machine. It n
 
 ## Getting Started
 
+### Linux release
+
+Verify the archive with `sha256sum -c SHA256SUMS` before extracting it. For a local dataset, supply `data/meta/symbols.json` and `data/bin/`, then run `HTTP_ADDR=127.0.0.1:18743 ./bin/replay-server` from the extracted directory. Use `./market-replay` for a configured private stream instead. The release includes no private dataset, SSH destination or journal.
+
 ### Restore a private data release (optional)
 
 With access to `namvt48/market-replay-data`, sign in with `gh auth login` and run `make data-download` from this directory. Requires Git, GitHub CLI, Bash, jq and GNU coreutils. No LFS setup is needed. The Linux release archive also includes `deploy/download-data.sh`; run it with Bash if you do not have the source checkout.
@@ -33,6 +37,64 @@ With access to `namvt48/market-replay-data`, sign in with `gh auth login` and ru
 On first use this clones the latest published data tag into `data/`. The private checkout holds the calendar, symbol catalog, indices, rollups and `manifest.json`. The downloader fetches missing `.bin` assets from the tags recorded in that manifest and checks sizes and SHA-256. Keep older releases: an unchanged asset may still live there. Rerunning verifies the existing snapshot, not an upgrade. It will not overwrite differing bars, personal databases or unrelated directories. To stage a newer snapshot separately, run `bash deploy/download-data.sh /path/to/new-directory` and verify it before switching `DATA_DIR`.
 
 To publish from a writable private checkout, run `bash upload.sh prepare snapshot-YYYY-MM-DD` inside `data/` (use a new tag, e.g. append `.2` for another snapshot that day). Review and commit the manifest and related metadata on top of the current private `main`, then run `bash upload.sh publish`. It uploads only changed bars, checks GitHub asset digests and advances private `main`. Never put bar files or runtime state in the public release.
+
+### Unified replay from private storage (Linux)
+
+Go to date (Alt+G) recenters every pane on the selected replay time and fits its price scale. Reset chart view (Alt+R) restores the active pane at the current replay cursor without changing the clock, studies, or drawings. Step back retains the manual viewport.
+
+Set `MARKET_REPLAY_SSH_HOST` to an authorized SSH alias or `user@host`, or put that destination alone in `~/.config/market-replay/ssh-host`. The environment variable takes precedence. The remote account needs access to `/run/market-stream/data.sock` and `nc`; verify the host key before use.
+
+Run `./market-replay` or, from source, `make market-replay`. By default, the player opens the full private catalog via SSH. The shell starts immediately; the player requests candles and indicator history around the cursor, not entire months. It needs a connection at launch and on cache misses. Streaming pages stay in memory only (128 MiB cache). Stopping the local server releases them; closing a browser tab alone does not. Restart to switch snapshots. Missing observations are not reconstructed. VIX observations remain five minutes apart. QQQ prices round to cents and unavailable volume is encoded as zero.
+
+Keep `config.yaml` and the local SQLite journal (normally `data/app.db`, including any WAL and SHM files). The player resolves the database path before switching market data. Sessions, layouts, settings, drawings and browser storage stay on http://127.0.0.1:18743. Stop the previous player first and reload the same URL in the same profile. Include every Home pane in an explicit selection. A saved time outside the window opens in preview without Home autosave.
+
+```sh
+./market-replay --symbols NQ,ES,VIX,QQQ --from 2026-09 --to 2026-10
+make market-replay REPLAY_SYMBOLS=NQ,ES,VIX REPLAY_FROM=2026-11 REPLAY_TO=2026-12 REFRESH=1
+```
+
+The player uses Unified bars, signed ladders and calendar, plus the VPS trtrade archive and recorded NQ reference packs. These catalogs have independent coverage. The raw research archive and personal database are never transferred by the launcher. Include adjacent months for full calendar weeks at either edge.
+
+Specifying symbols or months explicitly selects the fixed-window download instead. Stop the player before changing windows. This mode reuses the verified window in `~/.cache/market-replay/vps-shards` offline. Use `--refresh` with the selection to check for newer data. Months are inclusive. The 1 GiB compressed cache target excludes active blocks; the unpacked window needs additional space.
+
+On the publishing machine, `python3 -m pipeline.market_sync push --kind unified --with-delta` exports the local Unified snapshot (DuckDB, NumPy) and captures committed NQ order flow pages beyond it from the configured FXReplay inventory. Only validated missing minutes can be added. Use `status --kind unified --verify` and `status --kind fxdelta --verify` with the same module. Neither catalog is updated by plain `push`. This does not start or stop a crawler.
+
+### Private market sync (optional, Linux)
+
+Run at the repository root with Python 3.12, `zstandard==0.25.0`, OpenSSH and rsync. The sync command uses the same SSH destination as the player and the storage root in `pipeline/market_sync/store.py`. Provision access and verify the host key first. Publishing storage alone does not update the running stream: prepare a fresh snapshot with `market-stream prepare NEW_DIRECTORY`, then activate it and restart the private service. The service listens only on a Unix socket and does not run a collector.
+
+```sh
+# On the workstation with the original data, with FXReplay writers stopped:
+python3 -m pipeline.market_sync push
+python3 -m pipeline.market_sync status --verify
+# To update just a chart window and avoid rescanning the raw SQLite files:
+python3 -m pipeline.market_sync push --kind replay --symbols NQ,ES --from 2026-12 --to 2026-12
+python3 -m pipeline.market_sync push --kind flow --symbols NQ,ES --from 2026-12 --to 2026-12
+# On the local player (no crawler checkout needed):
+make sync-build
+python3 -m pipeline.market_sync pull --symbols NQ,ES --from 2026-11 --to 2026-12
+make sync-run
+```
+
+Open http://127.0.0.1:18744. This instance uses a separate journal at `~/.local/state/market-replay/synced.db` unless DB_PATH is set. Stop it before selecting another window. Pull includes the entire economic calendar, selected UTC months (inclusive), and available daily M1 footprints unless `--bars-only` is passed. Include the previous month for sessions crossing the boundary. Only one unpacked window is retained under `~/.cache/market-replay/shards` by default, plus up to 1 GiB of reusable compressed blocks after a successful pull. The original data directory is not modified.
+
+Each of the replay, flow and sources manifests publishes independently after compressed block checks. Push transfers changed blocks only; interrupted uploads can be rerun. Full push reads pinned NQ/ES deltas from `../fxr-crawl/local-inventory.json` (override with `--inventory`), keeps the other symbols on base RBR1, and includes the complete two FXReplay SQLite sources plus recorded reference packs. `push --kind sources` refreshes those sources independently of chart windows; it reads both databases in full. Use `python3 -m pipeline.market_sync source orderflow.sqlite3 /new/path/orderflow.sqlite3` to reconstruct the original at a new path. Do not drop the original data or treat the sync store as a backup. Keep the manifests, history and objects together. Changes to existing bar or footprint partitions must retain every previously published timestamp. Older manifests remain available with `history --kind NAME` and `--revision SHA256`.
+
+### Automatic local trtrade collection (Linux, optional)
+
+With Python 3.12, `websockets==16.0`, one OMP Browser Relay and an authorized Brave workspace, run `make trtrade-install`. Keep the machine awake and Brave signed in. The collector opens and closes its own background tab. It never exports login data. All schedules use America/New_York:
+
+- Stream NQ, ES and QQQ during the ETH week, excluding 17:00–18:00. A 15-minute timer restarts missed runs. Historical trades are paged backwards from the first print on connection; tick, grouped and depth buffers are merged without collapsing identical fills within a snapshot.
+- During the ETF session, check QQQ premium each minute and Smile/IV Walls every five minutes. Keep the returned timestamps, not the requested slots. After hours, reconcile two ETF sessions, NQ/ES ladders and tape at 17:30 weekdays; check missed runs hourly at :05. The current Forex Factory USD week is schedule-only; it does not supply actuals or missing weeks.
+- Backfill up to 64 requests at 17:05 weekdays and every two hours at :10 on weekends through Sunday 16:10. Queue starts: UW January 2024, GEX and spot August 2026, Smile and IV Walls December 11, 2026. These are search ranges, not guarantees. A closed-session batch can also be requested with `python3 -m pipeline.trtrade --backfill --from 2026-12-11 --to 2026-12-24 --budget 24`.
+
+Inspect `systemctl --user list-timers 'market-replay-trtrade*'` and `status.json`, `history.json`, `stream.json` under `~/.local/state/market-replay/trtrade/`. Stop with `systemctl --user disable --now market-replay-trtrade{,-history,-stream}.timer`, then `systemctl --user stop market-replay-trtrade{,-history,-stream}.service` (Bash). Wait for running writes to finish before syncing. No automatic VPS upload or backup.
+
+`make trtrade-build` then `make trtrade-run` opens the local 45-day view at http://127.0.0.1:18745 with a separate journal. Reopen after publication. Stream and scheduled backfill accumulate in SQLite until the next daily publication; `python3 -m pipeline.trtrade --publish` refreshes the view offline. See **Research home → Data quality & backups → Data Coverage** for per-feed New York sessions. A complete tape row means OHLC, volume and signed delta match stored M1 bars, not that every expected exchange minute exists. Quote-only QQQ volume, unknown publication times, late Levels and missing spot pairs are not silently replaced with other sources.
+
+**Private trtrade sync:** With the collector idle, `make trtrade-sync` uploads a separate revision containing the closed market SQLite and optimized partitions, not the player journal. It is not included in plain `push`. Verify with `python3 -m pipeline.market_sync status --kind trtrade --verify`. Use `python3 -m pipeline.market_sync source market.sqlite3 /new/path/market.sqlite3` for a raw restore to a new file.
+
+On the player, run `make sync-build`, then `make trtrade-open REPLAY_SYMBOLS=NQ,ES,QQQ REPLAY_FROM=2026-11 REPLAY_TO=2026-12`. This pulls on launch, not on chart pan. Defaults are the previous and current UTC months. The cache is `~/.cache/market-replay/trtrade-shards`, the journal is `synced-trtrade.db`, and port 18744 must be free. Stop the player before changing windows. Reopen offline with `python3 -m pipeline.market_sync run --trtrade`. A month containing only options and no chart bars cannot be opened as a standalone chart.
 
 ### Quick start with Docker Compose
 
@@ -63,8 +125,8 @@ Prerequisites:
 Build and run:
 
 ```sh
-./market-replay # named local launcher; serves on 127.0.0.1:18743
-make local      # equivalent project-scoped shortcut
+./market-replay # private VPS data, local journal; serves on 127.0.0.1:18743
+make market-replay # equivalent project-scoped shortcut
 make build      # builds web/dist, then embeds it into the Go binary
 make run        # builds and serves on :8080
 ```

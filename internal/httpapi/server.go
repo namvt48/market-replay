@@ -24,9 +24,15 @@ type Server struct {
 	// Econ is the optional economic calendar. nil is fine: the endpoints then
 	// report an unavailable calendar rather than failing, so an install with
 	// no calendar data behaves exactly as it did before the feature existed.
-	Econ   *econ.Store
-	DBPath string // optional path to SQLite DB file for 1-click backup export
-	WebFS  fs.FS  // static frontend files; nil is fine (no "/" route registered), used in tests
+	Econ interface {
+		Reload() error
+		Meta() econ.Meta
+		Week(econ.WeekRequest) (econ.Week, error)
+	}
+	Market  http.Handler
+	DataDir string // Thư mục dữ liệu cục bộ, gồm các ngày footprint nếu có.
+	DBPath  string // optional path to SQLite DB file for 1-click backup export
+	WebFS   fs.FS  // static frontend files; nil is fine (no "/" route registered), used in tests
 }
 
 // Handler builds the *http.ServeMux for this Server. Go 1.22+'s enhanced
@@ -42,12 +48,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.registerDataRoutes(mux)
 
-	mux.HandleFunc("GET /api/v1/symbols", s.handleSymbols)
+	s.registerMarket(mux)
 	mux.HandleFunc("POST /api/v1/market-context", s.handleMarketContexts)
-	mux.HandleFunc("GET /api/v1/bars", s.handleBars)
-	mux.HandleFunc("GET /api/v1/bars/at", s.handleBarsAt)
-	mux.HandleFunc("GET /api/v1/chart-bars/at", s.handleChartBarsAt)
-	mux.HandleFunc("GET /api/v1/calendar", s.handleCalendar)
 
 	mux.HandleFunc("POST /api/v1/sessions", s.handleCreateSession)
 	mux.HandleFunc("GET /api/v1/sessions", s.handleListSessions)
@@ -60,7 +62,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/sessions/{id}/trades", s.handleReplaceTrades)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/trades", s.handleListTrades)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/revisions", s.handleRevisions)
-	mux.HandleFunc("GET /api/v1/data-version", s.handleDataVersion)
 	for _, kind := range []string{"reviews", "research"} {
 		mux.HandleFunc("GET /api/v1/"+kind, s.records(kind))
 		mux.HandleFunc("PUT /api/v1/"+kind+"/{key}", s.records(kind))
@@ -76,9 +77,6 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("POST /api/v1/drawings", s.handleUpsertDrawings)
 	mux.HandleFunc("GET /api/v1/drawings", s.handleListDrawings)
-
-	mux.HandleFunc("GET /api/v1/econ/meta", s.handleEconMeta)
-	mux.HandleFunc("GET /api/v1/econ/week", s.handleEconWeek)
 
 	mux.HandleFunc("GET /api/v1/analytics/sources", s.handleAnalyticsSources)
 	mux.HandleFunc("GET /api/v1/analytics/performance", s.handleAnalyticsPerformance)

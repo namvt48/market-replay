@@ -76,7 +76,7 @@ import { OrderLinesPrimitive } from './order-lines-primitive'
 import { HoverBarStore, type HoverBarSnapshot } from './hover-bar-store'
 import { ViewportNotes } from './viewport-notes'
 import { ReplaySelectionPrimitive } from './replay-selection-primitive'
-import { TradeConnectionsPrimitive } from './trade-connections-primitive'
+import { POSITION_VISUAL_INK, TradeConnectionsPrimitive } from './trade-connections-primitive'
 import { MAX_VIEWPORT_DISPLAY_BARS } from './viewport-data'
 import { cameraSettings, subscribeCamera } from './camera-settings'
 import { CameraMotion } from './camera-motion'
@@ -558,9 +558,13 @@ export class LwcAdapter implements ChartAdapter {
       layout: { background: { type: ColorType.Solid, color: this.appearance.backgroundColor }, textColor: this.appearance.textColor, fontFamily: UI_FONT_FAMILY, fontSize: CHART_FONT_SIZE, attributionLogo: false, panes: { separatorColor: '#343944', separatorHoverColor: '#5b8cff88', enableResize: true } },
       grid: { vertLines: { color: this.appearance.verticalGridColor, visible: this.appearance.showGrid }, horzLines: { color: this.appearance.horizontalGridColor, visible: this.appearance.showGrid } },
       crosshair: { mode: CrosshairMode.Normal, vertLine: { color: '#787b8688', labelBackgroundColor: '#2a2e39' }, horzLine: { color: '#787b8688', labelBackgroundColor: '#2a2e39' } },
-      rightPriceScale: { borderColor: '#434651', scaleMargins: { top: 0.08, bottom: 0.06 } },
-      timeScale: { borderColor: '#434651', rightOffset: 12, barSpacing: 7, fixLeftEdge: true, shiftVisibleRangeOnNewBar: true, timeVisible: true, secondsVisible: this.secondsVisible, tickMarkFormatter: this.axisLabel },
-      localization: { priceFormatter: createPriceFormatter(symbol.priceDecimals), timeFormatter: (time: Time) => formatChartTime(timestampFromTime(time) ?? 0, this.displayTimezone, !useUiStore.getState().blindReplay, this.secondsVisible) },
+      rightPriceScale: { borderColor: '#434651', entireTextOnly: true, scaleMargins: { top: 0.08, bottom: 0.06 } },
+      timeScale: { borderColor: '#434651', rightOffset: 12, barSpacing: 7, fixLeftEdge: false, shiftVisibleRangeOnNewBar: true, timeVisible: true, secondsVisible: this.secondsVisible, tickMarkFormatter: this.axisLabel },
+      localization: {
+        locale: 'en-US',
+        priceFormatter: createPriceFormatter(symbol.priceDecimals),
+        timeFormatter: (time: Time) => formatChartTime(timestampFromTime(time) ?? 0, this.displayTimezone, !useUiStore.getState().blindReplay, this.secondsVisible),
+      },
       handleScale: true,
       handleScroll: true,
     })
@@ -604,7 +608,6 @@ export class LwcAdapter implements ChartAdapter {
     this.chart.timeScale().subscribeVisibleLogicalRangeChange(this.handleVisibleLogicalRangeChange)
     this.chart.timeScale().subscribeVisibleTimeRangeChange(this.handleVisibleTimeRangeChange)
     this.applyAppearance(this.appearance)
-    this.refreshText()
     window.addEventListener('mr:appearance', this.refreshText)
     this.applyReplaySelectionState()
     // ResizeObserver is the fallback path for size changes we don't drive
@@ -668,7 +671,12 @@ export class LwcAdapter implements ChartAdapter {
     const manualPriceRange = options.preserveViewport ? this.captureManualPriceRange() : null
     if (!options.preserveViewport) this.cancelMotion()
     const previousLogicalRange = options.preserveViewport ? this.motion.submitted ?? this.chart?.timeScale().getVisibleLogicalRange() : null
-    const anchor = previousLogicalRange ? this.historyAnchor(previousLogicalRange.from) : undefined
+    // Khi khung còn trống bên trái, nến đầu tiên không phải mốc pan.
+    // Tua tới vẫn phải theo con trỏ, còn nạp thêm lịch sử thì giữ mốc cũ.
+    const followSparseTail = previousLogicalRange && this.history.length > 0 && !this.replayTail && !options.replayTail &&
+      this.history.at(-1)?.time !== bars.at(-1)?.time && previousLogicalRange.from < this.priceIndex(0) &&
+      previousLogicalRange.to >= this.priceIndex(this.history.length - 1) && useUiStore.getState().followLatest
+    const anchor = previousLogicalRange && !followSparseTail ? this.historyAnchor(previousLogicalRange.from) : undefined
     this.currentTimeframe = options.timeframe ?? this.currentTimeframe
     const secondsVisible = this.currentTimeframe.endsWith('s')
     if (secondsVisible !== this.secondsVisible) {
@@ -698,11 +706,16 @@ export class LwcAdapter implements ChartAdapter {
           to: previousLogicalRange.to + logicalShift,
         })
       })
-    } else if (options.resetView || !options.preserveViewport || !previousLogicalRange) {
+    } else if (options.resetView || !previousLogicalRange || previousLogicalRange.to <= previousLogicalRange.from) {
       this.resetView()
-    } else if (this.history.length) {
-      // A distant seek has no common anchor. Keep the zoom, not an unrelated index.
-      this.focusTime(this.history[this.history.length - 1].time)
+    } else if (this.history.length && this.chart) {
+      // Dùng độ rộng trước setData: khung tạm sau khi thay dữ liệu có thể đã đổi.
+      this.cancelMotion()
+      this.gestureReserve = 0
+      const scale = this.chart.timeScale()
+      const span = previousLogicalRange.to - previousLogicalRange.from
+      const to = this.priceIndex(this.history.length - 1) + this.rightReserve(span, scale.width())
+      this.withExternalSync(() => scale.setVisibleLogicalRange({ from: to - span, to }))
     }
     this.scheduleCoverage()
     this.restoreManualPriceRange(manualPriceRange)
@@ -786,12 +799,14 @@ export class LwcAdapter implements ChartAdapter {
     const rgb = parseInt(settings.backgroundColor.slice(1), 16)
     const light = ((rgb >> 16) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114) > 128000
     this.indicatorDrawingsPrimitive.light = light
+    this.tradeConnectionsPrimitive.ink = light ? POSITION_VISUAL_INK : '#e6e9ee'
     this.indicatorDrawingsPrimitive.backgroundColor = settings.backgroundColor
     this.indicatorPanes.setTheme(light, settings.backgroundColor)
     this.topCalendars?.invalidate()
     this.candleSeries?.applyOptions({
-      upColor: settings.upColor,
-      downColor: settings.downColor,
+      upColor: settings.hollow ? 'transparent' : settings.upColor,
+      downColor: settings.hollow ? 'transparent' : settings.downColor,
+      priceLineVisible: settings.showPriceLine ?? true,
       wickUpColor: settings.wickUpColor,
       wickDownColor: settings.wickDownColor,
       borderUpColor: settings.borderUpColor,
@@ -800,8 +815,11 @@ export class LwcAdapter implements ChartAdapter {
     })
     this.lineSeries?.applyOptions({ color: settings.lineColor })
     this.setActiveChartType(settings.chartType)
+    const text = this.textOptions()
     this.chart?.applyOptions({
-      layout: { background: { type: ColorType.Solid, color: settings.backgroundColor }, textColor: settings.textColor },
+      crosshair: text.crosshair,
+      layout: { ...text.layout, background: { type: ColorType.Solid, color: settings.backgroundColor }, textColor: settings.textColor },
+      rightPriceScale: { scaleMargins: { top: settings.marginTop ?? 0.08, bottom: settings.marginBottom ?? 0.06 } },
       grid: {
         vertLines: { color: settings.verticalGridColor, visible: settings.showGrid },
         horzLines: { color: settings.horizontalGridColor, visible: settings.showGrid },
@@ -1350,19 +1368,23 @@ export class LwcAdapter implements ChartAdapter {
     this.applyCursorMode()
   }
 
-  private cursorStroke: { style: LineStyle; width: LineWidth } = { style: LineStyle.Dashed, width: 1 }
-  private refreshText = (): void => {
-    if (!this.chart) return
+  private cursorStroke: { style: LineStyle; width: LineWidth; color?: string } = { style: LineStyle.Dashed, width: 1 }
+  private refreshText = (): void => { this.chart?.applyOptions(this.textOptions()) }
+
+  private textOptions() {
     const root = getComputedStyle(document.documentElement)
     const line = root.getPropertyValue('--chart-crosshair-style').trim()
     this.cursorStroke = {
-      style: line === 'solid' ? LineStyle.Solid : line === 'dotted' ? LineStyle.Dotted : LineStyle.Dashed,
+      style: this.appearance.crosshairColor ? LineStyle.Dashed : line === 'solid' ? LineStyle.Solid : line === 'dotted' ? LineStyle.Dotted : LineStyle.Dashed,
       width: Number(root.getPropertyValue('--chart-crosshair-width')) === 2 ? 2 : 1,
+      ...(this.appearance.crosshairColor && { color: this.appearance.crosshairColor }),
     }
-    const fontFamily = root.getPropertyValue('--price-font-family').trim() || UI_FONT_FAMILY
-    const fontSize = Math.round(CHART_FONT_SIZE * station().chartZoom / 100)
-    this.chart.applyOptions({ layout: { fontFamily, fontSize },
-      crosshair: { vertLine: this.cursorStroke, horzLine: this.cursorStroke } })
+    const font = this.appearance.axisFont
+    const fontFamily = font === 'Roboto Mono' ? '"Roboto Mono", "JetBrains Mono Variable", monospace'
+      : font === 'Inter' ? UI_FONT_FAMILY : root.getPropertyValue('--price-font-family').trim() || UI_FONT_FAMILY
+    const fontSize = Math.round((this.appearance.axisFontSize ?? CHART_FONT_SIZE) * station().chartZoom / 100)
+    const stroke = { color: '#787b8688', ...this.cursorStroke }
+    return { layout: { fontFamily, fontSize }, crosshair: { vertLine: stroke, horzLine: stroke } }
   }
 
   private applyCursorMode(): void {
@@ -1395,7 +1417,7 @@ export class LwcAdapter implements ChartAdapter {
     if (this.cursorMode !== 'dot' && this.cursorMode !== 'demonstration') this.removeCursorIndicator()
   }
 
-  private hitTestAxis(event: PointerEvent): 'price' | 'time' | null {
+  private hitTestAxis(event: MouseEvent): 'price' | 'time' | null {
     if (!this.container || !this.chart) return null
     const target = event.target
     const rect = this.container.getBoundingClientRect()
@@ -1938,11 +1960,20 @@ export class LwcAdapter implements ChartAdapter {
 
   resetView(): void {
     this.cancelMotion()
+    if (this.viewportSyncFrame) window.cancelAnimationFrame(this.viewportSyncFrame)
+    this.viewportSyncFrame = 0
+    if (this.areaZoomRestoreState) {
+      this.areaZoomRestoreState = null
+      if (!this.areaZoomSelecting) this.areaZoomChangedHandler({ selecting: false, zoomed: false })
+    }
+    this.cancelAreaZoomSelection()
     if (!this.chart || this.history.length === 0) return
-    const width = this.container?.clientWidth || this.container?.getBoundingClientRect().width || 960
-    const visibleBars = Math.max(60, Math.floor(width / 8))
+    const scale = this.chart.timeScale()
+    const width = scale.width() || this.container?.clientWidth || this.container?.getBoundingClientRect().width || 960
+    const spacing = this.appearance.barSpacing ?? 7
+    const span = Math.min(MAX_VISIBLE_SPAN, Math.max(4, width / spacing - 1))
     this.gestureReserve = 0
-    const rightOffset = Math.max(12, this.rightReserve(visibleBars, width))
+    const rightOffset = this.rightReserve(span, width)
     const to = this.priceIndex(this.history.length - 1) + rightOffset
     // A reset/TF switch is programmatic. Suppress only callbacks caused by
     // this mutation instead of starting a wall-clock throttle that can eat
@@ -1950,8 +1981,8 @@ export class LwcAdapter implements ChartAdapter {
     this.lastViewportDemand = null
     this.withExternalSync(() => {
       this.priceSeries?.priceScale().applyOptions({ autoScale: true })
-      this.chart?.timeScale().applyOptions({ barSpacing: 7, rightOffset })
-      this.chart?.timeScale().setVisibleLogicalRange({ from: to - visibleBars + 1, to })
+      scale.applyOptions({ barSpacing: spacing, rightOffset })
+      scale.setVisibleLogicalRange({ from: to - span, to })
     })
   }
 
@@ -2159,6 +2190,10 @@ export class LwcAdapter implements ChartAdapter {
   }
 
   private rightReserve(span: number, width: number): number {
+    const gap = this.appearance.rightGap
+    if (gap !== undefined && !this.orderPrimitive.lines.length) {
+      return Math.min(span * 0.4, (gap + this.indicatorMarginPx) * (span + 1) / Math.max(1, width))
+    }
     return cameraReserve(span, width, this.indicatorMarginPx, cameraSettings().smart, this.orderPrimitive.lines.length > 0)
   }
 
@@ -2195,15 +2230,16 @@ export class LwcAdapter implements ChartAdapter {
   private boundedViewport(range: { from: number; to: number }, width: number, mode: 'pan' | 'zoom' | 'coverage') {
     const first = this.priceIndex(0), last = this.priceIndex(this.history.length - 1)
     const span = Math.min(range.to - range.from, MAX_VISIBLE_SPAN)
-    const available = Math.min(span, last - first + 1)
     // Kéo tại Latest được chừa nửa khung. Kiểm tra dữ liệu không được
     // thu hẹp lề người dùng vừa chọn về lề mặc định của thao tác zoom.
     if (mode !== 'coverage') {
-      this.gestureReserve = Math.min(Math.max(0, range.to - last), available * (mode === 'pan' ? 0.5 : 0.25))
+      this.gestureReserve = Math.min(Math.max(0, range.to - last), span * (mode === 'pan' ? 0.5 : 0.25))
     }
-    const reserve = Math.max(this.rightReserve(available, width), Math.min(this.gestureReserve, available * 0.5))
+    const reserve = Math.max(this.rightReserve(span, width), Math.min(this.gestureReserve, span * 0.5))
+    // Ưu tiên lề phải khi chưa đủ nến. Để trống bên trái thay vì phóng
+    // nến cho vừa khung; chỉ số âm vẫn kích hoạt tải các trang trước.
     const to = Math.min(last + reserve, Math.max(first + span, range.to))
-    const from = Math.max(first, to - span)
+    const from = to - span
     const tolerance = mode === 'coverage' ? 0.1 : 1e-7
     if (to <= from || (Math.abs(range.from - from) <= tolerance && Math.abs(range.to - to) <= tolerance)) return range
     return { from, to }
@@ -2908,6 +2944,11 @@ export class LwcAdapter implements ChartAdapter {
   }
 
   private handleDrawingDoubleClick = (event: MouseEvent): void => {
+    // Axis resets belong to the chart, not to the tile's maximize or Zen gesture.
+    if (this.hitTestAxis(event)) {
+      event.stopPropagation()
+      return
+    }
     if (this.suppressNextDrawingDoubleClick) {
       this.suppressNextDrawingDoubleClick = false
       event.preventDefault()

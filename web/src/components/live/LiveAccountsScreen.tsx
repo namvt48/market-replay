@@ -12,6 +12,7 @@ import { JournalComposer } from './JournalComposer'
 import { PerformanceCalendar } from '../analytics/PerformanceCalendar'
 import { LineChart } from '../analytics/InteractiveAnalyticsCharts'
 import { mergeLiveCalendars, type AccountStage, type LiveCalendarReport } from './live-calendar'
+import { WorkspaceEmpty } from '../ui/WorkspaceEmpty'
 import { DetailDialog } from '../ui/DetailDialog'
 
 const dollars = new Intl.NumberFormat('en-US', {
@@ -20,8 +21,6 @@ const dollars = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 0,
 })
 const pnlMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
-const calendarDate = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
-const calendarTime = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
 
 // Default $10,000 starting balance, matching the live journal default.
 const DEFAULT_BALANCE_CENTS = 1_000_000
@@ -51,6 +50,8 @@ function pnlLabel(value: number): string {
 }
 
 function CalendarDayDialog({ day, onClose }: { day: CalendarDayState; onClose: () => void }) {
+  const calendarDate = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
+  const calendarTime = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
   const title = calendarDate.format(new Date(`${day.date}T12:00:00Z`))
   return (
     <DetailDialog
@@ -69,7 +70,7 @@ function CalendarDayDialog({ day, onClose }: { day: CalendarDayState; onClose: (
             <ul className="divide-y divide-line">{trades.map((trade) => {
               const exitTimestamp = trade.exitTs < 100_000_000_000 ? trade.exitTs * 1000 : trade.exitTs
               const realized = trade.realizedCents / 100
-              return <li key={trade.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5"><span className="min-w-0"><strong className="block truncate text-ui-body font-semibold text-ink">{trade.symbol} · {trade.side === 'long' ? 'Long' : 'Short'}</strong><time dateTime={new Date(exitTimestamp).toISOString()} className="mt-0.5 block font-mono text-ui-meta text-muted">{calendarTime.format(new Date(exitTimestamp))} UTC · {trade.qty} qty</time></span><strong className={`font-mono text-ui-control tabular-nums ${realized > 0 ? 'text-profit-bright' : realized < 0 ? 'text-loss-bright' : 'text-muted'}`}>{pnlLabel(realized)}</strong></li>
+              return <li key={trade.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5"><span className="min-w-0"><strong className="block truncate text-ui-body font-semibold text-ink">{trade.symbol} · {trade.side === 'long' ? 'Long' : 'Short'}</strong><time dateTime={new Date(exitTimestamp).toISOString()} className="mt-0.5 block font-mono text-ui-meta text-muted">{calendarTime.format(new Date(exitTimestamp))} UTC · Qty {trade.qty}</time></span><strong className={`font-mono text-ui-control tabular-nums ${realized > 0 ? 'text-profit-bright' : realized < 0 ? 'text-loss-bright' : 'text-muted'}`}>{pnlLabel(realized)}</strong></li>
             })}</ul>
           </li>
         ))}</ul> : null}
@@ -190,14 +191,13 @@ export function LiveAccountsScreen() {
 
   return (
     <div className="analytics-root h-full min-h-0 overflow-y-auto overscroll-contain bg-surface-0 text-ink">
-      <header className="sticky top-0 z-10 border-b border-line bg-surface-1">
+      <header className="top-0 z-10 border-b border-line bg-surface-1 lg:sticky">
         <div className="mx-auto flex min-h-(--ui-toolbar) max-w-[126rem] flex-wrap items-center gap-3 px-(--ui-gutter) py-3">
           <a href="/" className="tool-button" aria-label="Back to workspace" title="Back to workspace">
             <ArrowLeft size={16} />
           </a>
-          <h1 className="text-ui-page font-semibold tracking-tight">Live accounts</h1>
-          <span className="shrink-0 rounded-control bg-profit/10 px-2 py-1 text-ui-meta font-semibold text-profit-bright">LIVE</span>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          <h1 className="text-ui-section font-semibold tracking-tight">Live accounts</h1>
+          <div className="ml-auto flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>button]:flex-auto">
             <button type="button" className="secondary-button" aria-label="Create stats template" onClick={() => { createLiveTemplate('Untitled stats template'); setTemplates(loadLiveTemplates()); setEditorOpen(true) }}>
               <Plus size={16} /> Stats template
             </button>
@@ -230,20 +230,16 @@ export function LiveAccountsScreen() {
             <button type="button" className="secondary-button" onClick={() => void refresh()}>Retry</button>
           </div>
         ) : (
-          <div className="grid items-start gap-6 lg:grid-cols-[minmax(24rem,34%)_minmax(0,1fr)]">
-            <section aria-label="Accounts" className="min-w-0 lg:sticky lg:top-24 lg:max-h-[calc(100dvh-11rem)] lg:overflow-auto">
-              <h2 className="mb-2 flex items-center gap-2 text-ui-section font-semibold">Accounts <span className="font-mono text-ui-body text-muted">{rows.length}</span></h2>
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(22rem,34%)_minmax(0,1fr)]">
+            <section aria-label="Accounts" className="min-w-0 lg:sticky lg:top-0 lg:max-h-[calc(100dvh-11rem)] lg:overflow-auto">
+              <h2 className="mb-2.5 flex items-center gap-2 text-ui-section font-semibold">Accounts <span className="font-mono text-ui-body text-muted">{rows.length}</span></h2>
               {rows.length === 0 ? (
-                <div className="grid place-items-center border-y border-line bg-surface-1 px-4 py-12 text-center">
-                  <div>
-                    <NotebookPen size={28} className="mx-auto text-dim" />
-                    <p className="mt-3 text-ui-title font-medium">No live accounts yet</p>
-                    <p className="mx-auto mt-1 max-w-xs text-ui-body text-muted">Create an account to log closed positions and review your trading days.</p>
-                    {!draftOpen && <button type="button" className="secondary-button mt-4" onClick={() => setDraftOpen(true)}>Create first account</button>}
-                  </div>
-                </div>
+                <WorkspaceEmpty icon={NotebookPen} title="No live accounts yet"
+                  detail="Create an account to log closed positions and review your trading days.">
+                  {!draftOpen && <button type="button" className="secondary-button" onClick={() => setDraftOpen(true)}>Create first account</button>}
+                </WorkspaceEmpty>
               ) : (
-                <ul className="divide-y divide-line border-y border-line">
+                <ul className="divide-y divide-line overflow-hidden rounded-panel border border-line">
                   {rows.map(({ session, report, stage, equity }) => {
                     const expanded = expandedId === session.id
                     const name = session.name || 'Live account'
@@ -254,7 +250,7 @@ export function LiveAccountsScreen() {
                             aria-expanded={expanded} aria-label={`Show stats for ${name}`} title={name}
                             className="group flex min-h-(--ui-button) min-w-0 items-center gap-2 text-left hover:text-active-bright aria-expanded:text-active-bright">
                             <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-muted group-aria-expanded:rotate-180" />
-                            <span className="truncate text-ui-title font-semibold">{name}</span>
+                            <span className="min-w-0 text-ui-title font-semibold [overflow-wrap:anywhere]">{name}</span>
                           </button>
                           <div className="text-right" aria-label={`Net P&L ${report ? pnlLabel(report.overview.totalPnl) : 'unavailable'}`}>
                             <span className="block text-ui-meta text-muted">Net P&amp;L</span>
@@ -301,12 +297,11 @@ export function LiveAccountsScreen() {
               )}
             </section>
 
-            <section aria-label="Performance calendar" className="min-w-0 [&_[aria-label$='yearly_performance_calendar']]:grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))]">
+            <section aria-label="Performance calendar" className="min-w-0">
               {reports.length < sessions.length && <p role="alert" className="mb-2 flex flex-wrap items-center gap-3 text-ui-table text-caution-bright">
                 Some accounts are missing from the calendar. <button type="button" className="secondary-button" disabled={loading} onClick={() => void refresh()}>Retry</button>
               </p>}
-              <p className="mb-1 sm:float-right sm:mt-1 text-ui-table text-muted">All accounts · UTC</p>
-              <PerformanceCalendar entries={calendar.entries} initialDate={calendar.initialDate} onSelectDate={(date) => void openCalendarDay(date)} />
+              <PerformanceCalendar context="All accounts · UTC" entries={calendar.entries} initialDate={calendar.initialDate} onSelectDate={(date) => void openCalendarDay(date)} />
             </section>
           </div>
         )}

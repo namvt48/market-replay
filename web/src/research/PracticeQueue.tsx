@@ -1,5 +1,4 @@
 import { useMemo, useState, type SubmitEvent } from 'react'
-import { uiText } from '../locale/text'
 import { stamp, signedR } from './journal-data'
 import { cash } from './ResearchTables'
 import { ReviewChart, useFilm } from './ReviewChart'
@@ -12,7 +11,7 @@ import type { LabProps } from './workbench'
 
 export function PracticeQueue(lab: LabProps) {
   const lock = useReviewLock(lab)
-  if (lock || lab.all.some(t => t.rewoundAt)) return <p>{uiText(lock ?? 'Switch to the active ledger to practice.')}</p>
+  if (lock || lab.all.some(t => t.rewoundAt)) return <p>{lock ?? 'Switch to the active ledger to practice.'}</p>
   return <Queue key={JSON.stringify(lab.batches.map(b => [b.session.id,b.session.cursorTs]))} lab={lab} />
 }
 
@@ -29,7 +28,7 @@ function Queue({ lab }: { lab: LabProps }) {
   return <>
     <div className="lab-row"><h2>Setup practice</h2><span>{queue.due.length} due in this source</span>
       <button className="lab-actions" onClick={() => { advance(0); refresh(n => n+1) }}>Refresh queue</button></div>
-    {queue.error ? <p role="alert">{uiText(queue.error)}</p> : !card ? <>
+    {queue.error ? <p role="alert">{queue.error}</p> : !card ? <>
       {queue.next ? <p>Up to date. Next review: {stamp(queue.next / 1000)} UTC</p>
         : <p>Log a decision on the chart, then exit the replay. Rule violation records have no clear take or pass choice and are excluded.</p>}
       <a href="/home">Research home</a></> : progress >= 10 ? <p>Ten reviews complete. Refresh the queue to start another round.</p>
@@ -79,7 +78,7 @@ function Practice({ card, lab, next }: Question) {
         <label>Entry · ticks<input type="number" required name="entry" /></label>
         <label>Invalidation · ticks<input type="number" required name="stop" /></label>
         <label>Target · ticks<input type="number" required name="target" /></label></div>
-      {error && <p role="alert">{uiText(error)}</p>}<button className="primary-button">Save and compare</button>
+      {error && <p role="alert">{error}</p>}<button className="primary-button">Save and compare</button>
     </form>}
   </>
 }
@@ -91,10 +90,10 @@ function Comparison({ lab, card, result, next }: Question & { result: Progress }
   const entry = linked.length === 1 ? linked[0] : undefined
   const rewound = lab.batches.some(b => b.session.id === plan.sessionId && (b.session.rewound || b.rewound.length))
   return <>
-    <h3>{plan.setup} · {uiText(plan.disposition)}</h3><p>{plan.thesis}</p>
+    <h3>{plan.setup} · {plan.disposition}</h3><p>{plan.thesis}</p>
     <div className="lab-table"><table aria-label="Practice comparison"><thead><tr><th>Field</th><th>Your decision</th><th>Original</th><th>Match</th></tr></thead>
-      <tbody>{compareDecision(plan, result.answer).map(c => <tr key={c.field}><td>{uiText(c.field)}</td><td>{uiText(c.yours)}</td>
-        <td>{uiText(c.original ?? 'Not recorded')}</td><td>{c.same === undefined ? '—' : c.same ? 'Yes' : 'No'}</td></tr>)}</tbody>
+      <tbody>{compareDecision(plan, result.answer).map(c => <tr key={c.field}><td>{c.field}</td><td>{c.yours}</td>
+        <td>{c.original ?? 'Not recorded'}</td><td>{c.same === undefined ? '—' : c.same ? 'Yes' : 'No'}</td></tr>)}</tbody>
     </table></div>
     {rewound ? <p>Replay rewound. The original outcome cannot be linked reliably.</p>
       : linked.length > 1 ? <p>Multiple entries match this plan. No unique outcome can be assigned.</p>

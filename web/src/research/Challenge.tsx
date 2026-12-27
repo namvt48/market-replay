@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react'
+import { CalendarClock, Dices, ShieldCheck } from 'lucide-react'
 import { z } from 'zod'
 import { fetchApi, fetchSymbols, sessionSchema, tradeSchema } from '../api/client'
 import type { ReplaySession, SymbolMeta, Timeframe } from '../api/types'
@@ -12,6 +13,7 @@ import { measure, type Row } from './metrics'
 import type { Catalog } from './records'
 import { cash, EvidenceTable } from './ResearchTables'
 import './research.css'
+import './practice.css'
 
 const modes = {
   random: 'Random days', month: 'Consecutive month', prop: 'Prop firm', rules: 'Rules only',
@@ -140,38 +142,41 @@ function Wizard({ symbols, preferred, created }: WizardProps) {
       created()
     } catch (e) { setError(detail(e)); setReview(false); setBusy(false) }
   }
-  return <form onSubmit={submit}><fieldset className="min-w-0" disabled={busy} onChange={() => setReview(false)}>
-    <div className="lab-grid">
-      <label>Challenge name<input name="name" required maxLength={60} defaultValue="Blind replay" /></label>
-      <label>Draw<select value={mode} onChange={e => setMode(modeSchema.parse(e.target.value))}>
-        {Object.entries(modes).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
-      </select></label>
-      <label>Symbol<select value={symbol.symbol} onChange={e => setCode(e.target.value)}>
-        {symbols.map(s => <option key={s.symbol}>{s.symbol}</option>)}
-      </select></label>
-      {mode !== 'month' && <label>Sessions<input type="number" name="count" required defaultValue={10} min={1} max={250} /></label>}
+  return <form onSubmit={submit}><fieldset className="practice-layout" disabled={busy} onChange={() => setReview(false)}>
+    <div className="practice-sheet">
+      <div className={mode === 'month' ? 'lab-grid practice-trio' : 'lab-grid'}>
+        <label>Challenge name<input name="name" required maxLength={60} defaultValue="Blind replay" /></label>
+        <label>Draw<select value={mode} onChange={e => setMode(modeSchema.parse(e.target.value))}>
+          {Object.entries(modes).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
+        </select></label>
+        <label>Symbol<select value={symbol.symbol} onChange={e => setCode(e.target.value)}>
+          {symbols.map(s => <option key={s.symbol}>{s.symbol}</option>)}
+        </select></label>
+        {mode !== 'month' && <label>Sessions<input type="number" name="count" required defaultValue={10} min={1} max={250} /></label>}
+      </div>
+      <p className="draw-description">{practice(mode) ? 'Practice · ' : ''}{labels[mode]}</p>
+      <h3><CalendarClock size={17} aria-hidden />Session window</h3>
+      <div key={symbol.symbol} className="lab-grid">
+        <label>From<input name="from" type="date" min={from} max={to} defaultValue={from} required /></label>
+        <label>Through<input name="to" type="date" min={from} max={to} defaultValue={to} required /></label>
+        <label>Open · ET<input type="time" name="open" defaultValue="09:30" required /></label>
+        <label>Close · ET<input type="time" name="close" defaultValue="11:30" required /></label>
+      </div>
+      <h3><ShieldCheck size={17} aria-hidden />Risk limits</h3>
+      <div className="lab-grid practice-trio">
+        <label>Risk per trade · %<input name="risk" type="number" step="0.01" min="0.01" max={mode === 'prop' ? 0.5 : 100} defaultValue="0.5" required /></label>
+        <label>Daily loss · %<input name="loss" type="number" step="0.01" min="0.01" max={mode === 'prop' ? 1.5 : 100} defaultValue="1.5" required /></label>
+        <label>Max trades/day<input name="trades" type="number" min={1} max={mode === 'prop' ? 3 : 50} defaultValue={3} required /></label>
+      </div>
     </div>
-    <p className="lab-flag">{practice(mode) ? 'Practice · ' : ''}{labels[mode]}</p>
-    <h3 className="mt-4">Session window</h3>
-    <div key={symbol.symbol} className="lab-grid">
-      <label>From<input name="from" type="date" min={from} max={to} defaultValue={from} required /></label>
-      <label>Through<input name="to" type="date" min={from} max={to} defaultValue={to} required /></label>
-      <label>Open · ET<input type="time" name="open" defaultValue="09:30" required /></label>
-      <label>Close · ET<input type="time" name="close" defaultValue="11:30" required /></label>
-    </div>
-    <h3>Risk limits</h3>
-    <div className="lab-grid">
-      <label>Risk per trade · %<input name="risk" type="number" step="0.01" min="0.01" max={mode === 'prop' ? 0.5 : 100} defaultValue="0.5" required /></label>
-      <label>Daily loss · %<input name="loss" type="number" step="0.01" min="0.01" max={mode === 'prop' ? 1.5 : 100} defaultValue="1.5" required /></label>
-      <label>Max trades/day<input name="trades" type="number" min={1} max={mode === 'prop' ? 3 : 50} defaultValue={3} required /></label>
-    </div>
-    <div className="mb-3 grid items-start gap-x-6 border-y border-line bg-surface-1 px-4 py-1 text-ui-table md:grid-cols-2">
+    <aside className="practice-sheet practice-notes">
+      <h3>Challenge rules</h3>
       <p>Limits use a fixed $50,000 reference (0.50% = {cash(percentCents(0.5))}, 1.50% = {cash(percentCents(1.5))}) and include commissions and stop slippage. One protected entry at a time. The last bar opens flat or liquidates at market. No overnight risk.</p>
       <p>Weekdays with every minute covered, excluding recorded replay and evaluation spans, including archived replays. No replacement, redraw or rewind. Dates, seed and aggregate results stay sealed until all sessions finish.</p>
-    </div>
-    {review && <p role="status" className="lab-flag">Review the values above. Locking commits every day in the draw. You can pause, but cannot abandon a difficult session.</p>}
-    {error && <p role="alert">{error}</p>}
-    <button className="primary-button">{busy ? 'Locking…' : review ? 'Lock draw' : 'Review limits'}</button>
+      {review && <p role="status" className="lab-flag">Review the values above. Locking commits every day in the draw. You can pause, but cannot abandon a difficult session.</p>}
+      {error && <p role="alert">{error}</p>}
+      <button className="primary-button">{busy ? 'Locking…' : review ? 'Lock draw' : 'Review limits'}</button>
+    </aside>
   </fieldset></form>
 }
 
@@ -196,11 +201,10 @@ export function Challenge({ catalog }: ChallengeProps): ReactElement {
   if (!draws) return <p role="status">Opening challenges…</p>
   const active = draws.find(d => d.completed < d.rules.count)
   const done = draws.filter(d => d !== active)
-  return <div className="mx-auto max-w-[96rem]">
+  return <div className="practice-page">
     <section>
       <div className="lab-row lab-heading">
-        <h2>{active ? active.rules.name : 'Blind randomized backtest'}</h2>
-        <span className="shrink-0 rounded-control bg-caution/10 px-2 py-1 text-ui-meta font-semibold text-caution-bright">Challenge</span>
+        <h2><Dices size={21} aria-hidden />{active ? active.rules.name : 'Blind randomized backtest'}</h2>
         <a href="/start" className="ml-auto">All practice modes</a>
       </div>
       {active ? <>
@@ -218,19 +222,21 @@ export function Challenge({ catalog }: ChallengeProps): ReactElement {
         ? <Wizard symbols={symbols} preferred={catalog.sessions[0]?.symbol ?? 'NQ'} created={refresh} />
         : <p className="lab-empty">No supported USD feeds are installed. Add a 1m or 5s USD feed, then refresh.</p>}
     </section>
-    {['Blind draws', 'Practice only'].map((heading, i) => {
-      const records = done.filter(d => (practice(d.rules.mode) || d.contaminated) === !!i)
-      return <section key={heading} aria-label={heading}>
-        <div className="lab-row">
-          <h2>{heading}</h2>
-          <span className="font-mono text-ui-body text-muted">{records.length}</span>
-          {records.length > 0 && <span className="rounded-control bg-surface-3 px-2 py-1 text-ui-meta font-medium text-muted">Read-only</span>}
-        </div>
-        {records.length ? <div className="mt-3 divide-y divide-line border-y border-line bg-surface-1">
-          {records.map(d => <Completed key={d.id} draw={d} />)}
-        </div> : <p>No completed challenges.</p>}
-      </section>
-    })}
+    <div className="draw-history">
+      {['Blind draws', 'Practice only'].map((heading, i) => {
+        const records = done.filter(d => (practice(d.rules.mode) || d.contaminated) === !!i)
+        return <section key={heading} aria-label={heading}>
+          <div className="lab-row">
+            <h2>{heading}</h2>
+            <span className="font-mono text-ui-body text-muted">{records.length}</span>
+            {records.length > 0 && <span className="rounded-control bg-surface-3 px-2 py-1 text-ui-meta font-medium text-muted">Read-only</span>}
+          </div>
+          {records.length ? <div className="mt-3 divide-y divide-line border-y border-line bg-surface-1">
+            {records.map(d => <Completed key={d.id} draw={d} />)}
+          </div> : <p>No completed challenges.</p>}
+        </section>
+      })}
+    </div>
   </div>
 }
 

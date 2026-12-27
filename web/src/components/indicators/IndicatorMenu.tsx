@@ -7,6 +7,8 @@ import { useReplaySelector } from '../../replay/use-replay'
 import { preferenceStorage } from '../../store/preference-sync'
 import { useUiStore } from '../../store/ui-store'
 import { feedCutoff } from '../../replay/truevision/feed-clock'
+import { wallMode } from '../../replay/truevision/feed-trtrade/coverage'
+import { menuCoverage, type Coverage } from '../../replay/truevision/feed-trtrade/read'
 import { groupStudies, loadFavorites, saveFavorites, studyFeed, studyMatches, toggleMember, type FeedMarket } from './indicator-presentation'
 import { trueVisionReview } from './truevision-review'
 import { retryIndicatorCatalog, useIndicatorCatalog } from './use-indicator-catalog'
@@ -66,11 +68,23 @@ interface CatalogProps {
 function containFocus(event: KeyboardEvent<HTMLDivElement>, close: () => void) {
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return }
   if (event.key !== 'Tab') return
-  const targets = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input')
+  const targets = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input, select'))
+    .filter(element => element.getClientRects().length)
   const edge = event.shiftKey ? targets[0] : targets[targets.length - 1]
   if (document.activeElement !== edge) return
   event.preventDefault()
   ;(event.shiftKey ? targets[targets.length - 1] : targets[0])?.focus()
+}
+
+function useArchiveCoverage(enabled: boolean) {
+  const [rows, setRows] = useState<Coverage[] | null>()
+  useEffect(() => {
+    if (!enabled) return
+    let active = true
+    menuCoverage().then(data => { if (active) setRows(data) }, () => { if (active) setRows(null) })
+    return () => { active = false }
+  }, [enabled])
+  return enabled ? rows : undefined
 }
 
 function IndicatorCatalog({ category, setCategory, folded, toggleFold, searchRef, close }: CatalogProps) {
@@ -87,12 +101,22 @@ function IndicatorCatalog({ category, setCategory, folded, toggleFold, searchRef
   const listRef = useRef<HTMLDivElement>(null)
   const snapshot = useReplaySelector(s => {
     const symbol = (s.activeSymbol ?? s.symbol)?.symbol ?? ''
-    return {symbol, tf:s.timeframe, at:feedCutoff(symbol, s.cursorTs, Boolean(s.symbol?.ranges['5s'])), symbols:s.symbols, indicators:s.indicators, error:s.indicatorError}
+    const meta = s.symbols.find(item => item.symbol === symbol)
+    const trtrade = meta?.marketSource === 'trtrade'
+    const fine = Boolean(s.symbol?.ranges['5s'])
+    const at = feedCutoff(symbol, s.cursorTs, fine, trtrade || (meta?.marketSource === 'unified' && !meta.ranges['5s']))
+    return {symbol, tf:s.timeframe, at, trtrade, symbols:s.symbols, indicators:s.indicators, error:s.indicatorError}
   })
   const minuteSymbols = useMemo(() => new Set(snapshot.symbols.filter(s => s.ranges['1m']).map(s => s.symbol)), [snapshot.symbols])
   const {symbol, tf, at} = snapshot
   const blind = useUiStore(s => s.blindReplay)
-  const market = useMemo(() => ({symbol, tf, at, minuteSymbols, blind}), [symbol, tf, at, minuteSymbols, blind])
+  const meta = snapshot.symbols.find(s => s.symbol === symbol)
+  const localFootprint = meta?.localFootprint
+  const unified = meta?.marketSource === 'unified'
+  const trtrade = snapshot.trtrade
+  const archive = useArchiveCoverage(trtrade || unified)
+  const market = useMemo(() => ({symbol, tf, at, minuteSymbols, blind, localFootprint, trtrade, unified, archive}),
+    [symbol, tf, at, minuteSymbols, blind, localFootprint, trtrade, unified, archive])
   const active = useMemo(() => new Map(snapshot.indicators.map(s => [s.scriptId, s.id])), [snapshot.indicators])
   const groups = useMemo(() => groupStudies(catalog.descriptors), [catalog.descriptors])
   const favoriteStudies = useMemo(() => catalog.descriptors.filter(s => favorites.has(s.id)), [catalog.descriptors, favorites])
@@ -102,14 +126,16 @@ function IndicatorCatalog({ category, setCategory, folded, toggleFold, searchRef
     return recent.flatMap(id => byId.get(id) ?? [])
   }, [recent, catalog.descriptors])
   const addStudy = useCallback((study: IndicatorDescriptor) => {
-    replayEngine.addIndicator(study)
+    const live = study.id === 'TV_IVWALL' && archive && wallMode(at,archive) === 'live'
+    replayEngine.addIndicator(live ? { ...study, inputs:study.inputs.map(field =>
+      field.key === 'mode' ? {...field,default:'live'} : field) } : study)
     const next = [study.id, ...recent.filter(id => id !== study.id)].slice(0, 12)
     setRecent(next)
     try {
       preferenceStorage.setItem(recentKey, JSON.stringify(next))
       setHistoryError(false)
     } catch { setHistoryError(true) }
-  }, [recent])
+  }, [recent, archive, at])
   const visible = useMemo(() => {
     if (term) return groups.map(([name, studies]): [string, IndicatorDescriptor[]] => [name, studies.filter(s => studyMatches(s, name, term))]).filter(([, studies]) => studies.length)
     if (category === 'Built-in') return groups
@@ -143,6 +169,12 @@ function IndicatorCatalog({ category, setCategory, folded, toggleFold, searchRef
     setHighlight(row.dataset.studyId)
     row.scrollIntoView?.({block:'nearest'})
   }
+  const categories = [
+    { name: 'Favorites', count: favoriteStudies.length, Icon: Star },
+    { name: 'Recently used', count: recentStudies.length, Icon: Clock3 },
+    { name: 'Built-in', count: catalog.descriptors.length, Icon: Layers },
+    ...(vendor.length ? [{ name: 'TrueVision', count: vendor.length, Icon: Waves }] : []),
+  ]
   const categoryButton = (name: string, count: number, icon?: ReactElement) => <button key={name} type="button" aria-label={name}
     aria-pressed={!term && category === name} className={icon ? undefined : 'ic-sub'} onClick={() => chooseCategory(name)}>
     {icon}{name}<span className="ic-count">{count}</span>
@@ -154,11 +186,17 @@ function IndicatorCatalog({ category, setCategory, folded, toggleFold, searchRef
       <div className="ic-search"><Search size={20} aria-hidden="true" /><input ref={searchRef} type="search" autoFocus autoComplete="off" className="field-input" placeholder="Search by name, ID or category" aria-label="Search indicators" value={query}
         onKeyDown={searchKeys} onChange={e => { setQuery(e.target.value); setHighlight(undefined); if (searchFolded.size) setSearchFolded(new Set()); if (listRef.current) listRef.current.scrollTop = 0 }} /></div>
       <div className="ic-body">
+        <div className="ic-mobile">
+          <select className="field-input" aria-label="Indicator categories" value={term ? '' : category} onChange={event => chooseCategory(event.target.value)}>
+            {term && <option value="" disabled>Search results</option>}
+            {categories.map(({ name, count }) => <option key={name} value={name}>{name} ({count})</option>)}
+            <optgroup label="Categories">
+              {groups.map(([name, studies]) => <option key={name} value={name}>{name} ({studies.length})</option>)}
+            </optgroup>
+          </select>
+        </div>
         <nav aria-label="Indicator categories" className="ic-categories">
-          {categoryButton('Favorites', favoriteStudies.length, <Star size={20} aria-hidden="true" />)}
-          {categoryButton('Recently used', recentStudies.length, <Clock3 size={20} aria-hidden="true" />)}
-          {categoryButton('Built-in', catalog.descriptors.length, <Layers size={20} aria-hidden="true" />)}
-          {vendor.length > 0 && categoryButton('TrueVision', vendor.length, <Waves size={20} aria-hidden="true" />)}
+          {categories.map(({ name, count, Icon }) => categoryButton(name, count, <Icon size={18} aria-hidden="true" />))}
           <div className="ic-browse">Categories</div>
           {groups.map(([name, studies]) => categoryButton(name, studies.length))}
         </nav>

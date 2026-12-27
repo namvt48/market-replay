@@ -1,7 +1,12 @@
+const tapeStudies = ['TV_TAPE', 'DC_SOTI', 'DC_MSTAT'] as const
 /** All public eligibility is derived by the compiler, never supplied as study IDs. */
 export const studies = {
-  prints: ['TV_TAPE', 'DC_SOTI', 'DC_MSTAT'], big: ['TV_BIG', 'TV_BIG2', 'TV_BIG3'],
+  prints: tapeStudies, prints5s: tapeStudies, big: ['TV_BIG', 'TV_BIG2', 'TV_BIG3'],
   heat: ['TV_HEATMAP'], smile: ['TV_SMILE', 'TV_SMILEBOX'], vixClose: ['TV_ER'],
+  footprint: ['TV_PROFILE', 'TV_PROFILE2', 'TV_PANEL_VP', 'TV_PANEL_VP2', 'TV_PANEL_DP', 'TV_PANEL_DP2',
+    'TV_DELTA', 'TV_CVD', 'TV_BIDASK', 'TV_CLUSTER', 'TV_STACKED', 'DC_IMBREJ', 'DC_UA', 'TV_HVN', 'TV_OFPLAN'],
+  gamma0dte: ['TV_PXGAMMA', 'TV_GEXHEAT', 'TV_GEXLV'],
+  options0dte: ['TV_PXGAMMA', 'TV_GEXHEAT', 'TV_GEXLV', 'TV_GREEKS', 'TV_NETGEX', 'TV_LEVELS', 'TV_OPTLV', 'TV_IVWALL'],
 } as const
 export type Kind = keyof typeof studies
 export const maxPacks = 64
@@ -9,8 +14,12 @@ export const maxLookback = 3600
 export type Header = { version: 1; kind: Kind; symbol: string; from: number; until: number; windows: [number, number][] }
 export const note: Record<Kind, string> = {
   prints: 'Local capture: only observed prints inside the requested pack window; averages and session statistics have limited history.',
-  big: 'Local capture: only observed finalized groups; rankings and odds use the bounded window, without historical reference levels.',
+  prints5s: 'TradingKB · closed 5s bars, not event time · partial session',
+  big: 'Local capture: only observed finalized groups; rankings and odds use the bounded window.',
   heat: 'Local capture: observed book snapshots only; persistence is limited to the captured window.',
+  footprint: 'TradingKB · NQ tick bars, not chart OHLCV · partial session',
+  gamma0dte: 'TradingKB · QQQ 0DTE estimate, calls − puts · paired strikes only, no DEX',
+  options0dte: 'TradingKB · QQQ 0DTE estimate · paired exposures, not dealer positioning',
   smile: 'Local capture: current published smile only; no opening comparison surface.',
   vixClose: 'Local capture: previous 16:15 NY VIX close only; no current intraday VIX quote.',
 }

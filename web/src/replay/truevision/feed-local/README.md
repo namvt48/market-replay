@@ -23,7 +23,7 @@ Provide a UTF-8 JSON object (8 MiB maximum); the original reference file can be 
 | Field | Meaning |
 |---|---|
 | `version` | Number `1`. |
-| `kind` | One of the five kinds below. No user-supplied study IDs or JavaScript. |
+| `kind` | One of the kinds below. No user-supplied study IDs or JavaScript. |
 | `symbol`, `dataSymbol` | Exact chart identity and original input instrument. Equal for tape, big and depth. See below for option/VIX bindings. |
 | `sourceSha256` | Lowercase SHA-256 of the original archive file (e.g. use `sha256sum`); verified by the compiler. |
 | `from`, `until` | Inclusive start, exclusive end, in whole Unix **seconds**, of the attested replay coverage. Never declare a full day for a single isolated observation. |
@@ -43,6 +43,26 @@ There is no inferred field mapping for vendor-specific exports. A normalization 
 
 All coverage is **partial**, exact `1m` only. Event packets are capped to the requested start or one hour before the cursor, whichever is later, and never stitched across pack boundaries. The eligible minute must contain an actual publication; before the first publication or during an unwitnessed minute, the menu does not advertise coverage. Fractional timestamps are not rounded up to include the rest of a forming minute. The worker accepts no aggregated forming candles; it returns only events whose event and publication times have both passed. Prices, delta, intraday VIX, IV-wall history and missing option surfaces are not inferred.
 
+## TradingKB — mẫu NQ 1m ngoại tuyến
+
+Riêng `prints5s` dùng cùng cấu trúc dòng như `prints` nhưng theo nến 5 giây đã đóng. Tại nhãn 09:30:55, Tape và footprint tính đến **trước** 09:31:00, kể cả giao dịch lúc 09:30:59 nếu đã công bố trong nến. Tua ngược về :50 chỉ thấy trước :55. Đây không phải replay theo thời gian từng giao dịch. Pack `prints` thường vẫn cắt theo thời điểm công bố thực. Tạo lại pack tick thử cũ để chuyển đồng hồ, không cài cả hai vào cùng khoảng.
+
+Từ web/, chạy Node với tệp Parquet cục bộ có tên gốc. Mỗi lệnh tạo thư mục mới, không tự cài hoặc tải mạng. Giữ kết quả ngoài cây source.
+
+    node src/replay/truevision/tradingkb/sample.mjs ticks 2012-01-05T14:30:00Z 30 /tmp/nq-test NQH12_ticks.parquet 1
+    node src/replay/truevision/tradingkb/sample.mjs options 2026-03-02T14:35:00Z 30 /tmp/qqq-test QQQ_0dte_greeks_1m_2026-03.parquet QQQ_options_0dte_open_interest_2024-2026.parquet
+    node src/replay/truevision/tradingkb/sample.mjs book 2025-05-11T22:01:00Z 5 /tmp/book-test NQ_book_1s_top10_20250511.parquet
+
+Dùng check phía trên cho từng pack (không phải receipt.json), kèm tệp chính. Chỉ install trong bản thử riêng. Giới hạn 60 phút, 64 MiB/tệp; đối chiếu SHA-256 của OI trong receipt.json riêng. Tham số cuối của ticks là side mua (1 hoặc -1); xác nhận với nguồn. Không ghép print thành Big Trades. Footprint gồm phút, OHLC theo tick, volume và các mức [giá,bid,ask]. Cấp từ :55 khi nến 5s cuối đã vào replay và giữ phút đã đóng trong lúc phút kế tiếp của mẫu đang chạy; OHLCV của study lấy từ tick, không thay nến chart. Plan còn dùng nến quá khứ của chart, có thể thiếu profile các phiên trước. Book chỉ có 10 mức mỗi bên, không đổi thang giá.
+
+Smile và options0dte dùng nhãn :55 của phút đầu slot 5 phút làm giả định phát hành, không phải xác nhận độ trễ feed. Mỗi giá spot chỉ ghép với NQ cùng phút đã đóng. Pack gamma0dte cũ chỉ cấp gamma; không cài hai loại chồng thời gian.
+
+- TrueVision Levels và Options Levels: ước tính QQQ 0DTE, không phải qo1. CW/PW là cực đại gamma riêng từng phía; Gamma C/P là cực trị dương/âm của net GEX (call trừ put, triệu USD cho 1%). Flip chỉ hiện nếu tổng GEX tích lũy theo strike đổi dấu hoặc về 0. OI C/P lấy OI lớn nhất mỗi phía; Max Pain tối thiểu hóa payout trên chuỗi OI đã công bố, bỏ nếu thiếu một chân. Đồng hạng OI/Max Pain lấy strike thấp hơn.
+- Greeks: Black–Scholes châu Âu r=q=0, ACT/365 tới 16:00 NY, IV riêng mỗi leg, hai phía long theo OI. DEX theo delta có dấu, VEX cho +1 điểm % IV, CEX tức thời mỗi giờ trôi; triệu USD, không phải vị thế dealer. Net GEX dùng tỷ USD và chia DEX theo cài đặt. Không suy ra signed premium, Dark Pool hoặc các kỳ hạn khác.
+- IV Walls: chọn Walls from → Live và expiry 0. ATM nội suy trên Smile OTM; biên lognormal ±1σ, ±2σ của thời gian còn lại. Không thay phiên EOD bằng intraday.
+- Big Trades 3.0 chỉ bổ sung level ước tính nếu có nhóm khớp thật cùng slot, lấy giá phút đã đóng trước giao dịch. Orderflow Plan → Replay data → Use historical GEX mặc định tắt; khi bật, zone cách CW, PW, Gamma C/P hoặc Flip tối đa 10 điểm được cộng 1 điểm, không cộng dồn. Đây là quy ước thử nghiệm, không phải điểm live trtrade.
+
+Không dùng để backtest trước khi xác nhận timestamp, lịch đóng cửa, roll và nguồn giá.
 ## Offline regression gates
 
 ```sh

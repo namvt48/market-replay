@@ -24,6 +24,22 @@ describe('OhlcLegend', () => {
     expect(screen.queryByText('latest')).not.toBeInTheDocument()
   })
 
+  it('keeps one-tick moves distinguishable from a flat candle', () => {
+    const store = new HoverBarStore()
+    render(<OhlcLegend store={store} precision={2} textColor="#a3a6af" />)
+    const candle = { time: 1_700_000_000, open: 25000, high: 25000.25, low: 24999.75, hovered: true }
+    const showClose = (close: number) => act(() => {
+      store.emit({ ...candle, close })
+      store.flush()
+    })
+    showClose(24999.75)
+    expect(screen.getByText('(-0.0010%)')).toBeInTheDocument()
+    showClose(25000.25)
+    expect(screen.getByText('(+0.0010%)')).toBeInTheDocument()
+    showClose(25000)
+    expect(screen.getByText('(+0.00%)')).toBeInTheDocument()
+  })
+
   it('renders the O/H/L/C readout in the configured price & time text color', () => {
     let frame: FrameRequestCallback | null = null
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { frame = callback; return 1 })

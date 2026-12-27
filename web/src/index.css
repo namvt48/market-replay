@@ -21,22 +21,22 @@
   --text-ui-page--line-height: 2rem;
   --text-ui-kpi: 1.75rem;
   --text-ui-kpi--line-height: 2.25rem;
-  --color-desk: #0d0f12;
-  --color-surface-0: #101318;
-  --color-surface-1: #15181d;
-  --color-surface-2: #1b1f25;
-  --color-surface-3: #252a32;
+  --color-desk: #101318;
+  --color-surface-0: var(--ui-canvas);
+  --color-surface-1: var(--ui-panel-bg);
+  --color-surface-2: var(--ui-control-bg);
+  --color-surface-3: var(--ui-hover);
   --color-chart: #101318;
   --color-chart-text: #a3a6af;
   --color-chart-grid-x: #202532;
   --color-chart-grid-y: #2a2e39;
-  --color-line: #282d35;
-  --color-line-strong: #414854;
-  --color-ink: #e6e9ee;
-  --color-muted: #afb7c4;
-  --color-dim: #98a2b1;
-  --color-active: #285bd7;
-  --color-active-bright: #86afff;
+  --color-line: var(--ui-divider);
+  --color-line-strong: var(--ui-outline);
+  --color-ink: var(--ui-ink);
+  --color-muted: #bbc4d2;
+  --color-dim: #9daabb;
+  --color-active: #295edc;
+  --color-active-bright: #97bdff;
   --color-profit: #25b99a;
   --color-profit-bright: #42d3b4;
   --color-loss: #f06470;
@@ -44,11 +44,11 @@
   --color-caution: #e8ad55;
   --color-caution-bright: #f5bd68;
   --color-evaluation: #c9aeff;
-  --color-focus: #588bff;
+  --color-focus: #78a6ff;
   --color-on-active: #fff;
-  --radius-control: 5px;
-  --radius-panel: 6px;
-  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.38);
+  --radius-control: 7px;
+  --radius-panel: 10px;
+  --shadow-overlay: 0 2px 5px rgb(0 0 0 / 18%), 0 18px 52px rgb(0 0 0 / 38%);
 }
 
 html,
@@ -284,7 +284,7 @@ textarea:focus-visible {
 }
 
 @utility drawing-toolbar {
-  width: 3rem;
+  width: max(2.5rem, var(--ui-button) + .375rem);
   @media (pointer: coarse) { width: 3.25rem; }
 }
 
@@ -424,7 +424,7 @@ textarea:focus-visible {
   min-height: 2.5rem;
   align-items: center;
   justify-content: space-between;
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   padding-inline: 0.75rem;
   font-size: 0.875rem;
   font-weight: 600;
@@ -440,7 +440,7 @@ textarea:focus-visible {
   justify-content: center;
   gap: 0.5rem;
   border: 1px solid var(--color-line-strong);
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   background: var(--color-surface-2);
   padding-inline: 0.75rem;
   font-size: var(--text-ui-control);
@@ -448,8 +448,9 @@ textarea:focus-visible {
   line-height: 1.25rem;
   color: var(--color-ink);
   transition: background-color 120ms ease-out, border-color 120ms ease-out;
-  &:hover:not(:disabled) { border-color: var(--color-dim); background: var(--color-surface-3); }
-  &:disabled { cursor: not-allowed; opacity: 0.35; }
+  &:hover:not(:disabled) { border-color: var(--ui-hover-line); background: var(--color-surface-3); }
+  &:active:not(:disabled) { background: var(--ui-selection); border-color: var(--color-focus); }
+  &:disabled { cursor: not-allowed; }
   & kbd { font-family: "JetBrains Mono Variable", monospace; font-size: 0.75rem; line-height: 1.0625rem; color: var(--color-dim); }
 }
 
@@ -465,9 +466,10 @@ textarea:focus-visible {
   font-weight: 600;
   line-height: 1.25rem;
   color: var(--color-on-active);
-  transition: background-color 120ms ease-out;
+  transition: background-color 120ms ease-out, box-shadow 120ms ease-out;
   &:hover:not(:disabled) { background: var(--ui-pressed); }
-  &:disabled { cursor: not-allowed; opacity: 0.4; }
+  &:active:not(:disabled) { box-shadow: inset 0 2px 4px rgb(0 0 0 / 20%); }
+  &:disabled { cursor: not-allowed; background: var(--color-surface-2); color: var(--color-muted); }
 }
 
 @utility field-label {
@@ -480,28 +482,13 @@ textarea:focus-visible {
 
 @utility field-input {
   min-height: var(--ui-input);
-  border: 1px solid var(--color-line-strong);
-  border-radius: 5px;
-  background: var(--color-surface-0);
-  padding-inline: 0.625rem;
-  font-family: inherit;
+  padding-inline: .6875rem;
   font-size: var(--text-ui-control);
   line-height: 1.25rem;
-  color: var(--color-ink);
-  outline: none;
-  &:focus { border-color: var(--color-active); }
-  &::placeholder { color: var(--color-dim); }
 }
 
 @utility field {
   min-height: var(--ui-input);
-  border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-control);
-  background: var(--color-surface-0);
-  color: var(--color-ink);
-  outline: none;
-  &:focus { border-color: var(--color-active); }
-  &::placeholder { color: var(--color-dim); }
 }
 
 @utility replay-icon-button {

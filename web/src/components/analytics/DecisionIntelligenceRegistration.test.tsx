@@ -20,9 +20,11 @@ describe('Decision Intelligence registration', () => {
   it('loads both decision tabs from their backend endpoints', async () => {
     const user = userEvent.setup()
     render(<AnalyticsScreen />)
-    await user.click(screen.getByRole('tab', { name: 'Edge' }))
+    await user.click(screen.getByRole('button', { name: 'More views' }))
+    await user.click(screen.getByRole('button', { name: 'Edge' }))
     expect(await screen.findByRole('heading', { name: /Edge verdict/ })).toBeVisible()
-    await user.click(screen.getByRole('tab', { name: 'Execution & Discipline' }))
+    await user.click(screen.getByRole('button', { name: 'More views' }))
+    await user.click(screen.getByRole('button', { name: 'Execution & Discipline' }))
     expect(await screen.findByRole('heading', { name: /Execution & discipline/ })).toBeVisible()
   })
 })

@@ -63,7 +63,7 @@ function Timeline({ report:r, data, inspect }: ReportProps) {
   const [start,set] = useState(0)
   return <>
     <Chart report={r} />
-    <p>Peak concurrent sleeves: {r.maxActive} · peak allocated capital in use {cash(r.maxCapital)} · {r.concurrent.toLocaleString()} seconds with overlap.</p>
+    <p>Peak concurrent sleeves: {r.maxActive} · peak allocated capital in use {cash(r.maxCapital)} · {r.concurrent.toLocaleString('en-US')} seconds with overlap.</p>
     <details><summary>Equity and exposure ledger</summary>
       <p>After each timestamp, a sleeve is active from entry up to but not including exit. One active sleeve counts once, including scale-outs. This measures deployed allocations, not margin or notional. {r.instantaneous} same-bar exits have no measurable exposure duration.</p>
       <div className="lab-table lab-numeric"><table aria-label="Portfolio events"><thead>

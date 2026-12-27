@@ -1,4 +1,5 @@
 import { CheckCircle2, Clock3, MinusCircle, XCircle } from 'lucide-react'
+import { useAppearance } from '../../store/appearance'
 import { useMemo, useState, type ReactElement } from 'react'
 import type { AnalyticsPerformance } from '../../api/analytics'
 import { evalStatus, type EvalStatus } from '../../eval/rules'
@@ -145,6 +146,7 @@ interface EquityOverviewProps {
 }
 
 export function EquityOverview({ performance, account }: EquityOverviewProps) {
+  const equity = useAppearance().interfaceMode === 'minimal'
   const [period, setPeriod] = useState<EvalChartPeriod>('all')
   const timeZone = account?.sessionTimezone ?? 'UTC'
   const input = useMemo(() => ({ points: performance.equityCurve, initial: performance.source.initialBalance, period, timeZone }), [performance, period, timeZone])
@@ -155,23 +157,24 @@ export function EquityOverview({ performance, account }: EquityOverviewProps) {
     equity: account.lastEvalEquity,
     trades: account.trades,
   }, account.sessionTimezone) : null
+  const baseline = equity && account ? account.runtime.startBalance : 0
   const referenceLines: LineChartReferenceLine[] = account && accountStatus
     ? [
         ...(account.config.profitTarget > 0
-          ? [{ value: account.config.profitTarget, label: 'Profit target', tone: 'profit' as const }]
+          ? [{ value: baseline + account.config.profitTarget, label: 'Profit target', tone: 'profit' as const }]
           : []),
         ...(account.config.maxTotalLoss > 0
-          ? [{ value: accountStatus.floor - account.runtime.startBalance, label: 'Loss limit', tone: 'loss' as const }]
+          ? [{ value: baseline + accountStatus.floor - account.runtime.startBalance, label: 'Loss limit', tone: 'loss' as const }]
           : []),
       ]
     : []
   const source = performance.source.type === 'evaluation' ? 'Evaluation' : performance.source.type === 'live' ? 'Live account' : 'Replay session'
-  return <section className="rounded-panel border border-line bg-surface-1" aria-labelledby="analytics-equity-heading">
-    <OverviewMetrics performance={performance} />
+  return <section className="rounded-panel bg-surface-1" aria-labelledby="analytics-equity-heading">
+    <OverviewMetrics equity={equity} performance={performance} maxDrawdown={curve?.maxDrawdown ?? null} />
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <h2 id="analytics-equity-heading" className="text-ui-section font-semibold text-ink">Profit and loss</h2>
-        <span className="text-ui-meta text-active-bright">Cumulative P&amp;L</span>
+        <h2 id="analytics-equity-heading" className="text-ui-section font-semibold text-ink">{equity ? 'Equity curve' : 'Profit and loss'}</h2>
+        <span className="text-ui-meta text-active-bright">{equity ? 'Account balance' : 'Cumulative P&L'}</span>
         <span className="text-ui-meta text-loss-bright">Drawdown</span>
         <span className="text-ui-meta text-muted">USD · {timeZone}</span>
       </div>
@@ -182,21 +185,21 @@ export function EquityOverview({ performance, account }: EquityOverviewProps) {
     <div className="overflow-x-auto px-3 pb-2" role="region" aria-label={'Scrollable ' + source.toLowerCase() + ' profit and loss chart'}>
       {result.status === 'error' ? <p role="alert">{result.error.message} <button className="secondary-button" onClick={result.retry}>Retry</button></p>
         : !curve ? <p role="status">Preparing equity curve…</p>
-        : <div className="min-w-[560px]"><LineChart key={period} reportSized includeZero values={curve.values} times={curve.times} pairedDrawdown={curve.drawdown}
-        referenceLines={referenceLines} valueLabel="Cumulative P&L" valueFormatter={dollars.format} timeZone={timeZone}
-        ariaLabel={source + ' profit and loss curve for ' + periods.find(p => p.id === period)?.label + ' period and drawdown on the same time axis'} /></div>}
+        : <LineChart key={period} reportSized includeZero={!equity} values={equity ? curve.balances : curve.values} times={curve.times} pairedDrawdown={curve.drawdown}
+        referenceLines={referenceLines} valueLabel={equity ? 'Account balance' : 'Cumulative P&L'} valueFormatter={dollars.format} timeZone={timeZone}
+        ariaLabel={source + (equity ? ' equity curve for ' : ' profit and loss curve for ') + periods.find(p => p.id === period)?.label + ' period and drawdown on the same time axis'} />}
     </div>
   </section>
 }
 
-function OverviewMetrics({ performance }: Pick<EquityOverviewProps, 'performance'>) {
-  const { overview: o, winners, losers, source } = performance
+function OverviewMetrics({ equity, performance, maxDrawdown }: { equity: boolean; performance: AnalyticsPerformance; maxDrawdown: number | null }) {
+  const { overview: o, winners, losers, source, expectancy } = performance
   const all = { expected: o.totalTrades }
-  return <div className="analytics-stats analytics-headline">
-    <Measure label="Net P&L" help="Sum of net realized profit and loss in USD, after recorded fees. Return = net P&L ÷ starting balance × 100." value={signedDollars.format(o.totalPnl)} tone={resultTone(o.totalPnl)} detail={source.initialBalance ? signedPercent(o.pnlPercent) + ' return' : 'Return undefined'} group={all} />
-    <Measure label="Account balance" help="Starting balance + realized P&L (USD). Open positions are excluded." value={dollars.format(o.accountBalance)} detail={'Start ' + dollars.format(source.initialBalance)} group={all} />
+  return <div className="analytics-stats analytics-headline" data-equity={equity}>
+    <Measure label="Net P&L" help="Sum of net realized profit and loss in USD, after recorded fees. Return = net P&L ÷ starting balance × 100." value={signedDollars.format(o.totalPnl)} tone={resultTone(o.totalPnl)} detail={source.initialBalance ? signedPercent(o.pnlPercent) + ' ' + 'return' : 'Return undefined'} group={all} />
     <Measure label="Win rate" help="Closes above the breakeven threshold ÷ all closed trades × 100. Select to see winners." value={o.winRate.toFixed(2) + '%'} detail={winners.total + 'W / ' + losers.total + 'L'} group={{ match: (row, limit) => row.cents > limit, expected: winners.total }} />
-    <Measure label="Total trades" help="Count of recorded closes, including breakeven trades." value={String(o.totalTrades)} detail={o.longTrades + ' long · ' + o.shortTrades + ' short'} group={all} />
-    <Measure label="Breakeven trades" help="Count of closes with absolute net P&L at or below the applied USD threshold." value={String(o.breakevenTrades)} detail="Within threshold" group={{ match: (row, limit) => Math.abs(row.cents) <= limit, expected: o.breakevenTrades }} />
+    <Measure label="Profit factor" group={{ match: p => p.cents !== 0 }} value={expectancy.profitFactor?.toFixed(2) ?? 'N/A'} detail={expectancy.profitFactor === null ? 'No gross losses' : 'Gross profit / gross loss'} help="Sum of positive P&L ÷ absolute sum of negative P&L. Unitless; undefined when losses are zero." />
+    <Measure label="Max drawdown" help="Largest drop from a previous peak in realized equity, measured at every trade close." value={maxDrawdown === null ? '—' : dollars.format(maxDrawdown)} tone={resultTone(maxDrawdown ?? 0)} detail="Peak to trough" />
+    {!equity && <Measure label="Account balance" help="Starting balance + realized P&L (USD). Open positions are excluded." value={dollars.format(o.accountBalance)} detail={'Start ' + dollars.format(source.initialBalance)} group={all} />}
   </div>
 }

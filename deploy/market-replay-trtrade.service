@@ -1,0 +1,13 @@
+[Unit]
+Description=Collect trtrade market snapshots into private local Market Replay storage
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+ExecStart="@PYTHON@" -m pipeline.trtrade --scheduled
+TimeoutStartSec=25min
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET
+Nice=10

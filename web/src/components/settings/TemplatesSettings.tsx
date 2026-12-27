@@ -75,8 +75,8 @@ export function TemplatesSettings({ initialId }: { initialId?: string }) {
   }, [query, templates])
   const selected = templates.find(template => template.id === selectedId) ?? filtered[0]
   const select = (id: string | null) => { setQuery(''); setSelectedId(id) }
-  return <section aria-labelledby="templates-settings-title" className="flex min-h-full flex-col lg:h-full lg:min-h-[26rem] lg:flex-row">
-    <aside className="flex w-full shrink-0 flex-col border-b border-line bg-surface-0 lg:w-64 lg:border-r lg:border-b-0">
+  return <section aria-labelledby="templates-settings-title" className="flex min-h-full flex-col @min-[42rem]:h-full @min-[42rem]:min-h-[26rem] @min-[42rem]:flex-row">
+    <aside className="flex w-full shrink-0 flex-col border-b border-line bg-surface-0 @min-[42rem]:w-64 @min-[42rem]:border-r @min-[42rem]:border-b-0">
       <div className="border-b border-line p-3">
         <div className="mb-3 flex items-center justify-between gap-2">
           <h2 id="templates-settings-title" className="text-ui-title font-semibold">Journal templates</h2>
@@ -84,7 +84,7 @@ export function TemplatesSettings({ initialId }: { initialId?: string }) {
         </div>
         <input type="search" aria-label="Search templates" value={query} onChange={event => { setQuery(event.target.value); setSelectedId(null) }} className="field-input w-full" placeholder="Search templates" />
       </div>
-      <div className="max-h-48 overflow-y-auto p-2 lg:min-h-0 lg:max-h-none lg:flex-1">
+      <div className="max-h-48 overflow-y-auto p-2 @min-[42rem]:min-h-0 @min-[42rem]:max-h-none @min-[42rem]:flex-1">
         {filtered.map(template => <button key={template.id} type="button" onClick={() => setSelectedId(template.id)} aria-pressed={selected?.id === template.id}
           className="mb-1 flex min-h-(--ui-row) w-full items-center gap-2 rounded-control px-3 text-left text-ui-body text-muted hover:bg-surface-2 aria-pressed:bg-[var(--ui-selection)] aria-pressed:text-active-bright">
           {template.favorite && <Star size={14} fill="currentColor" className="shrink-0" />}<span className="truncate">{template.name}</span>

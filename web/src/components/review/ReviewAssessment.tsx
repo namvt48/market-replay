@@ -56,7 +56,7 @@ function ReviewChoices({ trade, title, choices, color, checklist }: ChoiceProps)
         const tag = group?.tags.find(item => item.name.toLowerCase() === name.toLowerCase())
         const checked = !!tag && selected.includes(tag.id)
         return checklist ? <label key={name} className="flex min-h-(--ui-icon) cursor-pointer items-center gap-2 text-ui-table text-muted hover:text-ink">
-          <input type="checkbox" checked={checked} onChange={() => toggle(name, tag?.id)} className="size-4 accent-active" />{name}
+          <input type="checkbox" checked={checked} onChange={() => toggle(name, tag?.id)} className="size-4 shrink-0 accent-active" />{name}
         </label> : <button key={name} type="button" aria-pressed={checked} onClick={() => toggle(name, tag?.id)}
           className="flex min-h-(--ui-icon) items-center gap-1 rounded-control border border-line-strong px-2 text-ui-table text-muted hover:text-ink aria-pressed:border-active-bright aria-pressed:bg-active/15 aria-pressed:text-active-bright">
           {checked && <Check size={13} />}{name}

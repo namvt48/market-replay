@@ -298,6 +298,7 @@ export const settings = {
   TV_OFPLAN: [
     {"key":"useFootprint","label":"Use recorded footprint","group":"Replay data","kind":"bool","default":true},
     {"key":"closedSessions","label":"Closed sessions (0 = all)","group":"Replay data","kind":"int","default":0,"min":0,"max":60},
+    {"key":"historicalGex","label":"Use historical GEX (recorded or estimated)","group":"Replay data","kind":"bool","default":false},
     {"key":"gradeA","label":"A from (points)","group":"Grades","kind":"int","default":9,"min":1,"max":40},
     {"key":"gradeB","label":"B from (points)","group":"Grades","kind":"int","default":8,"min":1,"max":40},
     {"key":"targets","label":"Targets","group":"On the chart","kind":"bool","default":true},

@@ -1,0 +1,70 @@
+.lab .practice-page {
+  width: min(100%, 84rem);
+  margin: clamp(.75rem, 2vh, 1.5rem) auto;
+  padding: 0;
+  border: 0;
+  container: practice / inline-size;
+}
+.lab .practice-page > section:first-child { margin: 0; padding: 0; border: 0; }
+.lab .practice-page .lab-heading { margin: 0 0 1.125rem; }
+.practice-page :is(h2, h3) { display: flex; align-items: center; gap: .625rem; }
+.practice-page :is(h2, h3) svg { color: var(--color-active-bright); flex: none; }
+.practice-page .lab-heading h2 { margin-right: auto; }
+.practice-page .setup-picker { flex: 0 1 24rem; }
+.practice-page select { text-overflow: ellipsis; }
+.practice-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(19rem, 29%, 24rem);
+  align-items: start;
+  gap: 1.25rem;
+  min-width: 0;
+}
+.practice-sheet {
+  min-width: 0;
+  padding: clamp(1rem, 1.5cqi, 1.375rem);
+  background: var(--color-surface-1);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+}
+.practice-sheet select:disabled { color: var(--color-muted); border-color: var(--color-line); }
+.lab .practice-sheet .lab-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .875rem; margin: .875rem 0 0; }
+.lab .practice-sheet .lab-grid:first-child { margin: 0; }
+.lab .practice-sheet .practice-trio { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.lab .practice-sheet .setup-fields { grid-template-columns: 1.35fr 1.35fr .65fr 1fr; }
+.lab .practice-sheet .setup-rules {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  padding-top: 1rem;
+  margin-top: 1.125rem;
+  border-top: 1px solid var(--color-line);
+}
+.lab .setup-rules p { white-space: pre-wrap; margin: .375rem 0 0; }
+.lab .practice-sheet .draw-description { margin: .75rem 0 0; font-size: var(--text-ui-table); }
+.practice-sheet .lab-grid + h3, .practice-sheet .draw-description + h3 {
+  border-top: 1px solid var(--color-line);
+  padding-top: 1rem;
+  margin-top: 1.125rem;
+}
+.practice-notes { display: grid; gap: 1rem; overflow-wrap: anywhere; }
+.lab .practice-notes p { margin: 0; font-size: var(--text-ui-table); line-height: 1.6; }
+.lab .practice-notes .primary-button { min-height: max(2.25rem, var(--ui-button)); }
+.practice-notes ol { padding-left: 1.375rem; list-style: decimal; }
+.practice-notes li + li { margin-top: .5rem; }
+.practice-notes li::marker { color: var(--color-muted); font-family: var(--font-mono); }
+.draw-history { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; margin-top: .5rem; }
+.draw-history:has(details) { grid-template-columns: 1fr; }
+@container practice (width < 73rem) {
+  .lab .practice-sheet .lab-grid:not(.practice-trio) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container practice (width < 56rem) {
+  .practice-layout, .draw-history { grid-template-columns: minmax(0, 1fr); }
+}
+@container practice (width < 39rem) {
+  .lab .practice-layout .practice-sheet .lab-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 820px) {
+  .lab .practice-page { margin-top: .625rem; }
+  .lab .practice-page .lab-heading { margin-bottom: .875rem; }
+  .practice-sheet { padding: 1rem; }
+  .practice-notes { gap: .875rem; }
+}

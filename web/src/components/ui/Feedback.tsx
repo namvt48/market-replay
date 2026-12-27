@@ -1,5 +1,4 @@
 import { useEffect } from 'react'
-import { uiText } from '../../locale/text'
 import { station, subscribeStation } from '../../store/workstation'
 import './feedback.css'
 
@@ -29,11 +28,12 @@ function hints() {
     if (target===active) return
     hide()
     if (!target || target.matches(':disabled') || target.closest('[data-chart-host]')) return
+    if (e.type === 'focusin' && !target.matches(':focus-visible')) return
     active=target
     timer=window.setTimeout(()=>{
       if (!target.isConnected) return
       const box=target.getBoundingClientRect()
-      const title=target.title || (target.tagName==='HEADER' ? uiText('Drag to move · Double-click to reset') : target.ariaLabel)
+      const title=target.title || (target.tagName==='HEADER' ? 'Drag to move · Double-click to reset' : target.ariaLabel)
       if (!title) return
       const keys=target.getAttribute('aria-keyshortcuts')
       hint.textContent=title + (keys && !title.includes('·') ? ' · '+keys : '')
@@ -42,7 +42,7 @@ function hints() {
       const above=box.top-hint.offsetHeight-7
       hint.style.top=(above>4?above:Math.min(box.bottom+7,innerHeight-hint.offsetHeight-4))+'px'
       hint.style.left=Math.max(4,Math.min(left,innerWidth-hint.offsetWidth-4))+'px'
-    },440)
+    },400)
   }
   const close=['pointerdown','keydown','scroll','focusout','pointerleave','resize']
   for(const event of close) window.addEventListener(event,hide,true)

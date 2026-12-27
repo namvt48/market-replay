@@ -10,6 +10,8 @@ export interface SymbolRange {
 }
 
 export interface SymbolMeta {
+  marketSource?: string
+  localFootprint?: boolean
   symbol: string
   name: string
   kind: string

@@ -1,5 +1,5 @@
-import { RotateCcw, Save } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { ChevronDown, RotateCcw, Save, SlidersHorizontal } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { fetchEconWeek } from '../../api/client'
 import { executionModelSchema, hasStress, instantModel, type ExecutionModel } from '../../fill-engine/execution-model'
 import { challengeRoute } from '../../research/challenge-guard'
@@ -28,30 +28,40 @@ interface InstrumentProps extends RiskProps {
   reset: () => void
 }
 
-const columns = 'grid-cols-[minmax(0,1fr)_8rem_9rem_8rem_var(--ui-icon)]'
-
 function Instrument({ symbol, stop, costs, update, reset }: InstrumentProps) {
-  const isDefault = Number(costs.spreadTicks) === symbol.defaultSlippageTicks && Number(costs.commissionPerSide) === symbol.commissionPerSide
+  const isDefault = costs.spreadTicks !== '' && costs.commissionPerSide !== '' &&
+    Number(costs.spreadTicks) === symbol.defaultSlippageTicks && Number(costs.commissionPerSide) === symbol.commissionPerSide
   const risk = netRisk({ symbol, stop, costs })
-  return <div className={'grid items-center gap-3 border-b border-line py-3 ' + columns}>
+  return <div className="instrument-cost border-b border-line py-2.5">
     <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-2">
         <strong className="text-ui-control text-ink">{symbol.symbol}</strong>
-        <span className={isDefault ? 'text-ui-meta text-dim' : 'text-ui-meta text-active-bright'}>{isDefault ? 'Default' : 'Custom'}</span>
+        {!isDefault && <span className="text-ui-meta text-active-bright">Custom</span>}
       </div>
-      <p className="mt-1 truncate text-ui-meta text-muted" title={symbol.name}>{symbol.name}</p>
+      <p className="mt-1 wrap-anywhere text-ui-meta text-muted" title={symbol.name}>{symbol.name}</p>
     </div>
-    <input aria-label={symbol.symbol + ' spread in ticks'} type="number" required min="0" max={MAX_EXECUTION_COST} step="any" value={costs.spreadTicks}
-      onChange={event => update('spreadTicks', event.target.value)} className="field-input min-w-0 text-right font-mono" />
-    <input aria-label={symbol.symbol + ' commission per side'} type="number" required min="0" max={MAX_EXECUTION_COST} step="0.01" value={costs.commissionPerSide}
-      onChange={event => update('commissionPerSide', event.target.value)} className="field-input min-w-0 text-right font-mono" />
-    <span className="text-right font-mono text-ui-table text-ink">{money(risk === null ? null : -risk)} <span className="font-sans text-ui-meta text-dim">{symbol.currency}</span></span>
-    <button type="button" onClick={reset} className="tool-button" aria-label={'Reset ' + symbol.symbol + ' costs'} title="Reset to instrument defaults"><RotateCcw size={15} /></button>
+    <label>
+      <span>Slippage (ticks)</span>
+      <input aria-label={symbol.symbol + ' spread in ticks'} type="number" required min="0" max={MAX_EXECUTION_COST} step="any" value={costs.spreadTicks}
+        onChange={event => update('spreadTicks', event.target.value)} className="field-input min-w-0 text-right font-mono" />
+    </label>
+    <label>
+      <span>Commission / side</span>
+      <input aria-label={symbol.symbol + ' commission per side'} type="number" required min="0" max={MAX_EXECUTION_COST} step="0.01" value={costs.commissionPerSide}
+        onChange={event => update('commissionPerSide', event.target.value)} className="field-input min-w-0 text-right font-mono" />
+    </label>
+    <div className="instrument-risk">
+      <span>Est. net risk</span>
+      <span className="text-right font-mono text-ui-table text-ink">{money(risk === null ? null : -risk)} <span className="font-sans text-ui-meta text-dim">{symbol.currency}</span></span>
+    </div>
+    {!isDefault && <button type="button" onClick={reset} className="tool-button" aria-label={'Reset ' + symbol.symbol + ' costs'} title="Reset to instrument defaults">
+      <RotateCcw size={15} />
+    </button>}
   </div>
 }
 
 const modelField = 'field-input w-full min-w-0 text-right font-mono text-ink'
-const fieldGrid = 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3'
+const fieldGrid = 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] items-end gap-3 [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1'
 const utcString = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 19).replace('T', ' ')
 const timeValue = (minutes: number) => Number.isFinite(minutes)
   ? String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0') : ''
@@ -124,11 +134,7 @@ function ExecutionControls({ model, change, locked }: ModelProps & { locked: boo
   const utc = (key: 'spreadStartUtc' | 'spreadEndUtc', label: string) =>
     <label>{label}<input type="time" required className={modelField} value={timeValue(model[key])}
       onChange={event => change({ [key]: event.target.valueAsNumber / 60000 })} /></label>
-  return <fieldset className="my-4 grid min-w-0 gap-3 border-b border-line pb-4 text-ui-table text-muted">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="text-ui-control font-medium text-ink">Execution model</h3>
-      <button type="button" className="text-active-bright hover:underline" onClick={() => change(instantModel)}>Reset model</button>
-    </div>
+  return <fieldset aria-label="Execution model" className="grid min-w-0 gap-3 border-t border-line p-3 text-ui-table text-muted">
     <div className={fieldGrid}>
       <label>Order latency<select className="field-input w-full text-ink" value={model.latency}
         onChange={event => change({ latency: event.target.value as ExecutionModel['latency'] })}>
@@ -155,6 +161,7 @@ function ExecutionControls({ model, change, locked }: ModelProps & { locked: boo
       <p>News stress applies once per fill inside overlapping windows, from the start through the last bar before the end. Zero turns it off.</p>
       <ScheduledNews model={model} change={change} />
     </>}
+    <button type="button" className="secondary-button justify-self-start" onClick={() => change(instantModel)}>Reset model</button>
   </fieldset>
 }
 
@@ -178,6 +185,7 @@ export function ExecutionSettings({ symbols }: { symbols: SymbolMeta[] }) {
   const [draft, setDraft] = useState<Record<string, Partial<CostInputs>>>({})
   const [stop, setStop] = useState('10')
   const [message, report] = useState('')
+  const saveStatus = useRef<HTMLSpanElement>(null)
   const dirty = modelDraft !== null || Object.keys(draft).length > 0
   if (challengeRoute) return <p role="status" className="p-6 text-ui-body text-muted">Execution costs and latency are locked for this challenge.</p>
   const costs = (meta: SymbolMeta): CostInputs => ({
@@ -204,47 +212,67 @@ export function ExecutionSettings({ symbols }: { symbols: SymbolMeta[] }) {
       setModelDraft(null)
       setDraft({})
       report('Saved for future sessions')
+      saveStatus.current?.focus({ preventScroll: true })
     } catch { report('Could not save all costs. Check your inputs and browser storage.') }
   }
   return <div className="flex min-h-full flex-col px-4 sm:px-6">
-    <div className="pt-5">
-      <h2 id="execution-settings-title" className="text-ui-section font-semibold text-ink">Spreads &amp; commissions</h2>
-      <p className="mt-1 text-ui-body text-muted">Changes apply to new replays and evaluations. Active positions keep their original costs.</p>
-      <details className="mt-3 text-ui-table text-muted">
+    <div className="execution-heading">
+      <h2 id="execution-settings-title">Slippage &amp; commissions</h2>
+      <p className="text-ui-table text-muted">Costs apply to new replays and evaluations.</p>
+      <details className="text-ui-table text-muted">
         <summary className="cursor-pointer font-medium text-active-bright">How orders fill</summary>
-        <p className="mt-2 max-w-prose">Market and stop fills incur slippage per side. Fractional ticks affect P/L to the nearest cent; chart prices use whole ticks. Limit orders fill at their price or better. Commission applies per contract on every fill.</p>
+        <p className="mt-2 max-w-prose">Market and stop fills incur slippage per side. Fractional ticks affect P/L to the nearest cent. Chart prices use whole ticks. Limit orders fill at their price or better. Commission applies per contract on every fill.</p>
         <p className="mt-2 max-w-prose">Protection starts on the entry bar. Opening gaps fill first. If the order of touches is unknown, the stop wins and an uncertain target is deferred.</p>
       </details>
     </div>
-    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-y border-line py-3">
-      <div className="flex-[1_1_16rem]"><h3 className="text-ui-control font-medium">Risk preview</h3>
-        <p className="mt-1 max-w-prose text-ui-table text-muted">One contract, market entry and stop exit, including base costs only. Latency, stress and gaps can increase losses. This example does not set an order stop.</p>
+    <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+      <div className="flex-[1_1_16rem]"><h3 className="text-ui-control font-semibold">Risk preview</h3>
+        <p className="mt-1 max-w-prose text-ui-table text-muted">Estimate for one contract with a market entry and stop exit. Gaps, latency and stress can increase losses.</p>
       </div>
-      <label className="flex items-center gap-2 text-ui-table text-muted">Stop distance (ticks)
+      <label className="flex items-center gap-2 text-ui-table text-muted">Preview stop (ticks)
         <input className="field-input w-24 text-right font-mono" type="number" min="1" step="1" value={stop} onChange={event => setStop(event.target.value)} />
       </label>
     </div>
-    <form data-unsaved={dirty} aria-labelledby="execution-settings-title" onSubmit={event => { event.preventDefault(); save() }} className="flex flex-1 flex-col">
+    <form data-unsaved={dirty} onInvalid={event => {
+      const details = event.target instanceof Element && event.target.closest('details')
+      if (details) details.open = true
+    }} aria-labelledby="execution-settings-title" onSubmit={event => { event.preventDefault(); save() }} className="flex flex-1 flex-col">
       {!parsed.success && <p role="alert">Invalid saved execution settings. Reset the model before saving.</p>}
-      <ExecutionControls key={revision} model={model} locked={blind || sealed} change={patch => {
-        if (patch === instantModel) resetControls(n => n + 1)
-        setModelDraft(current => ({ ...(current ?? model), ...patch })); report('Unsaved changes')
-      }} />
-      <div className="min-w-0 overflow-x-auto">
-        <div className="min-w-[40rem]">
-          <div className={'grid items-center gap-3 border-b border-line py-3 text-right text-ui-meta font-medium text-muted ' + columns}>
-            <span className="text-left">Instrument</span><span>Slippage · ticks</span><span>Commission / side</span><span>Est. net risk</span><span className="sr-only">Reset</span>
-          </div>
-          {symbols.map(symbol => <Instrument key={symbol.symbol} symbol={symbol} costs={costs(symbol)} stop={Number(stop)}
-            update={(name, value) => update(symbol.symbol, { [name]: value })}
-            reset={() => update(symbol.symbol, { spreadTicks: symbol.defaultSlippageTicks, commissionPerSide: symbol.commissionPerSide })} />)}
+      <details className="execution-model" open={storedModel !== undefined || !parsed.success}>
+        <summary>
+          <SlidersHorizontal size={16} aria-hidden="true" />
+          <span className="font-medium">Execution model</span>
+          <span className="text-ui-table text-muted">
+            {model.latency === 'instant' ? 'Instant · next open' : model.latency === 'fixed' ? 'Fixed latency' : 'Seeded random latency'}
+            {hasStress(model) && <> · <span>Custom</span></>}
+          </span>
+          <ChevronDown size={16} aria-hidden="true" />
+        </summary>
+        <ExecutionControls key={revision} model={model} locked={blind || sealed} change={patch => {
+          if (patch === instantModel) resetControls(n => n + 1)
+          setModelDraft(current => ({ ...(current ?? model), ...patch }))
+          report('Unsaved changes')
+        }} />
+      </details>
+      <div className="instrument-costs">
+        <div className="instrument-head border-y border-line py-2 text-right text-ui-meta font-medium text-muted">
+          <span className="text-left">Instrument</span><span>Slippage (ticks)</span><span>Commission / side</span><span>Est. net risk</span><span className="sr-only">Reset</span>
         </div>
+        {symbols.map(symbol => <Instrument key={symbol.symbol} symbol={symbol} costs={costs(symbol)} stop={Number(stop)}
+          update={(name, value) => update(symbol.symbol, { [name]: value })}
+          reset={() => update(symbol.symbol, { spreadTicks: symbol.defaultSlippageTicks, commissionPerSide: symbol.commissionPerSide })} />)}
       </div>
       {!symbols.length && <p role="status" className="py-6 text-ui-body text-muted">No instrument metadata available. Check your data source.</p>}
-      <footer className="sticky bottom-0 mt-auto flex flex-wrap items-center justify-end gap-3 border-t border-line bg-surface-1 py-4">
-        <span role="status" className="mr-auto text-ui-table text-muted">{message}</span>
-        {dirty && <button type="button" className="secondary-button" onClick={() => { setDraft({}); setModelDraft(null); resetControls(n => n + 1); report('Changes discarded') }}>Discard</button>}
-        <button type="submit" disabled={!dirty || !symbols.length} className="primary-button"><Save size={15} />Save costs</button>
+      <footer className="execution-footer sticky bottom-0 mt-auto flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface-1 py-3">
+        <span ref={saveStatus} tabIndex={-1} role="status" className="mr-auto text-ui-table text-muted">{message}</span>
+        {dirty && <button type="button" className="secondary-button" onClick={() => {
+          setDraft({})
+          setModelDraft(null)
+          resetControls(n => n + 1)
+          report('Changes discarded')
+          saveStatus.current?.focus({ preventScroll: true })
+        }}>Discard</button>}
+        <button type="submit" disabled={!dirty || !symbols.length} className="primary-button gap-2"><Save size={15} />Save costs</button>
       </footer>
     </form>
   </div>

@@ -80,7 +80,8 @@ export function formatChartTime(timestamp: number, timezone: ChartTimezone, incl
   let formatter = clockFormats.get(key)
   if (!formatter) {
     formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: context.timeZone, year: includeDate ? 'numeric' : undefined, month: includeDate ? 'short' : undefined,
+      timeZone: context.timeZone, year: includeDate ? 'numeric' : undefined,
+      month: includeDate ? 'short' : undefined,
       day: includeDate ? '2-digit' : undefined, hour: '2-digit', minute: '2-digit',
       second: includeSeconds ? '2-digit' : undefined, hourCycle: 'h23',
     })
@@ -90,9 +91,16 @@ export function formatChartTime(timestamp: number, timezone: ChartTimezone, incl
 }
 
 export function formatChartDate(timestamp: number, timezone: ChartTimezone): string {
-  const context = chartTimezoneIntlContext(timezone)
-  const date = new Date((timestamp + context.offsetSeconds) * 1000)
-  return new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: '2-digit', timeZone: context.timeZone }).format(date)
+  const { timeZone, offsetSeconds } = chartTimezoneIntlContext(timezone)
+  const key = timeZone + '/date'
+  let formatter = clockFormats.get(key)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      year: 'numeric', month: 'short', day: '2-digit', timeZone,
+    })
+    clockFormats.set(key, formatter)
+  }
+  return formatter.format((timestamp + offsetSeconds) * 1000)
 }
 
 export function chartTimezoneDateValue(timestamp: number, timezone: ChartTimezone): string {

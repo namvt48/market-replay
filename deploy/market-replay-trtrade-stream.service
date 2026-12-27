@@ -1,0 +1,13 @@
+[Unit]
+Description=Capture licensed trtrade market updates during New York futures sessions
+
+[Service]
+Type=exec
+WorkingDirectory=@REPO@
+ExecStart="@PYTHON@" -m pipeline.trtrade --stream
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET
+Nice=10
+TimeoutStopSec=20s

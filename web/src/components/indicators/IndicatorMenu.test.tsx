@@ -5,11 +5,14 @@ import type { IndicatorDescriptor } from '../../api/types'
 import { IndicatorMenu } from './IndicatorMenu'
 
 const descriptors: IndicatorDescriptor[] = [
+  { id: 'TV_CVD', name: 'Cumulative Delta', version: 1, meta: { onMainPanel: false, family: 'TrueVision · Order flow', requires: 'Historical bar delta' }, inputs: [] },
   { id: 'IXR_GBR69', name: 'GB Range 69', version: 1, meta: { onMainPanel: true, family: 'TrueVision · The Range' }, inputs: [] },
   { id: 'IXR_CBMOR', name: 'CB MOR 2.0', version: 1, meta: { onMainPanel: true, family: 'TrueVision · The Range' }, inputs: [] },
   { id: 'RSI', name: 'Relative Strength Index', version: 1, meta: { onMainPanel: false, family: 'TrueVision · Oscillators' }, inputs: [] },
   { id: 'TV_BIG', name: 'Big Trades', version: 1, meta: { onMainPanel: true, family: 'TrueVision · Order flow', requires: 'historical trade prints' }, inputs: [] },
   { id: 'TV_ER', name: 'Expected Range', version: 1, meta: { onMainPanel: true, requiredSymbol: 'VIX', requires: 'VIX closes' }, inputs: [] },
+  { id:'TV_IVWALL', name:'IV Walls', version:1, meta:{onMainPanel:true, requires:'IV'}, inputs:[{key:'mode',label:'Mode',kind:'str',default:'eod'}] },
+  { id:'TV_PREMSTRIKE', name:'Premium by Strike', version:1, meta:{onMainPanel:true, requires:'Premium'}, inputs:[] },
 ]
 
 const mocks = vi.hoisted(() => ({
@@ -60,6 +63,63 @@ describe('IndicatorMenu', () => {
     expect(search).toHaveValue('TV_BIG')
   })
 
+  it('shows Unified for local footprint even on days with an embedded pack', async () => {
+    const t = Date.parse('2026-12-02T10:10:55-05:00') / 1000
+    mocks.snapshot.cursorTs = t
+    const nq = { symbol: 'NQ', marketSource: 'unified', localFootprint: true, ranges: { '1m': { from: 1, to: t } } }
+    mocks.snapshot.symbols = [nq]
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 503 }))
+    try {
+      const { rerender } = render(<IndicatorMenu />)
+      await open()
+      expect(button('Add Cumulative Delta')).toHaveTextContent('Unified')
+      expect(button('Add Big Trades')).toBeEnabled()
+      expect(button('Add Expected Range')).toBeDisabled()
+      mocks.snapshot.cursorTs = Date.parse('2026-12-24T10:00:00-05:00') / 1000
+      rerender(<IndicatorMenu />)
+      expect(button('Add Big Trades')).toBeDisabled()
+    } finally { vi.unstubAllGlobals() }
+  })
+  it('checks the active trtrade day instead of borrowing embedded NQ packs on rewind', async () => {
+    const t = Date.parse('2026-12-24T10:00:00-05:00') / 1000
+    const nq = { symbol: 'NQ', marketSource: 'trtrade', localFootprint: true, ranges: { '1m': { from: 1, to: t } } }
+    mocks.snapshot.cursorTs = t + 59
+    mocks.snapshot.symbols = [nq]
+    vi.stubGlobal('fetch', async (url:string) => url.endsWith('?coverage=1') ? Response.json({version:1,rows:[
+      {symbol:'NQ',day:'2026-12-24',kind:'premstrike',status:'UNVERIFIED',first:t+58},
+    ]}) : Response.json([['NQ','big','2026-12-24',t+50,t+58],['QQQ','premium','2026-12-24',t-120,t,2],
+      ['QQQ','ivwalls','2026-12-24',t,t],['NQ','spot','2026-12-24',t,t]]))
+    try {
+      const { rerender } = render(<IndicatorMenu />)
+      await open()
+      expect(await screen.findByText(/trtrade · grouped/)).toBeVisible()
+      expect(button('Add Big Trades')).toBeEnabled()
+      expect(button('Add Cumulative Delta')).toHaveTextContent('trtrade')
+      expect(button('Add Premium by Strike')).toBeEnabled()
+      await userEvent.click(button('Add IV Walls'))
+      expect(mocks.addIndicator).toHaveBeenCalledWith(expect.objectContaining({id:'TV_IVWALL',
+        inputs:[expect.objectContaining({key:'mode',default:'live'})]}))
+      mocks.snapshot.cursorTs = t + 57
+      rerender(<IndicatorMenu />)
+      expect(button('Add Premium by Strike')).toBeDisabled()
+      mocks.snapshot.cursorTs = Date.parse('2026-12-02T10:10:55-05:00') / 1000
+      rerender(<IndicatorMenu />)
+      expect(button('Add Big Trades')).toBeDisabled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+  it('offers local M1 delta without advertising unverified coverage or grouped trades', async () => {
+    const { rerender } = render(<IndicatorMenu />)
+    await open()
+    expect(button('Add Cumulative Delta')).toBeDisabled()
+    const nq = { symbol: 'NQ', localFootprint: true, ranges: { '1m': { from: 1000, to: 2000 } } }
+    mocks.snapshot.symbols = [nq]
+    rerender(<IndicatorMenu />)
+    expect(button('Add Cumulative Delta')).toBeEnabled()
+    expect(button('Add Cumulative Delta')).toHaveTextContent('FXReplay')
+    expect(button('Add Big Trades')).toBeDisabled()
+  })
   it('enables Expected Range only with a local VIX minute inventory', async () => {
     const { rerender } = render(<IndicatorMenu />)
     const { user } = await open()

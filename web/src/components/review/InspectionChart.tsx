@@ -68,9 +68,10 @@ function Candles({ bars, trade, stage }: { bars: ChartBarTicks[]; trade: ReviewT
   }
   const y = (price: number) => min === max ? 72 : 10 + (max - price) * 122 / (max - min)
   const label = (price: number) => price > max ? 12 : price < min ? 132 : y(price)
-  const step = 510 / bars.length
-  return <svg role="img" aria-label={trade.symbol + ' ' + stage + ' execution window'} className="mx-auto w-full max-w-[min(100%,120dvh)]" viewBox="0 0 630 144">
-    <g className="text-line" stroke="currentColor" strokeDasharray="3 4"><path d="M0 36H510 M0 72H510 M0 108H510" /></g>
+  const plotWidth = stage === 'Before' ? 630 : 490
+  const step = plotWidth / bars.length
+  return <svg role="img" aria-label={trade.symbol + ' · ' + stage + ' · Execution window'} className="mx-auto w-full max-w-[min(100%,105dvh)]" viewBox="0 0 630 144">
+    <g className="text-line" stroke="currentColor" strokeDasharray="3 4"><path d={`M0 36H${plotWidth} M0 72H${plotWidth} M0 108H${plotWidth}`} /></g>
     {bars.map((bar, i) => {
       const x = (i + 0.5) * step
       return <g key={bar.time} stroke="currentColor" className={bar.closeTicks >= bar.openTicks ? 'text-profit-bright' : 'text-loss-bright'}>
@@ -79,9 +80,9 @@ function Candles({ bars, trade, stage }: { bars: ChartBarTicks[]; trade: ReviewT
       </g>
     })}
     {levels.map((price, i) => price !== null && <g key={i} className={i ? 'text-ink' : 'text-active-bright'}>
-      {price >= min && price <= max && <path stroke="currentColor" strokeDasharray="4 3" d={'M0,' + y(price) + ' H510'} />}
-      <text x="622" textAnchor="end" y={i && levels[0] !== null && Math.abs(label(price) - label(levels[0])) < 16
-        ? label(levels[0]) + (label(levels[0]) > 74 ? -14 : 22) : label(price) + 4} fill="currentColor" fontSize="13" fontFamily="monospace">
+      {price >= min && price <= max && <path stroke="currentColor" strokeDasharray="4 3" d={'M0,' + y(price) + ' H' + plotWidth} />}
+      <text x="624" textAnchor="end" y={i && levels[0] !== null && Math.abs(label(price) - label(levels[0])) < 16
+        ? label(levels[0]) + (label(levels[0]) > 74 ? -14 : 22) : label(price) + 4} fill="currentColor" fontSize="11" fontFamily="monospace">
         {price > max ? '↑ ' : price < min ? '↓ ' : ''}{i ? 'Exit ' : 'Entry '}{price}
       </text>
     </g>)}

@@ -84,8 +84,8 @@ export function AnalyticsInsightStrip({ report }: { report: AnalyticsReportView 
       </div>)}
     </div>}
     {report.calendarEntries.length > 1 && <div className="flex flex-wrap items-center gap-3 border-t border-line py-2 text-ui-table">
-      <label className="flex items-center gap-2 text-muted">Daily breakdown
-        <select className="field-input" value={selectedDay ?? ''} onChange={event => setSelectedDay(event.target.value || null)}>
+      <label className="flex min-w-0 flex-wrap items-center gap-2 text-muted">Daily breakdown
+        <select className="field-input max-w-full" value={selectedDay ?? ''} onChange={event => setSelectedDay(event.target.value || null)}>
           <option value="">{report.calendarEntries.length} active days</option>
           {report.calendarEntries.map(entry => <option key={entry.date} value={entry.date}>{entry.date} · {money.format(entry.pnl)}</option>)}
         </select>

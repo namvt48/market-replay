@@ -88,12 +88,10 @@ func (s *Server) launchChallenge(ctx context.Context, store challengeStore, id s
 	if err != nil {
 		return run, err
 	}
-	err = s.Registry.WithDataset(run.Rules.Symbol, run.Rules.Feed, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
-		if run.Rules.Digest != f.ContentDigest() {
-			return fmt.Errorf("%w: restore the original local feed to resume", storage.ErrJournalConflict)
-		}
-		return nil
-	})
+	version, err := s.Registry.Version(run.Rules.Symbol, run.Rules.Feed)
+	if err == nil && run.Rules.Digest != version {
+		err = fmt.Errorf("%w: restore the original local feed to resume", storage.ErrJournalConflict)
+	}
 	return run, err
 }
 
@@ -135,7 +133,12 @@ func (s *Server) drawChallenge(r *http.Request, store challengeStore) (string, e
 		return "", err
 	}
 	var pool []sqlite.ChallengeDay
-	err = s.Registry.WithDataset(rules.Symbol, rules.Feed, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
+	first, e1 := time.ParseInLocation(time.DateOnly, rules.From, contextNY)
+	last, e2 := time.ParseInLocation(time.DateOnly, rules.To, contextNY)
+	if e1 != nil || e2 != nil || first.After(last) || last.After(first.AddDate(30, 0, 0)) {
+		return "", fmt.Errorf("%w: invalid challenge dates", errBadRequest)
+	}
+	err = s.Registry.WithRange(r.Context(), rules.Symbol, rules.Feed, first.AddDate(0, 0, -7).Unix(), last.AddDate(0, 0, 7).Unix(), func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
 		rules.Digest = f.ContentDigest()
 		var err error
 		pool, err = s.challengePool(r.Context(), f, rules)

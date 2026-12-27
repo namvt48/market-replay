@@ -1,5 +1,5 @@
 import { useMemo, type ReactElement } from 'react'
-import { DEFAULT_CHART_TIMEZONE, formatChartTime, type ChartTimezone } from '../../replay/chart-timezone'
+import { DEFAULT_CHART_TIMEZONE, formatChartTime, timezoneLabel, type ChartTimezone } from '../../replay/chart-timezone'
 import { useUiStore } from '../../store/ui-store'
 import { useHoverBar, type HoverBarStore } from '../../replay/hover-bar-store'
 import './chart-hud.css'
@@ -8,7 +8,7 @@ const formatVolume = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }
 
 export function VolumeLegend({ store, top }: { store: HoverBarStore; top: number }) {
   const bar = useHoverBar(store)
-  return <div className="chart-volume" style={{ top }} aria-label="Volume"><span>Vol</span> {bar?.volume === undefined ? '—' : formatVolume.format(bar.volume)}</div>
+  return <div className="chart-volume" style={{ top: `calc(var(--chart-header-space, 0px) + ${top}px)` }} aria-label="Volume"><span>Vol</span> {bar?.volume === undefined ? '—' : formatVolume.format(bar.volume)}</div>
 }
 
 interface OhlcLegendProps {
@@ -16,6 +16,7 @@ interface OhlcLegendProps {
   precision: number
   textColor: string
   timezone?: ChartTimezone
+  compact?: boolean
   seconds?: boolean
 }
 
@@ -29,15 +30,18 @@ function isDarkText(color: string): boolean {
   return (0.299 * r + 0.587 * g + 0.114 * b) < 128
 }
 
-export function OhlcLegend({ store, precision, textColor, timezone = DEFAULT_CHART_TIMEZONE, seconds = false }: OhlcLegendProps): ReactElement {
+export function OhlcLegend({ store, precision, textColor, timezone = DEFAULT_CHART_TIMEZONE, seconds = false, compact = false }: OhlcLegendProps): ReactElement {
   const bar = useHoverBar(store)
-  const hoveredAt = bar?.hovered ? bar.time : undefined
+  const timestamp = bar?.time
   const blind = useUiStore((state) => state.blindReplay)
-  const time = useMemo(() => hoveredAt === undefined ? null : formatChartTime(hoveredAt, timezone, !blind, seconds), [blind, hoveredAt, timezone, seconds])
+  const time = useMemo(() => timestamp === undefined ? null : formatChartTime(timestamp, timezone, !blind, seconds), [blind, timestamp, timezone, seconds])
   if (!bar) return <div className="chart-ohlc" aria-label="OHLC unavailable" />
   const change = bar.close - bar.open
   const percent = bar.open === 0 ? null : change / bar.open * 100
   const sign = change >= 0 ? '+' : ''
+  // Preserve the direction of a one-tick move even on a high-priced contract.
+  const percentText = percent !== null && percent !== 0 && Math.abs(percent) < 0.005
+    ? percent.toPrecision(2) : percent?.toFixed(2)
   const onLightChart = isDarkText(textColor)
   const changeColor = change > 0 ? 'chart-rise' : change < 0 ? 'chart-fall' : ''
   return (
@@ -47,10 +51,11 @@ export function OhlcLegend({ store, precision, textColor, timezone = DEFAULT_CHA
           <span key={field} className="chart-price"><span>{field[0].toUpperCase()}</span> <b>{bar[field].toFixed(precision)}</b></span>
         ))}
         <span className={'chart-change ' + changeColor}>{sign}{change.toFixed(precision)}</span>
-        <span className={'chart-change ' + changeColor}>{percent === null ? '—' : '(' + sign + percent.toFixed(2) + '%)'}</span>
-        {time && hoveredAt !== undefined
-          ? <time className="chart-bar-time" dateTime={blind ? undefined : new Date(hoveredAt * 1000).toISOString()}>{time}</time>
-          : <span className="chart-bar-time">latest</span>}
+        <span className={'chart-change ' + changeColor}>{percent === null ? '—' : '(' + sign + percentText + '%)'}</span>
+        <span className="chart-bar-time">
+          {!compact && !bar.hovered && <span>latest</span>}
+          <time dateTime={blind ? undefined : new Date(bar.time * 1000).toISOString()}>{time} {timezoneLabel(timezone)}</time>
+        </span>
       </div>
     </div>
   )

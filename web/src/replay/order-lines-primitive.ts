@@ -173,7 +173,7 @@ class OrderLinesRenderer implements IPrimitivePaneRenderer {
           ? line.label.replace(/^(Buy|Sell) /, '')
           : line.label
         const textWidth = Math.max(0, ticketWidth - qtyWidth - 22)
-        context.fillText(ticketLabel, (ticketX + qtyWidth + textWidth / 2) * hx, bitmapY, Math.max(0, textWidth - 4) * hx)
+        context.fillText(line.stage === 'position' ? ticketLabel : ticketLabel, (ticketX + qtyWidth + textWidth / 2) * hx, bitmapY, Math.max(0, textWidth - 4) * hx)
         context.fillStyle = line.stage === 'position' ? '#ffffff' : line.color
         context.fillText('×', (ticketRight - 11) * hx, bitmapY)
 

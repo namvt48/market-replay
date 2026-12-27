@@ -1,5 +1,7 @@
+import { useDismissableLayer } from '../../hooks/use-dismissable-layer'
+import { WorkspaceEmpty } from '../ui/WorkspaceEmpty'
 import { navigate } from '../../workspace-route'
-import { Activity, ArrowLeft, BarChart3, Calendar, FlaskConical, Gauge, Tags, LineChart as LineChartIcon, TrendingDown } from 'lucide-react'
+import { Activity, ArrowLeft, BarChart3, BookOpen, Calendar, ChevronDown, ChevronRight, FlaskConical, Plus, Search, Gauge, Tags, LineChart as LineChartIcon, TrendingDown } from 'lucide-react'
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import {
   hasNoEligibleTrades, analyticsSourceTypeSchema, fetchAnalyticsSources,
@@ -29,6 +31,7 @@ const tabs = [
   { id: 'overview', label: 'Overview', icon: BarChart3 },
   { id: 'performance', label: 'Performance', icon: LineChartIcon },
   { id: 'drawdown', label: 'Risk', icon: TrendingDown, accessible: 'Drawdown' },
+  { id: 'calendar', label: 'Calendar', icon: Calendar },
   { id: 'time', label: 'Time', icon: Calendar },
   { id: 'discipline', label: 'Execution', icon: Activity, accessible: 'Execution & Discipline' },
   { id: 'edge', label: 'Edge', icon: FlaskConical },
@@ -38,9 +41,53 @@ const tabs = [
 ] as const
 type AnalyticsTab = typeof tabs[number]['id']
 
+const primaryViews = tabs.slice(0, 5)
+const moreViews = tabs.slice(5)
+
+function ReportViews({ tab, select }: { tab: AnalyticsTab; select: (id: AnalyticsTab) => void }) {
+  const [expanded, setExpanded] = useState(false)
+  const more = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  useDismissableLayer({
+    open: expanded,
+    layerRef: more,
+    onDismiss: reason => {
+      setExpanded(false)
+      if (reason === 'escape') trigger.current?.focus()
+    },
+  })
+  const selected = moreViews.find(view => view.id === tab)
+  const visible = selected ? [...primaryViews, selected] : primaryViews
+  return <div className="analytics-wrap analytics-views">
+    <nav className="analytics-tabs" role="tablist" aria-label="Analytics views" onKeyDown={handleTabKeys}>
+      {visible.map(item => <button key={item.id} role="tab" type="button"
+        aria-description={item.id === 'drawdown' ? 'Risk, drawdown and tail statistics' : undefined}
+        aria-label={'accessible' in item ? item.accessible : item.label}
+        tabIndex={tab === item.id ? 0 : -1} aria-selected={tab === item.id} aria-controls="analytics-panel" id={'analytics-tab-' + item.id}
+        onClick={() => select(item.id)}>
+        {item.label}
+      </button>)}
+    </nav>
+    <div className="analytics-more" ref={more}>
+      <button type="button" ref={trigger} aria-expanded={expanded} aria-controls="report-views"
+        onClick={() => setExpanded(!expanded)}>More views<ChevronDown size={14} aria-hidden="true" /></button>
+      {expanded && <div id="report-views" className="desk-popover">
+        {moreViews.map(item => <button key={item.id} type="button" aria-pressed={tab === item.id}
+          aria-label={'accessible' in item ? item.accessible : item.label} onClick={() => {
+            setExpanded(false)
+            select(item.id)
+            requestAnimationFrame(() => document.getElementById('analytics-tab-' + item.id)?.focus({ preventScroll: true }))
+          }}>
+          <item.icon size={16} aria-hidden="true" />{item.label}
+        </button>)}
+      </div>}
+    </div>
+  </div>
+}
+
 function ThresholdFilter({ applied, onApply }: { applied: number; onApply: (amount: number) => void }) {
   const [draft, setDraft] = useState(String(applied))
-  return <form className="flex items-center gap-2" onSubmit={event => {
+  return <form className="analytics-threshold flex items-center gap-2" onSubmit={event => {
     event.preventDefault()
     const amount = Number(draft)
     if (Number.isFinite(amount) && amount >= 0) onApply(amount)
@@ -88,22 +135,40 @@ function ReportSourcePicker({ groupedSources, sourceName, loading, failed, retry
     { label: 'Live accounts', entries: groupedSources.live },
   ].map(group => ({ ...group, entries: filter ? group.entries.filter(source => sourceName(source).toLowerCase().includes(filter)) : group.entries }))
   const count = groups.reduce((total, group) => total + group.entries.length, 0)
+  const search = useRef<HTMLInputElement>(null)
   return <section>
     <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-      {!loading && <h2 className="text-ui-section font-semibold">Reports</h2>}
-      <input className="field-input w-full sm:w-72" aria-label="Search reports" placeholder="Search accounts and sessions" type="search" value={query} onChange={event => setQuery(event.target.value)} />
+      <h2 className="text-ui-section font-semibold">Reports</h2>
+      {(count > 0 || query) && <label className="relative w-full sm:w-80">
+        <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-dim" aria-hidden />
+        <input ref={search} className="field-input w-full pl-9!" aria-label="Search reports" placeholder="Search accounts and sessions"
+          type="search" value={query} onChange={event => setQuery(event.target.value)} />
+      </label>}
     </div>
     {loading && <p role="status" className="py-8 text-ui-body text-muted">Loading report sources…</p>}
     {failed && <p role="alert" className="py-8 text-ui-body text-loss-bright">Unable to load report sources. <button className="secondary-button" onClick={retry}>Retry</button></p>}
-    {!loading && !failed && !count && <p role="status" className="py-8 text-ui-body text-muted">{filter ? 'No reports match this search.' : 'No reports yet. Close a trade to begin your review.'}</p>}
+    {!loading && !failed && !count && (filter
+      ? <div className="workspace-empty">
+          <p role="status" className="text-ui-body text-muted">No reports match this search.</p>
+          <button className="secondary-button" onClick={() => { setQuery(''); search.current?.focus() }}>Clear search</button>
+        </div>
+      : <WorkspaceEmpty icon={BarChart3} title="No reports yet"
+          detail="Close a trade in Replay or log a position in Live to see your performance here.">
+          <a className="primary-button" href="/?newReplay=1"><Plus size={16} aria-hidden />New replay session</a>
+          <a className="secondary-button" href="/live">Open live accounts</a>
+        </WorkspaceEmpty>
+    )}
     <div className="analytics-sources">
       {groups.map(({ label, entries }) => entries.length > 0 && <section key={label} className="min-w-0 rounded-panel border border-line bg-surface-1">
         <h3 className="flex min-h-[var(--ui-panel)] items-center justify-between border-b border-line px-4 text-ui-title font-semibold">{label}<span className="font-mono text-ui-table text-muted">{entries.length}</span></h3>
         <ul className="divide-y divide-line">{entries.map(source => <li key={source.id}>
           <a className="flex min-h-16 items-center justify-between gap-3 px-4 py-2 hover:bg-surface-2 focus-visible:bg-surface-2" href={'/analytics?analytics=' + encodeURIComponent(source.id) + '&sourceType=' + source.type}>
-            <span className="min-w-0"><strong className="block truncate text-ui-body font-medium" title={sourceName(source)}>{sourceName(source)}</strong>
+            <span className="min-w-0"><strong className="block text-ui-body font-medium [overflow-wrap:anywhere]" title={sourceName(source)}>{sourceName(source)}</strong>
               <span className="text-ui-meta capitalize text-muted">{source.status}</span></span>
-            <span className="shrink-0 text-ui-table text-muted"><span className="font-mono text-ink">{source.tradeCount}</span> trades</span>
+            <span className="flex shrink-0 items-center gap-1 text-ui-table text-muted">
+              <span className="font-mono text-ink">{source.tradeCount}</span> {source.tradeCount === 1 ? 'trade' : 'trades'}
+              <ChevronRight size={15} aria-hidden className="ml-1 text-dim" />
+            </span>
           </a>
         </li>)}</ul>
       </section>)}
@@ -114,6 +179,10 @@ function ReportSourcePicker({ groupedSources, sourceName, loading, failed, retry
 export function AnalyticsScreen() {
   const [tab, setTab] = useState<AnalyticsTab>('overview')
   const scroll = useRef<HTMLDivElement>(null)
+  const selectTab = (id: AnalyticsTab) => {
+    setTab(id)
+    if (scroll.current) scroll.current.scrollTop = 0
+  }
   const [breakevenThreshold, setBreakevenThreshold] = useState(0)
   const params = useMemo(() => typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams(), [])
   const sourceId = params.get('analytics') ?? ''
@@ -172,11 +241,11 @@ export function AnalyticsScreen() {
   if (!validSource || sourceType === null) {
     return (
       <div className="analytics-desk scrollbar-gutter-stable h-full overflow-y-auto bg-surface-0 font-sans text-ink">
-        <header className="border-b border-line bg-desk"><div className="analytics-wrap flex h-11 items-center gap-3">
+        <header className="border-b border-line bg-surface-1"><div className="analytics-wrap flex min-h-(--ui-toolbar) items-center gap-3 py-3">
           <a href="/" title="Back to chart" className="tool-button" aria-label="Back to chart">
             <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />
           </a>
-          <h1 className="flex items-center gap-2 border-l border-line pl-3 text-ui-section font-semibold"><BarChart3 size={17} aria-hidden="true" />Analytics</h1>
+          <h1 className="text-ui-section font-semibold">Analytics</h1>
         </div></header>
         <main className="analytics-wrap py-5">
           {sources.status === 'success' ? <ModeComparisonStrip groupedSources={groupedSources} /> : null}
@@ -193,30 +262,32 @@ export function AnalyticsScreen() {
   }
   return (
     <div ref={scroll} className="analytics-desk scrollbar-gutter-stable h-full min-h-0 overflow-y-auto bg-surface-0 text-ink">
-      <header className="z-30 border-b border-line bg-desk lg:sticky lg:top-0">
-        <div className="analytics-wrap flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
+      <header className="analytics-header z-30 border-b border-line bg-desk">
+        <div className="analytics-wrap analytics-controls flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
           <a href="/analytics" className="tool-button" aria-label="Back to reports"><ArrowLeft size={18} /></a>
           <h1 className="text-ui-title font-semibold">Analytics</h1>
-          <label className="min-w-0 max-sm:order-3 max-sm:w-full">
-            <select aria-label={sources.status === 'loading' || sources.status === 'idle' ? 'Loading sources' : 'Analytics source'} value={sourceType + ':' + sourceId} onChange={switchSource} disabled={sources.status !== 'success' || !sources.data.length} className="field-input w-full sm:w-64 xl:w-80">
+          <label className="analytics-view-picker">
+            <span className="sr-only">Analytics views</span>
+            <select className="field-input w-full" value={tab} onChange={event => selectTab(event.target.value as AnalyticsTab)} aria-controls="analytics-panel">
+              {tabs.map(item => <option value={item.id} key={item.id}>{'accessible' in item ? item.accessible : item.label}</option>)}
+            </select>
+          </label>
+          <label className="analytics-select-source min-w-0">
+            <select aria-label={sources.status === 'loading' || sources.status === 'idle' ? 'Loading sources' : 'Analytics source'} value={sourceType + ':' + sourceId} onChange={switchSource} disabled={sources.status !== 'success' || !sources.data.length} className="field-input w-full">
               {!(sources.status === 'success' && sources.data.some(s => s.id === sourceId && s.type === sourceType)) && <option value={sourceType + ':' + sourceId}>{performance.status === 'success' ? performance.data.source.title : 'Selected report'}</option>}
               {groupedSources.evaluations.length > 0 ? <optgroup label="Eval accounts">{groupedSources.evaluations.map((source) => <option key={`evaluation:${source.id}`} value={`evaluation:${source.id}`}>{sourceName(source)}</option>)}</optgroup> : null}
               {groupedSources.sessions.length > 0 ? <optgroup label="Replay sessions">{groupedSources.sessions.map((source) => <option key={`session:${source.id}`} value={`session:${source.id}`}>{sourceName(source)}</option>)}</optgroup> : null}
               {groupedSources.live.length > 0 ? <optgroup label="Live accounts">{groupedSources.live.map((source) => <option key={`live:${source.id}`} value={`live:${source.id}`}>{sourceName(source)}</option>)}</optgroup> : null}
             </select>
           </label>
-          <span className="text-ui-table text-muted max-lg:hidden">{timezoneLabel(timezone)}{tab !== 'dashboard' && ' · USD'}</span>
-          <div className="ml-auto max-sm:order-4 max-sm:ml-0"><ThresholdFilter applied={breakevenThreshold} onApply={setBreakevenThreshold} /></div>
-          <a className="secondary-button max-sm:ml-auto" href={'/research?session=' + encodeURIComponent(sourceId)}>Journal &amp; Lab</a>
+          <span className="text-ui-table text-muted max-lg:hidden">{timezoneLabel(timezone)}</span>
+          <div className="analytics-filter"><ThresholdFilter applied={breakevenThreshold} onApply={setBreakevenThreshold} /></div>
+          <a className="secondary-button analytics-journal" href={'/research?session=' + encodeURIComponent(sourceId)} title="Journal &amp; Lab" aria-label="Journal &amp; Lab">
+            <BookOpen size={16} aria-hidden /><span>Journal &amp; Lab</span>
+          </a>
         </div>
         {sources.status === 'error' && <p className="analytics-wrap pb-2 text-ui-meta text-caution-bright">Source list unavailable. <button className="underline" onClick={sources.retry}>Retry</button></p>}
-        <nav className="analytics-wrap analytics-tabs" role="tablist" aria-label="Analytics views" onKeyDown={handleTabKeys}>
-          {tabs.map(item => <button key={item.id} role="tab" type="button" aria-description={item.id === 'drawdown' ? 'Risk, drawdown and tail statistics' : undefined} aria-label={'accessible' in item ? item.accessible : item.label}
-            tabIndex={tab === item.id ? 0 : -1} aria-selected={tab === item.id} aria-controls="analytics-panel" id={'analytics-tab-' + item.id}
-            onClick={() => { setTab(item.id); if (scroll.current) scroll.current.scrollTop = 0 }}>
-            <item.icon size={16} aria-hidden="true" />{item.label}
-          </button>)}
-        </nav>
+        <ReportViews tab={tab} select={selectTab} />
       </header>
       <main className="analytics-wrap py-4" role="tabpanel" tabIndex={0} id="analytics-panel" aria-labelledby={'analytics-tab-' + tab}>
         <ResourcePanel state={performance}>{data => {
@@ -235,7 +306,7 @@ export function AnalyticsScreen() {
               {sourceType === 'evaluation' && <EvaluationObjectives account={evalAccount} />}
             </div>
           return <TradeEvidence key={sourceId + ':' + breakevenThreshold} performance={data} timezone={timezone} threshold={Math.round(breakevenThreshold * 100)}>
-            {(tab === 'overview' || tab === 'performance' || tab === 'time') && <PerformanceViews tab={tab} data={data} account={evalAccount} timeZone={workspaceTimezone} />}
+            {(tab === 'overview' || tab === 'performance' || tab === 'time' || tab === 'calendar') && <PerformanceViews tab={tab} data={data} account={evalAccount} timeZone={workspaceTimezone} />}
             {tab === 'drawdown' && <ResourcePanel state={drawdown}>{result => <DrawdownTab report={result} performance={data} />}</ResourcePanel>}
             {tab === 'edge' && <ResourcePanel state={edge}>{result => <EdgeTab report={result} />}</ResourcePanel>}
             {tab === 'discipline' && <ResourcePanel state={execution}>{result => <ExecutionDisciplineTab report={result} />}</ResourcePanel>}

@@ -29,7 +29,7 @@ export function PerformanceInspector(): ReactElement {
       <div><dt>Memory · JS heap</dt><dd>{data.heap === undefined ? 'Unavailable' : `${(data.heap / 1048576).toFixed(1)} MiB`}</dd></div>
       <div><dt>Cache hit rate</dt><dd>{lookups ? `${(100 * data.hits / lookups).toFixed(1)}%` : '—'}</dd></div>
       <div><dt>Hits / misses</dt><dd>{data.hits} / {data.misses}</dd></div>
-      <div><dt>Bars reused</dt><dd>{data.reused.toLocaleString()}</dd></div>
+      <div><dt>Bars reused</dt><dd>{data.reused.toLocaleString('en-US')}</dd></div>
       <div><dt>Bypassed runs</dt><dd>{data.uncached}</dd></div>
     </dl>
     <p className="text-ui-meta text-muted">Across all charts since page load. A cache hit reuses indicator results for unchanged bars. Bypassed runs do not count toward the hit rate.</p>

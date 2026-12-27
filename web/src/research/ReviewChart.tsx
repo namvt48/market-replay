@@ -1,4 +1,3 @@
-import { uiText } from '../locale/text'
 import type { Film, FilmRequest, Scene } from './film-data'
 import { useReviewWorker } from './review-worker'
 
@@ -13,7 +12,7 @@ export function ReviewChart({ scene, small }: { scene: Scene; small?: boolean })
   const y = (p: number) => high === low ? 110 : 14 + (high-p) * 192 / (high-low)
   const dx = 514 / bars.length
   const last = bars.at(-1)!
-  return <svg role="img" aria-label={uiText(scene.stage) + ' · ' + last.closeTicks} viewBox={small ? '0 0 530 220' : '0 0 618 220'}
+  return <svg role="img" aria-label={scene.stage + ' · ' + last.closeTicks} viewBox={small ? '0 0 530 220' : '0 0 618 220'}
     style={{ width: '100%', display: 'block', background: 'var(--color-surface-0)', maxHeight: small ? 96 : 360 }}>
     {[high, Math.round((high+low)/2), low].filter((p,i,all) => all.indexOf(p) === i).map(p => <g key={p}>
       <path d={'M0 '+y(p)+' H528'} stroke="var(--color-chart-grid-y)" strokeDasharray="4 3" />

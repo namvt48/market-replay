@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { uiText } from '../locale/text'
 import { keyOf, cash } from './ResearchTables'
 import { TradeLinks } from './Similar'
 import { PositionTimeline } from './Timeline'
@@ -14,7 +13,7 @@ export function Filmstrip(lab: LabProps) {
   const report = usePositionReview(lab)
   const [selected, choose] = useState('')
   const [requested] = useState(() => new URLSearchParams(location.search).get('film'))
-  if (!('entries' in report)) return <p>{uiText(report.error)}</p>
+  if (!('entries' in report)) return <p>{report.error}</p>
   const { entries } = report
   const entry = entries.find(e => keyOf(e.row) === selected) ?? entries.find(e => e.fills.some(f => f.id === requested)) ?? entries.at(-1)!
   const { row } = entry
@@ -64,12 +63,12 @@ function Scenes({ film }: { film: Film }) {
       {scenes.map((scene,i) => <button key={i} aria-pressed={i===index} onClick={() => setIndex(i)}
         style={{display:'grid', flex:'0 0 166px', gap:2, textAlign:'left', justifyContent:'stretch'}}>
         <ReviewChart scene={scene} small />
-        <strong>{i+1} · {uiText(scene.stage)}</strong><small>{stamp(scene.at).slice(11)} UTC</small>
+        <strong>{i+1} · {scene.stage}</strong><small>{stamp(scene.at).slice(11)} UTC</small>
       </button>)}
     </div>
     <div className="lab-row"><button disabled={!index} onClick={() => setIndex(index-1)}>Previous</button>
       <button disabled={index===scenes.length-1} onClick={() => setIndex(index+1)}>Next</button>
-      <strong aria-live="polite">{uiText(s.stage)} · {stamp(s.at)} UTC</strong>
+      <strong aria-live="polite">{s.stage} · {stamp(s.at)} UTC</strong>
       {s.price != null && <span>{s.quantity && <>{s.quantity} × </>}{s.price} ticks</span>}
       {s.stop != null && <span className="text-loss-bright">Stop {s.stop}</span>}
       {s.target != null && <span className="text-profit-bright">Target {s.target}</span>}
@@ -78,6 +77,6 @@ function Scenes({ film }: { film: Film }) {
     <small>{film.step}s · O {bar.openTicks} H {bar.highTicks} L {bar.lowTicks} C {bar.closeTicks} · V {bar.volume}
       {s.gap && ' · Gaps in history'}</small>
     <p>Native bars through each event, in ticks. Entry uses the recorded average. MAE and MFE mark the first observed match to the final exit’s rounded values, not exact intrabar times. Same-bar order is unknown.</p>
-    {film.notes.map(note => <p key={note}>{uiText(note)}</p>)}
+    {film.notes.map(note => <p key={note}>{note}</p>)}
   </>
 }

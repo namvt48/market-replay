@@ -146,7 +146,7 @@ export function StationMenu() {
     return ()=>{window.removeEventListener('mr:layout',select);window.removeEventListener('keydown',key)}
   })
   useEffect(()=>{if(notice){const timer=setTimeout(()=>notify(''),4200);return()=>clearTimeout(timer)}},[notice])
-  return <><button className="tool-button" type="button" title="Workspace layouts · Alt J" aria-label="Workspace layouts" onClick={()=>edit(true)}><Columns3 size={16}/></button>
+  return <><button className="tool-button" type="button" title="Workspace layouts · Alt J" aria-label="Workspace layouts" onClick={()=>edit(true)}><Columns3 size={16}/>Workspace layouts<kbd>Alt J</kbd></button>
     {open&&<Editor close={()=>edit(false)} apply={apply}/>}
-    {notice&&<span className="station-notice" role="status">{notice}</span>}</>
+    {notice && createPortal(<span className="station-notice" role="status">{notice}</span>, document.body)}</>
 }

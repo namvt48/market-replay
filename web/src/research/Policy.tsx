@@ -17,7 +17,7 @@ function Coverage({ tapes, errors }: Sources): ReactElement {
   const list = [...tapes.values()]
   const gaps = list.reduce((n, t) => n + t.gaps, 0)
   return <>{errors.map((error, i) => <p key={i} role="alert">{error}</p>)}
-    <details><summary>Coverage · {list.length} feeds · {gaps.toLocaleString()} missing intervals · {list.filter(t => t.newsError).length} calendar errors</summary>
+    <details><summary>Coverage · {list.length} feeds · {gaps.toLocaleString('en-US')} missing intervals · {list.filter(t => t.newsError).length} calendar errors</summary>
       <p>Local ETH bars from session start through the last processed cursor. Prefer confirmed 5s history, otherwise 1m without borrowing a forming minute. Closures also count as gaps. Paths stop at their first missing interval. Times are UTC.</p>
       <div className="lab-table"><table aria-label="Policy data coverage"><thead><tr>{['Session','Symbol','Feed','Read / expected','Missing','Through cursor','Costs · tick / fee per side / slip','News'].map(k => <th key={k}>{k}</th>)}</tr></thead>
         <tbody>{list.map(t => <tr key={t.batch.session.id + ':' + t.symbol}><td>{t.batch.session.name || t.batch.session.id}</td><td>{t.symbol}</td>

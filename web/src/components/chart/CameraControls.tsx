@@ -1,7 +1,6 @@
 import { setCameraOption, useCamera } from '../../replay/camera-settings'
 import { useUiStore } from '../../store/ui-store'
 import { replayEngine } from '../../replay/replay-engine'
-import { uiText } from '../../locale/text'
 
 const options = [
   ['smart', 'Smart chart camera', 'Adapt right margin and price headroom during replay. Manual price zoom takes priority.'],
@@ -27,7 +26,7 @@ export function CameraControls() {
       {options.map(([field, label, detail]) => (
         <label key={field} className="flex cursor-pointer items-start gap-2 py-1">
           <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-active" checked={settings[field]} onChange={event => setCameraOption(field, event.target.checked)} />
-          <span>{uiText(label)}<span className="block text-ui-meta text-muted">{uiText(detail)}</span></span>
+          <span>{label}<span className="block text-ui-meta text-muted">{detail}</span></span>
         </label>
       ))}
     </fieldset>

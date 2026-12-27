@@ -137,6 +137,7 @@ class PositionOverlaysRenderer implements IPrimitivePaneRenderer {
     target.useBitmapCoordinateSpace((scope) => {
       const { context, horizontalPixelRatio: hx, verticalPixelRatio: vy, bitmapSize } = scope
       context.save()
+      const ink = this.primitive.ink
       context.lineCap = 'round'
       context.lineJoin = 'round'
       context.font = `${12 * hx}px "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
@@ -163,8 +164,7 @@ class PositionOverlaysRenderer implements IPrimitivePaneRenderer {
             const coordinate = this.primitive.coordinate(segment.price)
             if (!start || !end || coordinate === null) continue
             const y = Math.max(bounds.top, Math.min(bounds.bottom, coordinate))
-            const color = segment.role === 'stopLoss' ? POSITION_VISUAL_COLORS.trailingLine : POSITION_VISUAL_COLORS.actualTargetLine
-            context.strokeStyle = color
+            context.strokeStyle = ink
             context.lineWidth = Math.max(1.25 * hx, 1)
             context.setLineDash(segment.role === 'stopLoss' ? [2 * hx, 2 * hx] : [])
             context.beginPath()
@@ -172,7 +172,7 @@ class PositionOverlaysRenderer implements IPrimitivePaneRenderer {
             context.lineTo(end.x * hx, y * vy)
             context.stroke()
             if (Math.abs(end.x - start.x) >= 48) {
-              context.fillStyle = color
+              context.fillStyle = ink
               context.textAlign = 'left'
               context.fillText(segment.role === 'stopLoss' ? 'TRAIL' : 'TP ACT', (start.x + 4) * hx, (y - 2) * vy)
             }
@@ -180,7 +180,7 @@ class PositionOverlaysRenderer implements IPrimitivePaneRenderer {
 
           const exitY = Math.max(bounds.top, Math.min(bounds.bottom, exit.y))
           const actualLineStart = Math.max(bounds.left, bounds.right - 34)
-          context.strokeStyle = POSITION_VISUAL_COLORS.exitLine
+          context.strokeStyle = ink
           context.lineWidth = Math.max(1.5 * hx, 1)
           context.setLineDash([])
           context.beginPath()
@@ -188,7 +188,7 @@ class PositionOverlaysRenderer implements IPrimitivePaneRenderer {
           context.lineTo(bounds.right * hx, exitY * vy)
           context.stroke()
           if (bounds.right - bounds.left >= 72) {
-            context.fillStyle = POSITION_VISUAL_COLORS.exitLine
+            context.fillStyle = ink
             context.textAlign = 'right'
             const exitLabel = connection.exitReason === 'stopLoss' ? 'SL EXIT' : connection.exitReason === 'takeProfit' ? 'TP EXIT' : 'EXIT'
             context.fillText(exitLabel, (bounds.right - 3) * hx, (exitY - 2) * vy)
@@ -199,7 +199,7 @@ class PositionOverlaysRenderer implements IPrimitivePaneRenderer {
 
         // Draw last so the execution path always sits above the position
         // zones and every fitted protection mark.
-        context.strokeStyle = TRADE_CONNECTION_STROKE
+        context.strokeStyle = ink
         context.lineWidth = Math.max(1.25, Math.min(hx, vy))
         context.setLineDash(TRADE_CONNECTION_DASH.map((length) => length * hx))
         context.beginPath()
@@ -223,19 +223,18 @@ class PositionOverlaysRenderer implements IPrimitivePaneRenderer {
     const left = (bounds.left + 7) * hx
     context.setLineDash([])
     context.textAlign = 'left'
-    context.fillStyle = POSITION_VISUAL_INK
+    context.fillStyle = this.primitive.ink
     if (entryY !== null) context.fillText(connection.side === 'short' ? 'SHORT' : 'LONG', left, (entryY - 5) * vy)
 
     const ratio = positionRiskReward(connection)
     if (ratio !== null && entryY !== null && targetY !== null && Math.abs(entryY - targetY) >= 22) {
-      context.textAlign = 'left'
-      context.fillStyle = POSITION_VISUAL_COLORS.label
       context.fillText(`R:R ${ratio.toFixed(2)}`, left, ((entryY + targetY) / 2 + 5) * vy)
     }
   }
 }
 
 export class TradeConnectionsPrimitive implements ISeriesPrimitive<Time> {
+  ink: string = POSITION_VISUAL_INK
   connections: readonly TradeConnection[] = []
   private attachedParams: SeriesAttachedParameter<Time> | null = null
   private visibleConnectionCache: readonly TradeConnection[] = []

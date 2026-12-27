@@ -4,6 +4,7 @@ package model
 // meta/symbols.json — the single source of truth for tick size, point
 // value, and commission (never hardcoded elsewhere, per docs N5).
 type SymbolMeta struct {
+	MarketSource         string           `json:"marketSource,omitempty"`
 	Symbol               string           `json:"symbol"`
 	Name                 string           `json:"name"`
 	Kind                 string           `json:"kind"`

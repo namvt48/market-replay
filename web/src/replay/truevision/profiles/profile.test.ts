@@ -25,14 +25,14 @@ function prep<T>(id: string, c: TVContext, inputs: TVContext['inputs'] = {}) {
   return payload.prepared
 }
 const levels = (p: P) => [p.poc,p.val,p.vah,p.tot]
-function paint(id: string, c: TVContext, inputs: TVContext['inputs'] = {}) {
+function paint(id: string, c: TVContext, inputs: TVContext['inputs'] = {}, backgroundColor?: string) {
   const labels: string[] = [], rects: { x: number; y: number; w: number; h: number; color: unknown }[] = [], gutters: number[] = []
   const noop = () => undefined
   const ctx = { save: noop, restore: noop, beginPath: noop, moveTo: noop, lineTo: noop, setLineDash: noop, stroke: noop, rect: noop, clip: noop, translate: noop, strokeRect: noop,
     fillStyle: '', fillRect(this: { fillStyle: string }, x: number,y: number,w: number,h: number) { rects.push({ x,y,w,h,color:this.fillStyle }) },
     fillText(label: string) { labels.push(label) }, measureText: (s: string) => ({ width:s.length*7 }) } as unknown as CanvasRenderingContext2D
   const from = c.bars[0].time, to = c.bars.at(-1)!.time
-  const canvas: TVCanvas = { ctx,width:1200,height:600,barSpacing:2,visibleFrom:from,visibleTo:to,
+  const canvas: TVCanvas = { ctx,backgroundColor,width:1200,height:600,barSpacing:2,visibleFrom:from,visibleTo:to,
     x: t => 5 + 1185*(t-from)/(to-from), y: p => (27900-p)*0.9, priceAtY: y => 27900-y/0.9,
     reserveGutter: (_side,w) => { gutters.push(w); return 0 } }
   paintProfileOverlay(canvas,structuredClone(run(id,c,inputs).draws[0].style.tvProfile))
@@ -40,6 +40,11 @@ function paint(id: string, c: TVContext, inputs: TVContext['inputs'] = {}) {
 }
 
 describe('verified TrueVision NQ profiles', () => {
+  it('uses the pane background for chart mode but keeps explicit panel colours independent', () => {
+    const c = context(rth)
+    expect(paint('TV_PANEL_VP', c, { bgMode: 'chart' }, '#000000').rects[0].color).toBe('#000000')
+    expect(paint('TV_PANEL_VP', c, { bgMode: 'custom', bgColor: '#123456' }, '#000000').rects[0].color).toBe('#123456')
+  })
   it('labels measured rows, partial rows, mixed inputs and neutral OHLCV-only splits without labelling exact TPO', () => {
     const c=context(rth.slice(0,4)), missing=context(rth.slice(0,4),false)
     expect(run('TV_PANEL_DP', c).legend).toBe('bid/ask footprint')

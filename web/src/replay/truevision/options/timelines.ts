@@ -50,8 +50,9 @@ export function minutes(day: OptionDay, cutoff: number, slices: Slice[]): Minute
 }
 export const paneIDs = new Set(['TV_NETGEX', 'TV_PREMFLOW', 'TV_NETDRIFT', 'TV_UWFLOW', 'TV_UWDRIFT'])
 type Bar = { timestamp: number }
-function calculateDay(id: string, day: OptionDay, bars: Bar[], opts: Settings, until: number, span: number, ticker: string, nextOpen?: number) {
-  let rows: number[][] | Minute[] = []
+function calculateDay(id: string, day: OptionDay, bars: Bar[], opts: Settings, until: number, span: number, ticker: string, nextOpen: number | undefined, trtrade: boolean) {
+  let rows: (number | null)[][]
+  const surfaceOnly = id === 'TV_NETGEX' && !day.timeline?.data.length && !day.tape?.length
   if (id.startsWith('TV_UW')) {
     if (ticker === 'GLD') return []
     let calls = 0, puts = 0, delta = 0
@@ -59,12 +60,32 @@ function calculateDay(id: string, day: OptionDay, bars: Bar[], opts: Settings, u
       calls += c; puts += p; delta += d
       return [t, calls / 1e6, puts / 1e6, delta, (c - p) / 1e6]
     })
-  } else rows = minutes(day, until, datedSlices(day, until))
+  } else {
+    const slices = datedSlices(day, until)
+    // Net GEX chỉ cần surface. Không tạo spot hay premium giả khi thiếu tape.
+    if (surfaceOnly) {
+      // Không kéo snapshot qua khoảng trống chỉ vì đã có một lát cắt mới ở phía sau.
+      const byTime = new Map(slices)
+      rows = bars.map(b => {
+        const t = b.timestamp / 1000, snap = byTime.get(t)
+        return snap ? [t, null, ...exposure(snap)] : [t, null, null, null]
+      })
+    } else rows = minutes(day, until, slices)
+  }
   if (!rows.length) return []
+  const exactTape = trtrade && day.tape && (id === 'TV_PREMFLOW' || id === 'TV_NETDRIFT') && span === 60
   const calculations = paneCalcs({ optsOf: () => opts, nyDay, optTimeline: () => rows, uwfRows: () => rows,
     // UW dùng bar kế tiếp trên chart để kiểm tra độ cũ, kể cả qua đêm.
-    barEnd: (list: Bar[], i: number) => ((list[i + 1]?.timestamp ?? nextOpen ?? (list[i].timestamp + span * 1000)) / 1000) - 1 })
-  return calculations[id](bars) as Record<string, number>[]
+    barEnd: (list: Bar[], i: number) => surfaceOnly || exactTape ? list[i].timestamp / 1000
+      : ((list[i + 1]?.timestamp ?? nextOpen ?? (list[i].timestamp + span * 1000)) / 1000) - 1 })
+  const result = calculations[id](bars) as Record<string, number>[]
+  if (!exactTape) return result
+  // Không gán thay đổi của nhiều phút cho một nến sau gap, hay tạo số 0 tại đầu tape.
+  const stamps = new Set(rows.map(r => r[0]))
+  return result.map((values,i) => {
+    const t = bars[i].timestamp / 1000
+    return stamps.has(t) && (id !== 'TV_PREMFLOW' || stamps.has(t - 60)) ? values : {}
+  })
 }
 function plotColor(id: string, key: string, value: number, o: Settings) {
   if (key === 'gex') return '#f5a623'
@@ -96,7 +117,8 @@ export function runPane(id: string, ctx: TVContext, opts: Settings, archive: Opt
   for (const date of want) {
     const day = archiveDays.get(date); if (!day) continue
     const nextOpen = signed ? byDay.get(dates[dates.indexOf(date) + 1])?.[0].timestamp : undefined
-    const bars = byDay.get(date)!, data = calculateDay(id, day, bars, opts, cutoff, span, archive.ticker, nextOpen)
+    const bars = byDay.get(date)!
+    const data = calculateDay(id, day, bars, opts, cutoff, span, archive.ticker, nextOpen, ctx.supplemental?.marketSource === 'trtrade')
     const prev = new Map<string, number>()
     for (const [i, row] of data.entries()) for (const [key, value] of Object.entries(row)) {
       if (!Number.isFinite(value)) continue
@@ -105,7 +127,9 @@ export function runPane(id: string, ctx: TVContext, opts: Settings, archive: Opt
       plots.push(point); prev.set(key, i)
     }
   }
-  const plotLegend = paneLegends[id]
+  const template = paneLegends[id]
+  const plotLegend = id === 'TV_NETGEX' && opts.dex && Number(opts.dexScale) > 1
+    ? {...template, fields:template.fields.map(f=>f.key==='dex' ? {...f,title:`DEX $B ÷${opts.dexScale}:`} : f)} : template
   const legend = plotLegend ? plotLegendAt(plotLegend, plots, ctx.bars.at(-1)?.time)
     : archive.ticker === 'GLD' ? 'QQQ / SPY, or NQ / ES'
     : `${archive.ticker} options · ${id === 'TV_UWDRIFT' ? 'net of buys and sells' : 'calls − puts bought per bar'}`

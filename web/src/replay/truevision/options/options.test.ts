@@ -66,6 +66,17 @@ describe('TrueVision historical options boundary', () => {
     for(const [k,h,s] of q.pack.hau.rows){ if(s)expect(hau.rects[i++].slice(1)).toEqual([y(k)-3,Math.abs(s)/mx*88,1.5]); if(h)expect(hau.rects[i++].slice(1)).toEqual([y(k)-2,Math.abs(h)/mx*88,4]) }
     c.inputs={ladder:false};expect(commands('TV_HAU',c).texts.map(([label,,y])=>({label,y}))).toEqual(q.expected.hauTags)
   })
+  it('fits merged estimated strikes beside the last bar and prefers released qo1 over estimates',()=>{
+    const t=time('09:10'), estimated=['cw','pw','gp','dp','oip'].map(key=>({key,k:660}))
+    const snapshots=[{at:t+55,spot:660,estimated}]
+    const c=ctx({ticker:'QQQ',days:[{date:day,snapshots}]},bars(t,1,660),t+55)
+    c.inputs={etfScale:false}
+    const text=commands('TV_LEVELS',c).texts
+    expect(text).toEqual([['660 – 660   QQQ CW · PW · GAMMA P · DEX P · OI P',65,660]])
+    const recorded={at:t+50,spot:660,qo1:'tr1|QQQ|day|time|spot|ALL|cw=663'}
+    c.supplemental!.options={ticker:'QQQ',days:[{date:day,snapshots:[recorded,...snapshots]}]}
+    expect(commands('TV_LEVELS',c).texts.map(r=>r[0])).toEqual(['663 – 663   QQQ CW'])
+  })
   it('merges equal strikes from qo1 and projects source ZERO G to 27280.25', () => {
     const t=time('09:10'), levels={at:t+15,spot:q.level.spot,qo1:'tr1|QQQ|day|time|spot|ALL|zg=663.41|gp=665|dp=665|net=999|cw=200'}
     const c=ctx({ticker:'QQQ',days:[{date:day,snapshots:[levels]}]},bars(t,1,q.level.nq),t+16); c.inputs={style:'box',etfScale:false}

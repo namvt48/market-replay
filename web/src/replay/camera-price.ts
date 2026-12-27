@@ -6,7 +6,8 @@ export function cameraReserve(span: number, width: number, gutter: number, smart
   const capacity = Math.max(1, Math.floor(span * 0.25))
   const base = Math.max(2, Math.min(12, Math.floor(span * 0.15)))
   const lead = smart ? Math.min(trading ? 290 : 165, width * (trading ? 0.23 : 0.14)) : 0
-  const desired = Math.ceil(Math.max(gutter, lead) * (span + 1) / Math.max(1, width))
+  // Sai số khi trừ hai chỉ số lẻ không được đẩy lề sang nến kế tiếp.
+  const desired = Math.ceil(Math.max(gutter, lead) * (span + 1) / Math.max(1, width) - 1e-9)
   return Math.min(capacity, Math.max(base, desired))
 }
 

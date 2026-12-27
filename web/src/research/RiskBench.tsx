@@ -72,7 +72,7 @@ function PathReport({ report, rows, inspect }: PathReportProps): ReactElement {
   const results = simulations.flatMap(s => [<Outcome key={s.method} name={s.method} stats={s.base} />,
     s.stress && <Outcome key={s.method + '-stress'} name={s.method + ' · stress'} stats={s.stress} />])
   return <section><h2>Simulated outcomes</h2>
-    <p className="lab-flag">{cfg.paths.toLocaleString()} paths per method · {rows.length} exits / {days} dates · seed {cfg.seed} ·
+    <p className="lab-flag">{cfg.paths.toLocaleString('en-US')} paths per method · {rows.length} exits / {days} dates · seed {cfg.seed} ·
       starting equity {cash(cfg.capital)} · ruin at or below {cash(Math.floor(cfg.capital * cfg.floorPct / 100))} ·
       {cfg.sizePct}% exposure · {cfg.extra}¢ extra per side per contract · {cfg.block}-day blocks.</p>
     {days < 20 && <p>Fewer than 20 active days. Tail estimates may be particularly unreliable.</p>}

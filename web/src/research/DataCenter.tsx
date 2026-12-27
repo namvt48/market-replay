@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { CalendarClock, ClipboardCheck, DatabaseBackup, Download, RefreshCw, ScanSearch } from 'lucide-react'
 import { z } from 'zod'
 import { fetchApi } from '../api/client'
-import { uiText } from '../locale/text'
 import { useUiStore } from '../store/ui-store'
+import './data-center.css'
 
 const total = z.number().int().nonnegative()
 const source = z.object({ symbol: z.string(), tf: z.string(), first: total, last: total, bars: total })
@@ -22,9 +23,18 @@ const snapshot = z.object({
   created: z.string().datetime(), sha256: z.string().regex(/^[a-f0-9]{64}$/), locked: z.boolean(),
 })
 const archive = z.object({ directory: z.string(), snapshots: z.array(snapshot) })
+const marketSources = z.array(z.object({ symbol: z.string().min(1), marketSource: z.string().optional() }))
+const statuses = ['COMPLETE', 'PARTIAL', 'MISSING', 'ESTIMATED', 'BLOCKED', 'UNVERIFIED', 'RETRY'] as const
+const coverage = z.object({
+  version: z.literal(1),
+  rows: z.array(z.object({
+    symbol: z.string().min(1), day: z.iso.date(), kind: z.string().min(1), status: z.enum(statuses),
+    matched: total.nullable(), total: total.nullable(), detail: z.string(),
+  })),
+})
 const quality = '/api/v1/data-quality'
 const backups = '/api/v1/backups'
-const n = (value: number) => value.toLocaleString()
+const n = (value: number) => value.toLocaleString('en-US')
 const utc = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 19).replace('T', ' ')
 const keyOf = (s: z.infer<typeof source>) => s.symbol + ' / ' + s.tf
 const schedule = {
@@ -48,6 +58,86 @@ function useReport<T>(url: string, schema: z.ZodType<T>, revision: number) {
   return state
 }
 
+type CoverageRows = z.infer<typeof coverage>['rows']
+const feedNames: Record<string, string> = {
+  ticks: 'Trade prints', big: 'Grouped trades', heat: 'Order book',
+  gex: 'GEX', spot: 'Spot', levels: 'Levels', ivwalls: 'IV Walls', smile: 'IV Smile',
+  dark: 'Dark pool', drift: 'Net premium drift', premium: 'Premium tape', premstrike: 'Premium by Strike',
+}
+
+function CoverageTable({ rows }: { rows: CoverageRows }) {
+  if (!rows.length) return <p role="status">No coverage report for this symbol and session. Feed availability is unknown.</p>
+  const counts = new Map<string, number>()
+  for (const row of rows) counts.set(row.status, (counts.get(row.status) ?? 0) + 1)
+  return <>
+    <div className="coverage-counts" role="status">
+      <strong>{n(rows.length)} {rows.length === 1 ? 'feed' : 'feeds'}</strong>
+      {statuses.map(status => counts.has(status) && <span key={status} data-status={status}>{counts.get(status)} {status}</span>)}
+    </div>
+    <div className="lab-table coverage-table"><table aria-label="Data Coverage">
+      <thead><tr><th>Symbol</th><th>Feed</th><th>Status</th><th>Matched / total</th><th>Detail</th></tr></thead>
+      <tbody>{rows.map(row => <tr key={row.symbol + ':' + row.kind}>
+        <td>{row.symbol}</td><td>{Object.hasOwn(feedNames, row.kind) ? feedNames[row.kind] : row.kind}</td>
+        <td data-status={row.status}>{row.status}</td>
+        <td data-label="Matched / total">{row.matched === null ? '—' : n(row.matched)} / {row.total === null ? '—' : n(row.total)}</td>
+        <td>{row.detail}</td>
+      </tr>)}</tbody>
+    </table></div>
+    <small>— means no count was reported. Counts use each feed’s own units.</small>
+  </>
+}
+
+function CoverageReport({ revision }: { revision: number }) {
+  const state = useReport('/api/v1/trtrade?coverage=1', coverage, revision)
+  const rows = state && 'value' in state ? state.value.rows : undefined
+  const [symbol, setSymbol] = useState('')
+  const [day, setDay] = useState('')
+  const options = useMemo(() => {
+    const symbols = new Set<string>(), days = new Set<string>()
+    if (rows) for (const row of rows) {
+      symbols.add(row.symbol)
+      days.add(row.day)
+    }
+    return { symbols: [...symbols].sort(), days: [...days].sort().reverse() }
+  }, [rows])
+  if (!state) return <p role="status">Reading trtrade coverage…</p>
+  if ('error' in state) return <p role="alert">Could not read trtrade coverage. {state.error}</p>
+  if (!rows?.length) return <p role="status">No coverage rows have been published for this archive.</p>
+  const selected = options.symbols.includes(symbol) ? symbol : ''
+  const session = options.days.includes(day) ? day : options.days[0]
+  return <>
+    <div className="lab-row data-heading coverage-filters">
+      <label>Symbol<select value={selected} onChange={e => setSymbol(e.target.value)}>
+        <option value="">All symbols</option>
+        {options.symbols.map(s => <option key={s}>{s}</option>)}
+      </select></label>
+      <label>Session day<select value={session} onChange={e => setDay(e.target.value)}>
+        {options.days.map(d => <option key={d}>{d}</option>)}
+      </select></label>
+    </div>
+    <CoverageTable key={selected + session} rows={rows.filter(row => row.day === session && (!selected || row.symbol === selected))} />
+  </>
+}
+
+function DataCoverage() {
+  const [revision, refresh] = useState(0)
+  const catalog = useReport('/api/v1/symbols', marketSources, revision)
+  const enabled = catalog && 'value' in catalog && catalog.value.some(s => s.marketSource === 'trtrade')
+  return <section>
+    <div className="lab-row data-heading">
+      <div>
+        <h2><ClipboardCheck size={19} aria-hidden />Data Coverage</h2>
+        {enabled && <small>Published trtrade feeds by New York session date. Futures use the ETH session ending on that date.</small>}
+      </div>
+      {(enabled || (catalog && 'error' in catalog)) && <button className="secondary-button" onClick={() => refresh(v => v + 1)}>
+        <RefreshCw size={15} aria-hidden />Refresh coverage
+      </button>}
+    </div>
+    {!catalog ? <p role="status">Checking market source…</p> : 'error' in catalog ? <p role="alert">Could not check market source. {catalog.error}</p>
+      : enabled ? <CoverageReport revision={revision} /> : <p>Data Coverage is unavailable outside trtrade mode.</p>}
+  </section>
+}
+
 function Comparison({ result }: { result: z.infer<typeof reportSchema> }) {
   const a = result.comparison
   if (!a) return <p>No cross-check available. This requires an ordered, aligned source and both 5s and 1m archives.</p>
@@ -64,7 +154,10 @@ function Comparison({ result }: { result: z.infer<typeof reportSchema> }) {
 function ScanResults({ result: r }: { result: z.infer<typeof reportSchema> }) {
   const intervalMismatch = r.step > 0 && (r.offGrid > 0 || (r.minInterval > 0 && r.minInterval !== r.step))
   return <>
-    <p><strong>{keyOf(r)}</strong> · {n(r.bars)} bars · {utc(r.first)} – {utc(r.last)} UTC</p>
+    <div className="scan-coverage">
+      <span><CalendarClock aria-hidden size={16} />{n(r.bars)} bars · {utc(r.first)} – {utc(r.last)} UTC</span>
+      <small>Scanned at {utc(r.checked)} UTC</small>
+    </div>
     {r.different && <p className="lab-flag">The disk file differs from the loaded archive. Results below describe the disk file. Check the import and reload before replaying.</p>}
     {r.stale && <p className="lab-flag">Stale archive: the last bar is more than 72 hours old. Check coverage before using recent dates.</p>}
     {r.last > r.checked && <p className="lab-flag">The last bar is ahead of the server clock.</p>}
@@ -78,18 +171,25 @@ function ScanResults({ result: r }: { result: z.infer<typeof reportSchema> }) {
       <div><dt>Off-grid bars</dt><dd>{r.step ? n(r.offGrid) : '—'}</dd></div>
       <div><dt>Invalid OHLC</dt><dd>{n(r.invalidOHLC)}</dd></div>
     </dl>
-    <p>Expected interval: {r.step || '—'} s · Shortest positive interval: {r.minInterval || '—'} s · Out of order: {n(r.reversed)}</p>
-    {!!r.step && <p>{uiText(schedule[r.schedule])} {r.zone || 'UTC'} · {n(r.missing)} unobserved slots in session, {n(r.excluded)} outside.
-      {' '}Holidays, shortened sessions and no-trade periods may explain gaps. Misaligned intervals are not counted as gaps.</p>}
-    <Comparison result={r} />
+    <div className="scan-details">
+      <div>
+        <h3>Trading schedule</h3>
+        <p>Expected interval: {r.step || '—'} s · Shortest positive interval: {r.minInterval || '—'} s · Out of order: {n(r.reversed)}</p>
+        {!!r.step && <p>{schedule[r.schedule]} {r.zone || 'UTC'} · {n(r.missing)} unobserved slots in session, {n(r.excluded)} outside.
+          {' '}Holidays, shortened sessions and no-trade periods may explain gaps. Misaligned intervals are not counted as gaps.</p>}
+      </div>
+      <div>
+        <h3>Cross-check</h3>
+        <Comparison result={r} />
+      </div>
+    </div>
     {!!r.examples.length && <details><summary>Inspect intervals in UTC</summary>
       <p>First eight examples of each finding. Gap boundaries are observed bar times.</p>
       <div className="lab-table"><table><thead><tr><th>Finding</th><th>From</th><th>To</th><th>Missing slots</th><th>Excluded slots</th></tr></thead>
-        <tbody>{r.examples.map((e, i) => <tr key={i}><td>{uiText(e.kind)}</td><td>{utc(e.from)}</td>
+        <tbody>{r.examples.map((e, i) => <tr key={i}><td>{e.kind}</td><td>{utc(e.from)}</td>
           <td>{e.from === e.to ? '—' : utc(e.to)}</td><td>{n(e.missing)}</td><td>{n(e.excluded)}</td></tr>)}</tbody>
       </table></div>
     </details>}
-    <p><small>Scanned at {utc(r.checked)} UTC</small></p>
   </>
 }
 
@@ -107,13 +207,15 @@ function QualityCenter() {
   const rows = state && 'value' in state ? state.value : []
   const selected = rows.find(s => keyOf(s) === choice) ?? rows.find(s => s.tf === '1m') ?? rows[0]
   return <section>
-    <div className="lab-row lab-run">
-      <h2>Data quality</h2>
+    <div className="lab-row data-heading">
+      <div>
+        <h2><ScanSearch size={19} aria-hidden />Data quality</h2>
+        <small>Read-only scan of the full local bar file. No price series is displayed.</small>
+      </div>
       {selected && <label>Local dataset<select value={keyOf(selected)} onChange={e => select(e.target.value)}>
         {rows.map(s => <option key={keyOf(s)} value={keyOf(s)}>{keyOf(s)}</option>)}
       </select></label>}
-      <button onClick={() => refresh(v => v + 1)}>Rescan</button>
-      <small>Read-only scan of the full local bar file. No price series is displayed.</small>
+      <button className="secondary-button" onClick={() => refresh(v => v + 1)}><RefreshCw size={15} aria-hidden />Rescan</button>
     </div>
     {!state ? <p role="status">Reading dataset inventory…</p> : 'error' in state ? <p role="alert">{state.error}</p>
       : selected ? <Scan key={keyOf(selected) + ':' + revision} {...selected} /> : <p>No bar files are loaded.</p>}
@@ -143,14 +245,12 @@ function Recovery() {
     finally { setBusy(false) }
   }
   return <section>
-    <div className="lab-row"><h2>Database backups</h2>
+    <div className="lab-row data-heading">
+      <h2><DatabaseBackup size={19} aria-hidden />Database backups</h2>
+      <button className="secondary-button" disabled={busy} onClick={() => refresh(v => v + 1)}><RefreshCw size={15} aria-hidden />Refresh list</button>
       <button className="primary-button" disabled={busy || !catalog} onClick={() => void run()}>Create backup</button>
-      <button disabled={busy} onClick={() => refresh(v => v + 1)}>Refresh list</button>
     </div>
     <p>One automatic snapshot per UTC day while the server runs. Includes saved SQLite data, not market files or unsynced browser changes. Keep these files private.</p>
-    {catalog && <p>Location: <code>{catalog.directory}</code> beside the database. Copies are retained until you move them. Download a copy to another disk for recovery from disk failure.</p>}
-    <p>Restore creates a separate file after checksum and SQLite integrity checks. The running database never changes. To use a restored copy, start a separate server with DB_PATH set to the new file.</p>
-    <small>Downloads are blocked for snapshots containing active evaluations, unfinished challenges or sealed holdouts.</small>
     {!state ? <p role="status">Loading snapshots…</p> : 'error' in state && <p role="alert">{state.error}</p>}
     {busy && <p role="status">Writing and verifying the database copy…</p>}
     {error && <p role="alert">{error}</p>}
@@ -159,18 +259,26 @@ function Recovery() {
       <br /><code>{catalog?.directory}/{receipt.id}</code><br />SHA-256: <code>{receipt.sha256}</code>
     </p>}
     {catalog && <SnapshotTable items={catalog.snapshots} disabled={busy} restore={run} />}
+    <small>Downloads are blocked for snapshots containing active evaluations, unfinished challenges or sealed holdouts.</small>
+    <details>
+      <summary>Backup location and recovery</summary>
+      {catalog && <p>Location: <code>{catalog.directory}</code> beside the database. Copies are retained until you move them. Download a copy to another disk for recovery from disk failure.</p>}
+      <p>Restore creates a separate file after checksum and SQLite integrity checks. The running database never changes. To use a restored copy, start a separate server with DB_PATH set to the new file.</p>
+    </details>
   </section>
 }
 
 interface TableProps { items: Snapshot[]; disabled: boolean; restore: (s: Snapshot) => Promise<void> }
 function SnapshotTable({ items, disabled, restore }: TableProps) {
   if (!items.length) return <p>No snapshots yet. Create a backup now or check the automatic backup in the server log.</p>
-  return <div className="lab-table"><table>
+  return <div className="lab-table snapshot-table"><table>
     <thead><tr><th>Created · UTC</th><th>Source</th><th>Bytes</th><th>SHA-256</th><th>Recovery</th></tr></thead>
     <tbody>{items.map(item => <tr key={item.id}>
-      <td>{utc(Date.parse(item.created) / 1000)}</td><td>{item.kind === 'auto' ? 'Automatic' : 'Manual'}</td>
-      <td>{n(item.bytes)}</td><td className="lab-wrap"><code>{item.sha256}</code></td>
-      <td><div className="lab-row">{item.locked ? <small>Download locked</small> : <a href={backups + '/' + item.id} download>Download</a>}
+      <td data-label="Created · UTC">{utc(Date.parse(item.created) / 1000)}</td>
+      <td data-label="Source">{item.kind === 'auto' ? 'Automatic' : item.kind === 'restore' ? 'Restored copy' : 'Manual'}</td>
+      <td data-label="Bytes">{n(item.bytes)}</td>
+      <td data-label="SHA-256" className="lab-wrap"><code>{item.sha256}</code></td>
+      <td><div className="lab-row">{item.locked ? <small>Download locked</small> : <a href={backups + '/' + item.id} download><Download size={14} aria-hidden />Download</a>}
         <button disabled={disabled} onClick={() => void restore(item)}>Restore to new file</button></div></td>
     </tr>)}</tbody>
   </table></div>
@@ -179,5 +287,5 @@ function SnapshotTable({ items, disabled, restore }: TableProps) {
 export function DataCenter() {
   const blind = useUiStore(s => s.blindReplay)
   if (blind) return <p role="status">Dataset dates and backups are hidden during Blind Replay.</p>
-  return <div><QualityCenter /><Recovery /></div>
+  return <div className="data-center"><DataCoverage /><QualityCenter /><Recovery /></div>
 }

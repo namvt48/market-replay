@@ -28,7 +28,7 @@ export function kernel(payload) {
   };
   const env = {
     list, prepared, endTime, tf: seconds / 60, BT: {k:'m', n:seconds / 60},
-    S: {tick:tickSize, big:feed.big, ohlc:feed.ohlc},
+    S: {tick:tickSize, big:feed.big, ohlc:feed.ohlc, eventLevels:feed.eventLevels},
     HEAT: feed.heat || [], TICKS: feed.prints || [], levelsNow: feed.levels || [],
     replay: {on: true, t: endTime - 60}, bigMin: id === 'TV_BIG' ? options.min : (feed.bigMin ?? 50),
     inSess: t => !feed.rth || seconds >= 86400 || isRTH(t),

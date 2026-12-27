@@ -68,7 +68,8 @@ export const useUiStore = create<UiState>((set) => ({
   activeTool: null,
   maximizedPaneId: null,
   sidebarTab: 'sessions',
-  sidebarOpen: true,
+  // On small screens the operations drawer covers the chart.
+  sidebarOpen: false,
   sidebarUserToggled: false,
   followLatest: true,
   blindReplay: challengeRoute,

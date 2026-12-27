@@ -1,4 +1,5 @@
 import { dayAdd, dayDow, dayIn, isRTH, NYZ, nyMinute, sessStart, zoneMs } from './clock.js';
+import { settledProfile } from './week-profile.js';
 
 // TrueVision replayView (replay2.js:60–67) exposes only CLOSED day records;
 // in particular the "today" read by Daily Lines is not the currently forming day.
@@ -55,7 +56,9 @@ function calendarRows(rows, dailyBars, tick, cutoff) {
 }
 export function sourceSnapshot(ctx, rows, cutoff) {
   const sup=ctx.supplemental??{}, local=calendarRows(rows,ctx.dailyBars,ctx.tickSize,cutoff);
-  const days=Array.isArray(sup.days)?sup.days.filter(d=>d.t+23*3600<=cutoff):local.days;
+  const days=Array.isArray(sup.days)?sup.days.filter(d=>d.t+23*3600<=cutoff)
+    : sup.localProfileFrom == null ? local.days
+    : local.days.map(d=>d.t < sup.localProfileFrom ? d : settledProfile(d,sup.footprintByTime));
   const weeks=Array.isArray(sup.weeks)?sup.weeks.filter(w=>w.t<=cutoff):local.weeks;
   return {days,weeks,eth:{start:sessStart(cutoff,false)},rth:{ib:local.ib},ohlc:rows,last:ctx.bars.at(-1).closeTicks*ctx.tickSize};
 }

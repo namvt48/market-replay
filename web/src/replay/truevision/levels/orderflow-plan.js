@@ -1,6 +1,6 @@
 // Source: ofplan.js:6–86,89,96–210. Only numerical replay code; no network, browser state or DOM.
 import { zdParts, NYZ, dayAdd, dayDow, sessStart, isRTH, px } from './clock.js';
-export function orderflowPlan(S, LV, replay, o) {
+export function orderflowPlan(S, LV, replay, o, gex) {
 const OFP = { va: 68, rowPts: 4, tpoRow: 5, range: 1000, join: 10, zoneMax: 24, ledgeGap: 15, ledgeMax: 25, clusterGap: 15, clusterMax: 25, nakedDays: 10, targetPct: 30, targetMax: 100, ctxRange: 500 };
 const ofpNy = sec => { const p = zdParts(sec * 1000, NYZ); return { date: `${p.year}-${p.month}-${p.day}`, min: +p.hour * 60 + +p.minute }; };
 const ofpFutDate = t => ofpNy(t + 6 * 3600).date;   // Sunday 18:00 belongs to Monday
@@ -82,8 +82,6 @@ function ofpBarProfile(rows) {   // from the bars' prices traded, or their volum
   }
   return m;
 }
-// Replay never uses a current options map (ofplan.js:89).
-const ofpGex = () => ({list: [],ratio: null});
 function ofpCompute(o) {
   const days = (S?.days || []).filter(d => d.eth).slice().sort((a, b) => a.t - b.t);
   if (replay.on && S?.ohlc?.length) {   // a replay's day history stops at the last closed session: the session under way, from the bars played
@@ -91,12 +89,12 @@ function ofpCompute(o) {
     const part = list => { if (!list.length) return null; const r = ofpPocVa(ofpBarProfile(list)) || {}; return { o: list[0][1], h: Math.max(...list.map(x => x[2])), l: Math.min(...list.map(x => x[3])), c: list[list.length - 1][4], poc: r.poc, vah: r.vah, val: r.val }; };
     if (rows.length && !days.some(d => d.t === s0)) days.push({ t: s0, eth: part(rows), rth: part(rows.filter(r => isRTH(r[0]))), ovn: part(rows.filter(r => ofpNy(r[0]).min >= 1080 || ofpNy(r[0]).min < 570)) });
   }
-  if (days.length < 3) return { err: "Đang chờ lịch sử các phiên từ server…" };
-  const now = replay.on ? replay.t : Date.now() / 1000, cur = days.filter(d => d.t <= now).pop(); if (!cur) return { err: "Chưa có phiên nào trước thời điểm này." };
+  if (days.length < 3) return { err: "Waiting for session history…" };
+  const now = replay.on ? replay.t : Date.now() / 1000, cur = days.filter(d => d.t <= now).pop(); if (!cur) return { err: "No sessions before this time." };
   const ny = ofpNy(now), open = now < cur.t + 23 * 3600, today = open ? cur : null, nm = ny.min;
   const ethDone = days.filter(d => d !== today && d.t <= now), rthOver = !open || (nm >= 960 && nm < 1080);
   const rthDone = days.filter(d => d.rth && d.t <= now && (d !== today || rthOver));
-  if (!ethDone.length || !rthDone.length) return { err: "Chưa có phiên đã đóng." };
+  if (!ethDone.length || !rthDone.length) return { err: "No completed sessions yet." };
   const dY = rthDone[rthDone.length - 1], eY = ethDone[ethDone.length - 1], anchor = today?.eth?.o ?? S.last, lo = anchor - OFP.range, hi = anchor + OFP.range;
   const onFixed = !!today?.ovn && nm >= 570 && nm < 1080, phase = !open || nm >= 1080 || nm < 555 ? "asia" : "us";
   const curWeek = (() => { let w = ofpFutDate(now); const dw = dayDow(w); if (dw === 6) w = dayAdd(w, 2); else if (dw === 0) w = dayAdd(w, 1); else if (!open && dw === 5) w = dayAdd(w, 3); return ofpWeek(w); })();
@@ -105,22 +103,22 @@ function ofpCompute(o) {
   const weekDays = w => ethDone.filter(d => wkOf(d) === w), hl = list => ({ h: Math.max(...list.map(d => d.eth.h)), l: Math.min(...list.map(d => d.eth.l)), c: list[list.length - 1]?.eth.c, o: list[0]?.eth.o });
   const levels = [], ctxBodies = [], add = l => { if (l.p != null && l.p >= lo && l.p <= hi) levels.push(l); };
   const profs = {};
-  const useProf = (g, tag, tier, m, extreme) => {
+  const addProfile = (g, tag, tier, m, extreme) => {
     const r = ofpPocVa(m); if (!r) return null; profs[g] = { ...r, ...(extreme || {}) };
     add({ p: r.poc, tier, g, k: "POC", n: `POC ${tag}` }); add({ p: r.vah, tier, g, k: "VAH", n: `VAH ${tag}` }); add({ p: r.val, tier, g, k: "VAL", n: `VAL ${tag}` });
-    if (extreme) { add({ p: extreme.h, tier, g, k: "HIGH", n: `Đỉnh ${tag}` }); add({ p: extreme.l, tier, g, k: "LOW", n: `Đáy ${tag}` }); }
+    if (extreme) { add({ p: extreme.h, tier, g, k: "HIGH", n: `High ${tag}` }); add({ p: extreme.l, tier, g, k: "LOW", n: `Low ${tag}` }); }
     const rd = ofpRows(m), nodes = ofpHvns(rd, 30);
     for (const e of ofpLedges(rd, nodes)) add({ p: e.p, tier, g, k: "LEDGE", n: `Ledge ${tag}${e.strong ? "*" : ""}`, strong: e.strong });
     if (["COMP", "W1", "W2"].includes(g)) for (const h of ofpHvns(rd, OFP.targetPct)) ctxBodies.push({ lo: h.lo, hi: h.hi, tag });
     return r;
   };
-  useProf("COMP", `composite ${Math.min(20, ethDone.length)}`, 1, sum(ethDone.slice(-20)));
-  if (wks.length) { const l = weekDays(wks[wks.length - 1]); useProf("W1", "pW", 1, sum(l), hl(l)); }
-  if (wks.length > 1) { const l = weekDays(wks[wks.length - 2]); useProf("W2", "pW+1", 1, sum(l), hl(l)); }
+  addProfile("COMP", `composite ${Math.min(20, ethDone.length)}`, 1, sum(ethDone.slice(-20)));
+  if (wks.length) { const l = weekDays(wks[wks.length - 1]); addProfile("W1", "pW", 1, sum(l), hl(l)); }
+  if (wks.length > 1) { const l = weekDays(wks[wks.length - 2]); addProfile("W2", "pW+1", 1, sum(l), hl(l)); }
   const rthBars = ofpRowsOf(dY.t, dY.t + 23 * 3600).filter(r => isRTH(r[0])), rthFull = rthBars.length > 200;
-  if (rthFull) useProf("RTHY", "pRTH", 2, ofpBarProfile(rthBars), { h: dY.rth.h, l: dY.rth.l });
-  else { profs.RTHY = { poc: dY.rth.poc, vah: dY.rth.vah, val: dY.rth.val, h: dY.rth.h, l: dY.rth.l }; for (const [k, K, n] of [["poc", "POC", "POC"], ["vah", "VAH", "VAH"], ["val", "VAL", "VAL"], ["h", "HIGH", "Đỉnh"], ["l", "LOW", "Đáy"]]) add({ p: dY.rth[k], tier: 2, g: "RTHY", k: K, n: `${n} pRTH` }); }
-  useProf("ETHY", "pETH", 2, ofpProf(eY), { h: eY.eth.h, l: eY.eth.l });
+  if (rthFull) addProfile("RTHY", "pRTH", 2, ofpBarProfile(rthBars), { h: dY.rth.h, l: dY.rth.l });
+  else { profs.RTHY = { poc: dY.rth.poc, vah: dY.rth.vah, val: dY.rth.val, h: dY.rth.h, l: dY.rth.l }; for (const [k, K, n] of [["poc", "POC", "POC"], ["vah", "VAH", "VAH"], ["val", "VAL", "VAL"], ["h", "HIGH", "High"], ["l", "LOW", "Low"]]) add({ p: dY.rth[k], tier: 2, g: "RTHY", k: K, n: `${n} pRTH` }); }
+  addProfile("ETHY", "pETH", 2, ofpProf(eY), { h: eY.eth.h, l: eY.eth.l });
   for (const [i, tag] of [[2, "pETH-2"], [3, "pETH-3"]]) { const d = ethDone[ethDone.length - i]; if (!d) continue; const rd = ofpRows(ofpProf(d)), nodes = ofpHvns(rd, 30); for (const e of ofpLedges(rd, nodes)) if (e.strong) add({ p: e.p, tier: 2, g: "ETHY", k: "LEDGE", n: `Ledge ${tag}*`, strong: true }); }
   // naked POCs of the RTH sessions: not traded through since
   for (const d of rthDone.slice(-OFP.nakedDays)) {
@@ -145,7 +143,7 @@ function ofpCompute(o) {
   if (tpo) {
     const T = (k, p, pts, n, unf) => add({ p, g: "TPOE", k, n, pts, tpo: true, unfinished: unf });
     T("TPOC", tpo.poc, 2, "TPO POC pETH"); T("TVAH", tpo.vah, 1, "TPO VAH pETH"); T("TVAL", tpo.val, 1, "TPO VAL pETH");
-    for (const s of tpo.singles) { const fill = today?.eth && today.eth.l <= s.hi && today.eth.h >= s.lo; T("SP", s.hi, fill ? 1 : 2, `Single print ${px(s.lo)}–${px(s.hi)} (trên)`, !fill); T("SP", s.lo, fill ? 1 : 2, `Single print ${px(s.lo)}–${px(s.hi)} (dưới)`, !fill); }
+    for (const s of tpo.singles) { const fill = today?.eth && today.eth.l <= s.hi && today.eth.h >= s.lo; T("SP", s.hi, fill ? 1 : 2, `Single print ${px(s.lo)}–${px(s.hi)} (upper)`, !fill); T("SP", s.lo, fill ? 1 : 2, `Single print ${px(s.lo)}–${px(s.hi)} (lower)`, !fill); }
     const seen = p => today?.eth && today.eth.l <= p && today.eth.h >= p;
     if (tpo.poorHigh) T("POOR", tpo.high, seen(tpo.high) ? 1 : 2, "Poor high pETH", !seen(tpo.high)); if (tpo.poorLow) T("POOR", tpo.low, seen(tpo.low) ? 1 : 2, "Poor low pETH", !seen(tpo.low));
     if (tpo.excessHigh) T("EXCESS", tpo.high, 1, "Excess high pETH"); if (tpo.excessLow) T("EXCESS", tpo.low, 1, "Excess low pETH");
@@ -163,7 +161,6 @@ function ofpCompute(o) {
     for (const z of clusters) { const d = lg.p < z.lo ? z.lo - lg.p : lg.p > z.hi ? lg.p - z.hi : 0; if (d < gap && d <= OFP.ledgeGap && Math.max(z.hi, lg.p) - Math.min(z.lo, lg.p) <= OFP.ledgeMax) { best = z; gap = d; } }
     if (best) { best.lo = Math.min(best.lo, lg.p); best.hi = Math.max(best.hi, lg.p); best.levels.push(lg); }
   }
-  const gex = ofpGex();
   const scoreOf = z => {
     const main = z.levels.filter(l => l.k !== "LEDGE"), lgs = z.levels.filter(l => l.k === "LEDGE"), groups = new Map(), parts = []; let s = 0, t3 = 0;
     for (const l of main) { if (!groups.has(l.g)) groups.set(l.g, []); groups.get(l.g).push(l); }
@@ -177,12 +174,17 @@ function ofpCompute(o) {
       const w = tier === 1 ? 3 : tier === 2 ? 2 : 1; s += w; parts.push(`${names(ls)} +${w}`);
     }
     if (lgs.length) { s += 1; parts.push("ledge +1"); }
-    if (lgs.some(l => l.strong)) { s += 1; parts.push("ledge mạnh +1"); }
+    if (lgs.some(l => l.strong)) { s += 1; parts.push("strong ledge +1"); }
     const hasFix = main.some(l => l.fix), hasMove = main.some(l => !l.fix && !l.tpo);
-    if (hasFix && hasMove) { s += 1; parts.push("cố định + động +1"); }
-    if (z.levels.some(l => l.unfinished)) { s += 1; parts.push("dang dở +1"); }
-    const g2 = gex.list.filter(g => g.p >= z.lo - 10 && g.p <= z.hi + 10);
-    if (g2.length) { const w = Math.max(...g2.map(g => g.pts)); s += w; parts.push(`GEX ${g2.map(g => g.name).join(" / ")} +${w}`); z.gex = g2; }
+    if (hasFix && hasMove) { s += 1; parts.push("fixed + dynamic +1"); }
+    if (z.levels.some(l => l.unfinished)) { s += 1; parts.push("unfinished +1"); }
+    if (gex.list.length) {
+      const matches = gex.list.filter(g => g.p >= z.lo - 10 && g.p <= z.hi + 10);
+      if (matches.length) {
+        const w = matches.reduce((max, g) => Math.max(max, g.pts), 0);
+        s += w; parts.push(`GEX ${matches.map(g => g.name).join(" / ")} +${w}`); z.gex = matches;
+      }
+    }
     z.score = s; z.parts = parts; z.groups = groups.size; z.hasTpo = groups.has("TPOE");
     const liq = main.length && main.every(l => ["HIGH", "LOW"].includes(l.k));
     const edge = main.some(l => ["VAH", "VAL"].includes(l.k) && ["RTHY", "ETHY"].includes(l.g)), core = main.some(l => l.k === "POC" && ["COMP", "W1", "W2"].includes(l.g));

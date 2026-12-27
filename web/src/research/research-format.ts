@@ -8,6 +8,14 @@ const labels = new Map(Object.entries({
 export function featureLabel(key: string): string {
   return labels.get(key) ?? key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase())
 }
+export const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+export function filterDescription(key: string, value: string) {
+  const label = key === 'weekday' ? 'Weekday · UTC' : key === 'hour' ? 'Hour · UTC' : featureLabel(key)
+  const display = key === 'weekday' ? weekdays[Number(value)] : value
+  return label + ': ' + display
+}
+
 export function conditionLabel(terms: [string, string][]): string {
   return terms.map(([k,v]) => {
     if (k === 'side') return v === 'long' ? 'Long' : v === 'short' ? 'Short' : v

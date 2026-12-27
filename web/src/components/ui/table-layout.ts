@@ -98,7 +98,9 @@ export function watchSheets(update: (sheets: Sheet[]) => void): () => void {
 }
 
 export function defaults(sheet: Sheet): Layout {
-  return { order: sheet.names.map((_, i) => i), widths: {}, hidden: [] }
+  const order = sheet.names.map((_, i) => i)
+  const hidden = order.filter(i => sheet.headers[i].hasAttribute('data-secondary'))
+  return { order, widths: {}, hidden }
 }
 
 export const minWidth = 72
@@ -130,9 +132,15 @@ export function customized(layout: Layout): boolean {
   return !!layout.hidden.length || !!Object.keys(layout.widths).length || layout.order.some((id, index) => id !== index)
 }
 
+export function isDefaultLayout(sheet: Sheet, layout: Layout): boolean {
+  const { hidden } = defaults(sheet)
+  return !Object.keys(layout.widths).length && layout.order.every((id, index) => id === index)
+    && layout.hidden.length === hidden.length && hidden.every(id => layout.hidden.includes(id))
+}
+
 export function store(sheet: Sheet, layout: Layout): boolean {
   try {
-    const value = customized(layout) ? JSON.stringify(layout) : null
+    const value = isDefaultLayout(sheet, layout) ? null : JSON.stringify(layout)
     if (value) preferenceStorage.setItem(sheet.key, value)
     else preferenceStorage.removeItem(sheet.key)
     return preferenceStorage.getItem(sheet.key) === value

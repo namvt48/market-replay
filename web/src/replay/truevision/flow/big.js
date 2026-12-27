@@ -60,11 +60,13 @@ function big3Score(b, list, all, o, levels, l) {
   let pts = 0;
   const i = idxOf(l, ts * 1000), bar = l[i];
   if (bar && i < l.length - 1 + (o.liveBar ? 1 : 0)) {   // absorbed: its bar closed against it
-    if (buy ? bar.close < p - o.absTicks * tick : bar.close > p + o.absTicks * tick) { pts++; why.push("hấp thụ"); }
+    if (buy ? bar.close < p - o.absTicks * tick : bar.close > p + o.absTicks * tick) { pts++; why.push("absorbed"); }
   }
-  if (all.some(x => x !== b && x[3] === buy && x[0] < ts && ts - x[0] <= o.repSecs && Math.abs(x[1] - p) <= o.repTicks * tick)) { pts++; why.push("lặp lại cùng giá"); }
-  const lv = levels.find(([lp]) => Math.abs(lp - p) <= o.zonePts); if (lv) { pts++; why.push(`vùng ${lv[1]}`); }
-  if (o.bigHandPt && s / n >= o.bigLot) { pts++; why.push("lệnh chờ lớn"); }
+  if (all.some(x => x !== b && x[3] === buy && x[0] < ts && ts - x[0] <= o.repSecs && Math.abs(x[1] - p) <= o.repTicks * tick)) { pts++; why.push("repeat at price"); }
+  const near = ([lp]) => Math.abs(lp - p) <= o.zonePts;
+  const lv = S.eventLevels?.get(Math.floor(ts/60)*60)?.find(near) ?? levels.find(near);
+  if (lv) { pts++; why.push(`near ${lv[1]}`); }
+  if (o.bigHandPt && s / n >= o.bigLot) { pts++; why.push("large print"); }
   let cancel = null;   // a close beyond its price, its own way, by N points: the read is wrong
   if (bar) for (let j = i; j < l.length; j++) { if (buy ? l[j].close >= p + o.cancelPts : l[j].close <= p - o.cancelPts) { cancel = j; break; } }
   const lvl = pts >= o.lvl3 ? 3 : pts >= o.lvl2 ? 2 : pts >= 1 ? 1 : 0;
@@ -104,7 +106,16 @@ return {
       }
       if (hover?.near(x,y,r+rings*o.ringGap)) {
         const clock=new Date(c.ts*1000).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour12:false});
-        hover.text=`${c.buy?'MUA':'BÁN'} · ${c.s} lot @ ${px(c.p)} · ${clock} NY\nPrint: ${c.n} · ${c.lot.toFixed(1)} lot/print${c.lot>=o.bigLot?' (lệnh chờ lớn)':''}\nSlippage: ${c.slip} tick\nĐiểm hấp thụ ${c.buy?'↓':'↑'}: ${c.lvl?`cấp ${c.lvl} (${c.pts}đ · ${c.why.join(', ')})`:'0đ'}${cancelled?`\nĐã huỷ: nến đóng vượt ${o.cancelPts} điểm theo hướng lệnh`:''}`;
+        const score = c.lvl ? `Level ${c.lvl} (${c.pts} ${c.pts === 1 ? 'pt' : 'pts'})` : '0 pts';
+        const lines = [
+          `${c.buy ? 'BUY' : 'SELL'} · ${c.s} ${c.s === 1 ? 'lot' : 'lots'} @ ${px(c.p)} · ${clock} NY`,
+          `${c.n} ${c.n === 1 ? 'print' : 'prints'} · ${c.lot.toFixed(1)} lots/print${c.lot >= o.bigLot ? ' (large print)' : ''}`,
+          `Slippage: ${c.slip} ${c.slip === 1 ? 'tick' : 'ticks'}`,
+          `Absorption ${c.buy ? '↓' : '↑'}: ${score}`,
+        ];
+        if (c.why.length) lines.push(c.why.join(' · '));
+        if (cancelled) lines.push(`Canceled: bar closed ${o.cancelPts} pts ${c.buy ? 'above' : 'below'} the trade price`);
+        hover.text = lines.join('\n');
       }
     }
     return false;
@@ -119,15 +130,17 @@ function bigInfo(b) {
   const [ts, p, s, buy, n = 1, slip = 0] = b, key = `${ts}|${p}|${s}|${buy}`;
   const c0 = BIGC.get(key); if (c0?.done) return c0;
   const o = optsOf("TV_BIG"), tick = S?.tick || 0.25, rows = S?.ohlc || [], H = o.horizon * 60, R = o.revTicks * tick;
-  const i = Math.max(0, lowerBound(rows, Math.floor(ts / 60) * 60)), bar = rows[i];
-  let fav1 = 0, favAt = null, advAt = null;
+  const minute = Math.floor(ts / 60) * 60, i = lowerBound(rows, minute), bar = rows[i]?.[0] === minute ? rows[i] : undefined;
+  let fav1 = 0, favAt = null, advAt = null, through = minute - 60;
   for (let j = i; j < rows.length && rows[j][0] <= ts + H; j++) {
+    if (rows[j][0] !== through + 60) break;
+    through += 60;
     const r = rows[j], fav = buy ? r[2] - p : p - r[3], adv = buy ? p - r[3] : r[2] - p;
     if (j <= i + 1) fav1 = Math.max(fav1, fav);
     if (favAt == null && fav >= R) favAt = j;
     if (advAt == null && adv >= R) advAt = j;
   }
-  const done = rows.length > 0 && rows[rows.length - 1][0] > ts + H;
+  const done = through === minute + H && rows[rows.length - 1][0] > ts + H;
   const rev = advAt != null && (favAt == null || advAt < favAt || (advAt === favAt && (buy ? rows[advAt][4] < p : rows[advAt][4] > p))) ? 1 : favAt != null || done ? 0 : null;
   const extreme = bar ? (buy ? bar[2] - p <= 2 * tick : p - bar[3] <= 2 * tick) : false;
   const lot = s / n, sweep = Math.min(1, 0.45 * Math.min(1, slip / 4) + 0.25 * Math.min(1, (n - 1) / 6) + 0.3 * Math.min(1, fav1 / (3 * tick)));

@@ -1,0 +1,31 @@
+[Unit]
+Description=Market Replay private read-only snapshot
+After=local-fs.target
+
+[Service]
+DynamicUser=yes
+SupplementaryGroups=market-readers
+RuntimeDirectory=market-stream
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/market-stream/current/market-stream serve /opt/market-stream/current/data
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/srv/market-data
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=3G
+CPUQuota=200%
+Environment=GOMAXPROCS=2
+
+[Install]
+WantedBy=multi-user.target

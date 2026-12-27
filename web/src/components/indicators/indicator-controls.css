@@ -27,6 +27,19 @@
   .tv-study-toggle, .tv-study-actions button { width: 2.75rem; height: 2.75rem; }
   .tv-study-toggle svg, .tv-study-actions svg { width: 1.25rem; height: 1.25rem; }
 }
+.tv-study-more { display: none; }
+@container (width < 33rem) {
+  .tv-study-row:has(.tv-study-more) .tv-study-actions { display: none; }
+  .tv-study-more { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--radius-control); }
+  .tv-study-more:is(:hover, [aria-expanded=true]) { background: color-mix(in srgb, currentColor 15%, transparent); }
+  .tv-study-row { gap: 3px; }
+  .tv-study-series-color { width: .5rem; }
+  .tv-study-toggle { width: 32px; height: 34px; }
+}
+@container (width < 21rem) {
+  .tv-study-legend { font-size: min(var(--text-ui-table), 12px); }
+  .tv-study-row:has(.tv-study-more) .tv-study-series-color { width: 4px; }
+}
 .tv-study-backdrop { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; background: color-mix(in srgb, var(--ui-overlay) 60%, transparent); }
 .tv-study-dialog {
   display: flex;

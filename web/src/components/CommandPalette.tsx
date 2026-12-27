@@ -1,6 +1,6 @@
 import {
   Activity, BarChart3, Bell, CalendarDays, Crosshair, Download, EyeOff, FastForward,
-  FolderClock, PanelRight, Play, Search, Sunrise, X,
+  FolderClock, Palette, PanelRight, Play, Search, Sunrise, X,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -9,10 +9,9 @@ import { useChartWorkspace } from '../chart-workspace/use-chart-workspace'
 import { challengeRoute } from '../research/challenge-guard'
 import { parseTimeframe } from '../replay/timeframe'
 import { station } from '../store/workstation'
-import { appearance, themeNames } from '../store/appearance'
+import { appearance, themeLabels, themeNames } from '../store/appearance'
 import { useDisclosure } from './trading/disclosure'
 import { library, shortcuts } from './station/layout-library'
-import { uiText } from '../locale/text'
 import { applyStudy, journalToday, recentSearches, reviewLast, saveSearches, selectChart } from './command-actions'
 import { ReplaySessionDialog } from './sessions/ReplaySessionDialog'
 import { canChangeSession, createReplay } from './sessions/copy-session'
@@ -276,8 +275,8 @@ function OpenPalette({ openNew, saveDaily }: { openNew: () => void; saveDaily: (
     })
     items.push({ id: 'mask', category: 'Psychology', label: 'Hide PnL', keywords: 'hide p&l hide results', icon: <EyeOff size={16} />,
       run: () => station().update({ privacy: 'hidden' }) })
-    for (const theme of themeNames) items.push({ id: 'theme-' + theme, category: 'Display', label: 'Theme ' + theme,
-      icon: <EyeOff size={16} />, run: () => appearance().update({ theme }) })
+    for (const theme of themeNames) items.push({ id: 'theme-' + theme, category: 'Display', label: 'Theme ' + themeLabels[theme], keywords: 'theme ' + theme,
+      icon: <Palette size={16} />, run: () => appearance().update({ theme }) })
     if (restricted) return items
     items.push({ id: 'new', label: 'Session new', keywords: 'new session create practice', category: 'Replay', icon: <FolderClock size={16} />,
       run: openNew })
@@ -329,7 +328,7 @@ function OpenPalette({ openNew, saveDaily }: { openNew: () => void; saveDaily: (
           return replayEngine.seek(ts)
         } }]
     }
-    return commands.filter(cmd => [cmd.label, cmd.keywords, cmd.category, uiText(cmd.label), uiText(cmd.category)].some(value => value?.toLowerCase().includes(lower)))
+    return commands.filter(cmd => [cmd.label, cmd.keywords, cmd.category].some(value => value?.toLowerCase().includes(lower)))
       .sort((left, right) => Number(right.label.toLowerCase() === lower) - Number(left.label.toLowerCase() === lower))
   }, [blindReplay, catalog, commands, query, recent, replay.cursorTs, replay.symbol, replay.symbols, sealed, workspace])
 
@@ -396,7 +395,7 @@ function OpenPalette({ openNew, saveDaily }: { openNew: () => void; saveDaily: (
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[160] flex items-start justify-center bg-(--ui-overlay) pt-[12vh] px-4"
+      className="fixed inset-0 z-[160] flex items-start justify-center bg-(--ui-overlay) px-2 pt-[min(10dvh,5rem)] sm:px-4"
       onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false) }}
     >
       <div
@@ -404,9 +403,9 @@ function OpenPalette({ openNew, saveDaily }: { openNew: () => void; saveDaily: (
         aria-modal="true"
         aria-label="Command palette"
         onKeyDown={handleKeyDown}
-        className="w-full max-w-xl overflow-hidden rounded-panel border border-line-strong bg-surface-1 shadow-overlay"
+        className="flex max-h-[86dvh] w-full max-w-xl flex-col overflow-y-auto overscroll-contain rounded-panel border border-line-strong bg-surface-1 shadow-overlay"
       >
-        <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
+        <div className="flex items-center gap-2 border-b border-line px-3 py-2 focus-within:border-focus">
           <Search size={16} className="shrink-0 text-dim" />
           <input
             ref={inputRef}
@@ -415,10 +414,10 @@ function OpenPalette({ openNew, saveDaily }: { openNew: () => void; saveDaily: (
             value={query}
             maxLength={80} autoComplete="off" readOnly={busy}
             onChange={(event) => { setQuery(event.currentTarget.value); setError(''); setSelectedIndex(0) }}
-            placeholder="NQ 5m, EMA 21, go 09:30, layout scalping…"
-            className="min-w-0 flex-1 bg-transparent text-ui-control text-ink outline-none placeholder:text-dim"
+            placeholder="NQ 5m, EMA 21, go 09:30…"
+            className="min-h-(--ui-button) min-w-0 flex-1 bg-transparent text-ui-body text-ink placeholder:text-dim focus-visible:!outline-none"
           />
-          <button type="button" disabled={busy} onClick={() => setOpen(false)} aria-label="Close command palette" className="rounded p-1 text-dim hover:bg-surface-2 hover:text-ink">
+          <button type="button" disabled={busy} onClick={() => setOpen(false)} aria-label="Close command palette" className="tool-button shrink-0">
             <X size={15} />
           </button>
         </div>
@@ -426,7 +425,7 @@ function OpenPalette({ openNew, saveDaily }: { openNew: () => void; saveDaily: (
         {!query && recent.length > 0 && !blindReplay && !sealed && <div className="flex justify-between px-3 pt-2 text-ui-meta text-muted">Recent searches
           <button type="button" className="text-active-bright" onClick={() => { setRecent([]); saveSearches([]); setSelectedIndex(0); inputRef.current?.focus() }}>Clear history</button>
         </div>}
-        <ul id="desk-results" aria-busy={busy} className="max-h-[min(26rem,55dvh)] overflow-y-auto py-1" role="listbox">
+        <ul id="desk-results" aria-busy={busy} className="max-h-[min(29rem,60dvh)] min-h-16 overflow-y-auto overscroll-contain p-1.5" role="listbox">
           {filtered.length === 0 ? (
             <li className="px-4 py-6 text-center text-ui-body text-dim">No matching commands.</li>
           ) : filtered.map((cmd, idx) => (
@@ -436,20 +435,20 @@ function OpenPalette({ openNew, saveDaily }: { openNew: () => void; saveDaily: (
                 tabIndex={-1}
                 onClick={() => execute(cmd)}
                 onMouseEnter={() => setSelectedIndex(idx)}
-                className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-ui-body transition-colors ${
-                  idx === selectedIndex ? 'bg-active/20 text-ink' : 'text-muted hover:bg-surface-2 hover:text-ink'
+                className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-control px-3 py-2 text-left text-ui-table sm:text-ui-body transition-colors ${
+                  idx === selectedIndex ? 'bg-(--ui-selection) text-ink inset-shadow-[3px_0_var(--color-active-bright)]' : 'text-muted hover:bg-surface-2 hover:text-ink'
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-2.5">
-                  <span className="shrink-0 text-dim">{cmd.icon}</span>
-                  <span className="truncate"><Highlight text={cmd.id.startsWith('recent-') ? cmd.label : uiText(cmd.label)} query={query} /></span>
+                  <span className={idx === selectedIndex ? 'shrink-0 text-active-bright' : 'shrink-0 text-dim'}>{cmd.icon}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]"><Highlight text={cmd.label} query={query} /></span>
                 </span>
-                <span className="shrink-0 rounded bg-surface-0 px-1.5 py-0.5 text-ui-meta text-dim"><Highlight text={uiText(cmd.category)} query={query} /></span>
+                <span className="max-w-[32%] shrink-0 rounded bg-surface-0 px-1.5 py-0.5 text-right text-ui-meta text-dim [overflow-wrap:anywhere]"><Highlight text={cmd.category} query={query} /></span>
               </button>
             </li>
           ))}
         </ul>
-        <footer className="flex items-center justify-between gap-2 border-t border-line px-3 py-2 text-ui-meta text-muted"><span>{busy ? 'Running…' : '↑ ↓ Navigate · Enter Select · Esc Close'}</span><span>Ctrl / ⌘ K</span></footer>
+        <footer className="hidden items-center justify-between sm:flex gap-2 border-t border-line px-3 py-2 text-ui-meta text-muted"><span>{busy ? 'Running…' : '↑ ↓ Navigate · Enter Select · Esc Close'}</span><span>Ctrl / ⌘ K</span></footer>
       </div>
     </div>,
     document.body,

@@ -2,6 +2,7 @@ import { challengeRoute } from '../../research/challenge-guard'
 import { Bell, ClockArrowUp, BellOff, CalendarDays, Check, ChevronDown, Crosshair, EyeOff, FastForward, MousePointer2, Pause, Play, SkipBack, SkipForward } from 'lucide-react'
 import { useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import type { Timeframe } from '../../api/types'
+import { useAppearance } from '../../store/appearance'
 import { useStation } from '../../store/workstation'
 import { ReplayController } from './ReplayController'
 import { useReplayPopup } from './useReplayPopup'
@@ -16,6 +17,22 @@ import { useChartWorkspace } from '../../chart-workspace/use-chart-workspace'
 import { chartTimezoneDateValue, formatChartTime, timezoneLabel } from '../../replay/chart-timezone'
 import { intervalLabel } from '../../replay/timeframe-preferences'
 import { ChartWorkspaceControls } from '../chart/ChartWorkspaceControls'
+
+function SpeedMenu({ speed, disabled }: { speed: number; disabled: boolean }) {
+  const menu = useReplayPopup()
+  return <div ref={menu.layer} className="relative shrink-0">
+    <button type="button" ref={menu.trigger} className="rc-speed-picker" disabled={disabled}
+      aria-label="Replay speed" title="Replay speed" aria-expanded={menu.open} aria-haspopup="dialog" onClick={menu.toggle}>
+      {speed}×<ChevronDown size={12} aria-hidden />
+    </button>
+    {menu.open && <div className="rc-popup rc-speeds" role="dialog" aria-label="Replay speed" ref={menu.panel}>
+      {SPEEDS.map(value => <button key={value} type="button" aria-pressed={speed === value} onClick={() => {
+        replayEngine.setSpeed(value)
+        menu.close()
+      }}>{value}×</button>)}
+    </div>}
+  </div>
+}
 
 function formatNewsCountdown(deltaSec: number): string {
   const clamped = Math.max(0, Math.floor(deltaSec))
@@ -216,6 +233,7 @@ export function ReplayBar({ minimumTimeframe = '1m' }: ReplayBarProps) {
   }))
   const sealed = useSealedSessions(ids => !!replay.sessionId && ids.has(replay.sessionId))
   const evalLocked = useEvalStore((state) => state.phase === 'running') || challengeRoute || sealed
+  const { interfaceMode } = useAppearance()
   const { controller } = useStation()
   const minimal = controller === 'minimal'
   const advanced = controller === 'advanced'
@@ -262,6 +280,13 @@ export function ReplayBar({ minimumTimeframe = '1m' }: ReplayBarProps) {
   const jumps = !evalLocked && !blindReplay && <SessionJumps cursor={replay.cursorTs} zone="America/New_York" selecting={selecting} />
   const options = <>
     {!advanced && <div className="rc-extras"><ChartWorkspaceControls />{follow}{minimal && start}{minimal && calendar}{news}</div>}
+    {minimal && <label className="flex items-center justify-between gap-2 px-2 py-1 text-ui-table">
+      Replay interval
+      <select className="field-input" value={replay.stepTimeframe} disabled={selecting || !replayIntervals.length}
+        onChange={event => replayEngine.setStepTimeframe(event.currentTarget.value as ReplayStepTimeframe)}>
+        {replayIntervals.map(interval => <option key={interval} value={interval}>{intervalLabel(interval)}</option>)}
+      </select>
+    </label>}
     {!blindReplay && <label className="flex items-center gap-2 px-2 py-1 text-ui-table text-muted">
       <input type="checkbox" className="accent-active" checked={newsAutoPause} onChange={event => setNewsAutoPause(event.target.checked)} />
       Pause 5 min before high-impact news
@@ -269,7 +294,7 @@ export function ReplayBar({ minimumTimeframe = '1m' }: ReplayBarProps) {
   </>
   return <ReplayController options={options} notice={notice} attentive={!!notice || selecting}>
     {selecting ? <span role="status" className="rc-guidance text-active-bright">Select a bar on the chart</span> :
-      <div className={minimal ? 'sr-only' : 'rc-clock'}>
+      <div className="rc-clock">
         {blindReplay && <EyeOff size={14} aria-label="Blind replay" className="text-active-bright" />}
         <time className="font-mono font-semibold" dateTime={blindReplay || !replay.cursorTs ? undefined : new Date(replay.cursorTs * 1000).toISOString()}>
           {blindReplay && <span className="sr-only">BLIND · </span>}{time}
@@ -280,19 +305,19 @@ export function ReplayBar({ minimumTimeframe = '1m' }: ReplayBarProps) {
     <div className="rc-transport" role="group" aria-label="Replay transport">
       <TransportButton label="Previous replay interval" shortcut="Shift+←" disabled={selecting || evalLocked} onClick={() => replayEngine.stepBack()}><SkipBack size={16} /></TransportButton>
       <button type="button" disabled={selecting || (replay.status !== 'ready' && replay.status !== 'buffering')}
-        onClick={() => replayEngine.togglePlay()} className="rc-play grid place-items-center rounded-control bg-active text-white hover:bg-[var(--ui-pressed)]"
+        onClick={() => replayEngine.togglePlay()} className="rc-play grid place-items-center rounded-control bg-active text-on-active hover:bg-[var(--ui-pressed)]"
         aria-label={replay.playing ? 'Pause replay (Space)' : 'Play replay (Space)'} title={replay.playing ? 'Pause · Space' : 'Play · Space'}>
         {replay.playing ? <Pause size={16} fill="currentColor" /> : <Play className="translate-x-px" size={16} fill="currentColor" />}
       </button>
       <TransportButton label="Next replay interval" shortcut="Shift+→" disabled={selecting} onClick={() => replayEngine.stepForward()}><SkipForward size={16} /></TransportButton>
     </div>
     {!minimal && <ReplayIntervalMenu disabled={selecting || replayIntervals.length === 0} value={replay.stepTimeframe} options={replayIntervals} />}
-    <label className="rc-speed">
+    {interfaceMode === 'minimal' ? <SpeedMenu speed={replay.speed} disabled={selecting} /> : <label className="rc-speed">
       <input type="range" min={SPEEDS[0]} max={SPEEDS[SPEEDS.length - 1]} step={1} value={replay.speed}
         disabled={selecting} aria-label="Replay speed" aria-valuetext={`${replay.speed} times per second`}
         onChange={event => replayEngine.setSpeed(Number(event.currentTarget.value))} className="cursor-pointer accent-active" />
       <output className="font-mono text-ui-table font-semibold text-active-bright" aria-hidden="true">{replay.speed}×</output>
-    </label>
+    </label>}
     {!minimal && <div className="rc-extras">
       {start}{calendar}
       {advanced && <>

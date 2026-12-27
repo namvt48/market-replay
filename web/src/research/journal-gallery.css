@@ -1,4 +1,109 @@
-.lab .lab-ledger { overflow-anchor: none }
+.lab .lab-ledger { overflow-anchor: none; border-radius: var(--radius-control) }
+.lab .journal-feed { container: journal / inline-size }
+.lab .journal-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: .5rem;
+  margin-block: .75rem;
+}
+.lab .journal-controls > details[open] { flex: 1 0 100%; padding-bottom: .25rem; }
+.lab .journal-controls > details > summary {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .375rem .625rem;
+  background: var(--color-surface-1);
+  color: var(--color-ink);
+  font-size: var(--text-ui-table);
+  border: 0;
+  border-radius: var(--radius-control);
+  list-style: none;
+}
+.lab .journal-controls > details > summary::after {
+  content: '';
+  width: .4375rem;
+  height: .4375rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-.125rem) rotate(45deg);
+  margin-inline: .25rem;
+  color: var(--color-muted);
+}
+.lab .journal-controls > details[open] > summary::after { transform: translateY(.125rem) rotate(225deg); }
+.lab .journal-controls > details > summary:hover { background: var(--color-surface-2); text-decoration: none; }
+.lab .journal-controls > details:is([open], [data-filtered=true]) > summary {
+  color: var(--color-active-bright);
+  background: var(--lab-selection);
+}
+.lab .active-filters { max-width: none; font-size: var(--text-ui-table); color: var(--color-active-bright); }
+.lab .journal-controls + .journal-feed { margin-top: .75rem; padding-top: .75rem; }
+.lab .ledger-caption { font-size: var(--text-ui-meta); }
+.lab .lab-content > .lab-decisions > summary > svg { display: none; }
+.lab .journal-controls > details > summary > svg { flex: none; }
+.lab .journal-controls > details:not([open]) > :not(summary) { display: none; }
+.lab .lab-filters form { container: lab-filters / inline-size; }
+.lab .lab-advanced-filters { margin: .5rem 0 .75rem; }
+.lab .lab-advanced-filters summary { font-size: var(--text-ui-table); color: var(--color-muted); }
+.lab .lab-advanced-filters summary:hover { color: var(--color-ink); }
+.lab .lab-advanced-filters[open] summary { margin-bottom: .5rem; }
+.lab .journal-feed .lab-ledger { border: 0; }
+.lab .journal-feed .lab-ledger td { border-bottom-color: color-mix(in srgb, var(--color-line) 50%, transparent); }
+.lab .journal-feed .journal-actions button { background: transparent; border: none; }
+.lab .journal-feed .journal-actions button:hover { background: var(--color-surface-2); }
+@media (hover: hover) and (pointer: fine) {
+  .lab .journal-feed tr:not(:hover, :focus-within) .journal-actions button[aria-expanded=false] { opacity: 0; }
+}
+.lab .lab-filters .lab-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.lab .lab-filters :where(form) > .lab-grid { grid-template-columns: minmax(0, 1.6fr) repeat(4, minmax(0, 1fr)) repeat(2, minmax(0, 1.3fr)); }
+.lab .lab-filters select { text-overflow: ellipsis; }
+@container lab-filters (width < 81rem) {
+  .lab .lab-filters .lab-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container lab-filters (width < 50rem) {
+  .lab .lab-filters .lab-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container lab-filters (width < 38rem) {
+  .lab .lab-filters .lab-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container lab-filters (width < 23rem) {
+  .lab .lab-filters .lab-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.lab .journal-view-switch { justify-content: space-between; margin-top: .75rem }
+.lab .journal-view-switch button { font-size: var(--text-ui-table); padding-inline: .625rem }
+.lab .journal-list li {
+  display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto;
+  gap: .125rem .5rem; padding: .5rem .75rem; border-bottom: 1px solid var(--color-line);
+}
+.lab .journal-list li:last-child { border-bottom: 0 }
+.lab .journal-list li:is(:hover,:focus-within) { background: var(--color-surface-1) }
+.lab .journal-list button { min-height: 36px; padding-block: 2px }
+.lab .journal-list li > button { max-width: 8.25rem; padding-inline: .5rem }
+.lab .journal-list .journal-actions button[aria-haspopup] { min-width: 36px; color: var(--color-muted) }
+.lab .journal-entry { grid-column: 1/-1; display: flex; align-items: center; justify-content: space-between; gap: .5rem }
+.lab .journal-entry strong { font-weight: 600; white-space: nowrap }
+.lab .journal-entry strong:first-child, .lab .journal-ident span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+.lab .journal-entry strong:nth-child(2) { font-family: var(--font-mono) }
+.lab .journal-ident { min-width: 0; display: grid; gap: .125rem; color: var(--color-muted); font-size: var(--text-ui-meta) }
+.lab .journal-ident time { white-space: nowrap }
+.lab .journal-feed .lab-ledger tbody tr:not(.journal-spacer) td.lab-wrap:nth-child(2) { width: 26ch; max-width: 26ch }
+.lab .lab-ledger[data-plans=false] > table:not([data-arranged]) tbody tr:not(.journal-spacer) td.lab-wrap:nth-child(2) {
+  width: auto;
+  max-width: clamp(16ch, 100cqi - 57rem, 48ch);
+}
+.lab .lab-ledger[data-plans=false] > table:not([data-arranged]) tbody tr:not(.journal-spacer) td.lab-wrap:nth-child(3) {
+  width: 10ch;
+}
+.lab .lab-ledger table:not([data-arranged]) td.lab-wrap > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: min(1.25em, 20px);
+}
+.lab .journal-views .lab-modes button[aria-pressed=true] { color: var(--color-active-bright); background: var(--lab-selection) }
 .lab .lab-ledger .journal-spacer td { padding: 0; border: none; line-height: 0; pointer-events: none }
 .lab .lab-ledger tbody tr:not(.journal-spacer) td { padding-block: 2px; white-space: nowrap }
 .lab .lab-ledger tbody tr:not(.journal-spacer) td.lab-wrap { width: 22ch; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -59,4 +164,58 @@
 .lab .journal-canvas :is(img,svg) { width: 100%; height: 100%; object-fit: contain }
 @media (max-width: 900px) {
   .lab .journal-timeline .journal-trade { grid-template-columns: minmax(0, 1fr) }
+}
+
+.lab .lab-month { margin: 12px 0 }
+.lab .lab-month strong { min-width: 16ch; text-align: center }
+.lab .lab-calendar { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; margin: 8px 0 16px }
+.lab .lab-calendar button {
+  display: grid; grid-template-columns: minmax(0,1fr); align-content: start; text-align: left;
+  gap: 2px; padding: .5rem; min-height: 5rem; border-color: var(--color-line);
+}
+.lab .lab-calendar button:disabled { background: transparent; opacity: 1; cursor: default }
+.lab .lab-calendar button[aria-pressed=true] { border-color: var(--color-active); box-shadow: inset 0 0 0 1px var(--color-active) }
+.lab .lab-calendar button:enabled > span:first-child { color: var(--color-ink); font-weight: 600 }
+.lab .lab-calendar > span { padding-left: .5rem }
+.lab .lab-calendar .journal-day-sign { display: none }
+.lab .lab-calendar span { color: var(--color-muted); font-size: var(--text-ui-meta) }
+.lab .lab-calendar strong { font-weight: 600 }
+.lab .lab-calendar strong span { color: inherit; font-size: inherit }
+@container journal (max-width: 58rem) {
+  .lab .lab-calendar { gap: .25rem }
+  .lab .lab-calendar button { padding: .375rem; min-height: 4rem }
+  .lab .lab-calendar strong { font-size: var(--text-ui-meta) }
+  .lab .lab-calendar .journal-day-count { display: none }
+  .lab .lab-calendar + h3 { font-size: var(--text-ui-body) }
+}
+@container journal (max-width: 42rem) {
+  .lab .lab-calendar button { min-height: max(40px, 2.75rem); padding: .25rem 0; align-content: center; text-align: center; gap: 0 }
+  .lab .lab-calendar .journal-day-sign { display: block; line-height: 1; font-weight: 700; font-size: var(--text-ui-body) }
+  .lab .lab-calendar .journal-day-net { display: none }
+  .lab .lab-calendar > span { padding: 0; text-align: center }
+  .lab .lab-month { justify-content: space-between }
+  .lab .lab-month strong { min-width: 0 }
+  .lab .lab-month small { flex-basis: 100%; text-align: center }
+  .lab .journal-views { justify-content: space-between }
+  .lab .journal-views h2 { font-size: var(--text-ui-title) }
+  .lab .journal-views .lab-modes { flex: 1 0 100%; order: 1; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)) }
+  .lab .journal-views .lab-modes button { padding-inline: .25rem; min-height: 36px; font-size: var(--text-ui-table) }
+  .lab .journal-views > button { padding-inline: .625rem; font-size: var(--text-ui-table) }
+}
+@container journal (max-width: 32rem) {
+  .lab .journal-views .lab-modes button { flex-direction: column; gap: .25rem; min-height: 3rem }
+  .lab .journal-filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .lab .journal-filters label { max-width: none }
+  .lab .journal-filters label:first-child { grid-column: 1/-1; max-width: none }
+}
+@container journal (max-width: 21rem) {
+  .lab .journal-views .lab-modes { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .lab .journal-views .lab-modes button { flex-direction: row; min-height: 36px; font-size: var(--text-ui-meta) }
+  .lab .journal-list li { padding-inline: .5rem }
+  .lab .journal-list li > button { max-width: 6rem }
+  .lab .journal-view-switch button { padding-inline: .5rem }
+  .lab .journal-view-switch button span { display: none }
+  .lab .journal-ident time { font-size: min(var(--text-ui-meta), 4.2cqi) }
+  .lab .journal-entry { font-size: var(--text-ui-table) }
+  .lab .journal-filters { grid-template-columns: minmax(0,1fr) }
 }

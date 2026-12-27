@@ -10,8 +10,9 @@ export const viewSchema = z.object({
   width: z.number().int().min(350).max(500).default(390),
   sideWidth: z.number().int().min(300).max(540).default(330),
   sideHeight: z.number().int().min(180).max(540).default(290),
-  height: z.number().int().min(160).max(580).default(260),
-  controller: z.enum(['minimal','standard','advanced']).default('standard'),
+  // Layouts saved with a fixed height keep it. New layouts fit the ticket to its contents.
+  height: z.number().int().min(160).max(580).nullable().default(null),
+  controller: z.enum(['minimal','standard','advanced']).default('minimal'),
   floating: z.boolean().default(true),
   autoHide: z.boolean().default(false),
   hideNav: z.boolean().default(false),

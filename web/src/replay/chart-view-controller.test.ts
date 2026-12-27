@@ -284,6 +284,13 @@ describe('ChartViewController.pushRawBars', () => {
     expect(currentHistory(mock, view)).toEqual(remoteHistory)
   })
 
+  it('removes a future seconds page on a reset with no coverage at the new cursor', () => {
+    const { mock, view } = makeController('5s')
+    view.rebuild([], symbol, false, { bars: [{ time: 300, open: 1, high: 1, low: 1, close: 1, volume: 2 }], throughTs: 300 })
+    view.rebuild([bar1m(0)], symbol, false, { bars: [], throughTs: 0 })
+    expect(currentHistory(mock, view)).toEqual([])
+  })
+
   it('disables the live pushRawBars path for a seconds-unit pane instead of mislabeling 1m bars as 5s candles', () => {
     const { mock, view } = makeController('5s')
     const remoteHistory: DisplayBar[] = [{ time: 300, open: 100, high: 101, low: 99, close: 100.5, volume: 5 }]

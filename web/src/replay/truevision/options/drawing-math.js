@@ -47,4 +47,19 @@ const tagLabel = (s, bounding, y, text, bg, fg, x, align) => {
   if (s && bounding.endX === undefined) label(bounding, bounding.width - s + 4, y, caption, bg, fg, "left");
   else label(bounding, x, y, caption, bg, fg, align);
 };
+export function pxgWalls(snap, spot) {
+  let gc = null, gp = null, dc = null, dp = null, cw = null, pw = null;
+  const at = (k, i) => snap[k]?.[i] ?? null;
+  for (const k of Object.keys(snap)) {
+    const v = at(k, 0), d = at(k, 3), c = at(k, 4), p = at(k, 5);
+    if (v > 0 && (gc == null || v > at(gc, 0))) gc = k;
+    if (v < 0 && (gp == null || v < at(gp, 0))) gp = k;
+    if (d > 0 && (dc == null || d > at(dc, 3))) dc = k;
+    if (d < 0 && (dp == null || d < at(dp, 3))) dp = k;
+    if (c > 0 && (cw == null || c > at(cw, 4))) cw = k;
+    if (p < 0 && (pw == null || p < at(pw, 5))) pw = k;
+  }
+  const n = k => k == null ? null : +k;
+  return { cw: n(cw), pw: n(pw), flip: spot ? gexLevels(snap, spot).flip : null, gc: n(gc), gp: n(gp), dc: n(dc), dp: n(dp) };
+}
 export { px, rgba, FONT, idxOf, label, lowerBound, tlAt, gexLevels, tagLabel };

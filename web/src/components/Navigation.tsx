@@ -1,19 +1,19 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { navigate } from '../workspace-route'
-import { Home, Activity, BarChart3, BookOpen, ChartCandlestick, FlaskConical, GraduationCap, Maximize, Minimize, Search, Settings, X } from 'lucide-react'
+import { Home, Activity, BarChart3, BookOpen, ChartCandlestick, ChevronDown, FlaskConical, GraduationCap, Maximize, Search, Settings, X } from 'lucide-react'
 import { useAppearance, type Appearance } from '../store/appearance'
+import { useDismissableLayer } from '../hooks/use-dismissable-layer'
 import { ReplayBrandMark } from './ReplayBrandMark'
 import './workspaces.css'
-import { uiText } from '../locale/text'
 
 const destinations = [
-  ['home', 'Home', 'Trang chủ', Home, 'Research home'],
-  ['replay', 'Replay', 'Phát lại', ChartCandlestick, 'Chart workspace'],
-  ['live', 'Live', 'Trực tiếp', Activity, 'Open live accounts'],
-  ['journal', 'Journal', 'Nhật ký', BookOpen, 'Trade journal'],
-  ['analytics', 'Analytics', 'Phân tích', BarChart3, 'Open analytics'],
-  ['research', 'Research', 'Nghiên cứu', FlaskConical, 'Strategy Lab and journal'],
-  ['practice', 'Practice', 'Luyện tập', GraduationCap, 'Practice workspace'],
+  ['home', 'Home', Home, 'Research home'],
+  ['replay', 'Replay', ChartCandlestick, 'Chart workspace'],
+  ['live', 'Live', Activity, 'Open live accounts'],
+  ['journal', 'Journal', BookOpen, 'Trade journal'],
+  ['analytics', 'Analytics', BarChart3, 'Open analytics'],
+  ['research', 'Research', FlaskConical, 'Strategy Lab and journal'],
+  ['practice', 'Practice', GraduationCap, 'Practice workspace'],
 ] as const
 
 type Workspace = Appearance['startup']
@@ -37,78 +37,139 @@ interface NavigationProps {
 }
 
 export function Navigation({ session, onSearch, maskReports, children }: NavigationProps) {
-  const { language } = useAppearance()
-  const vi = language === 'vi'
+  const { interfaceMode } = useAppearance()
+  const minimal = interfaceMode === 'minimal'
   const current = workspace()
-  return <div className="desk-nav" lang={language}>
-    <a href={current === 'replay' ? '#chart-workspace' : '/'} aria-label="Market Replay chart workspace" className="desk-brand flex text-ui-title">
-      <ReplayBrandMark className="size-7"/><span>Market Replay</span>
+  const [, name, CurrentIcon] = destinations.find(([id]) => id === current)!
+  const primary = minimal ? [] : ['replay', 'journal', 'analytics']
+  const inMore = !primary.includes(current)
+  const [expanded, setExpanded] = useState(false)
+  const switcher = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const menuId = useId()
+  useDismissableLayer({
+    open: expanded,
+    layerRef: switcher,
+    onDismiss: reason => {
+      setExpanded(false)
+      if (reason === 'escape') trigger.current?.focus()
+    },
+  })
+
+  function link([id, title, Icon, label]: typeof destinations[number]) {
+    const active = current === id
+    if (maskReports && ['home', 'analytics', 'journal', 'research'].includes(id)) {
+      return <span key={id} aria-disabled="true" title="Reports hidden during replay">
+        <Icon size={16} aria-hidden="true" /><span>{title}</span>
+      </span>
+    }
+    const url = id === 'journal' && session ? routes.journal + '&session=' + encodeURIComponent(session) : routes[id]
+    return <a key={id} href={active && id === 'replay' ? '#chart-workspace' : url} title={title}
+      onClick={() => setExpanded(false)} aria-label={label} aria-current={active ? 'page' : undefined}>
+      <Icon size={16} aria-hidden="true" /><span>{title}</span>
     </a>
-    <nav aria-label="Workspaces">{destinations.map(([id, text, translated, Icon, label]) => {
-      if (maskReports && (id === 'home' || id === 'analytics' || id === 'journal' || id === 'research')) return <span key={id} aria-disabled="true" className="inline-flex items-center gap-1 px-2 text-ui-table text-muted" title="Reports hidden during replay"><Icon size={16}/>{vi ? translated : text}</span>
-      const active = current === id
-      const title = vi ? translated : text
-      const url = id === 'journal' && session ? routes.journal + '&session=' + encodeURIComponent(session) : routes[id]
-      return <a key={id}
-        href={active && id === 'replay' ? '#chart-workspace' : url} title={title}
-        aria-label={vi ? translated : label} aria-current={active ? 'page' : undefined}>
-        <Icon size={18} aria-hidden="true"/><span>{title}</span>
-      </a>
-    })}</nav>
+  }
+
+  return <div className="desk-nav">
+    {!minimal && <a href={current === 'replay' ? '#chart-workspace' : '/'} aria-label="Market Replay chart workspace" title="Market Replay" className="desk-brand flex text-ui-title">
+      <ReplayBrandMark className="size-7"/>
+    </a>}
+    <nav data-compact={minimal} className="desk-destinations" aria-label="Workspaces">
+      {destinations.filter(([id]) => primary.includes(id)).map(link)}
+      <div ref={switcher} className="desk-more">
+        <button className="desk-switcher" type="button" ref={trigger} aria-expanded={expanded} aria-controls={menuId}
+          aria-label={minimal ? 'Workspaces' : undefined} title={minimal ? 'Workspaces' : undefined}
+          data-current={!minimal && inMore} onClick={() => setExpanded(!expanded)}>
+          {minimal ? <>
+            <ReplayBrandMark className="size-6" />
+            {current !== 'replay' && <span>{name}</span>}
+          </> : inMore ? <span className="desk-current"><CurrentIcon size={16} aria-hidden="true" />{name}</span>
+            : <span className="desk-more-label">More</span>}
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+        {expanded && <div id={menuId} className="desk-popover">
+          {destinations.filter(([id]) => !primary.includes(id)).map(link)}
+        </div>}
+      </div>
+    </nav>
     <div className="desk-tools">
-      <button type="button" className="desk-search" aria-label="Search workspaces and commands" onClick={onSearch} title="Search · Ctrl K"><Search size={16}/><span>{vi ? 'Tìm kiếm' : 'Search'}</span><kbd>Ctrl K</kbd></button>
+      <button type="button" className="desk-search" aria-label="Search workspaces and commands" onClick={onSearch} aria-keyshortcuts="Control+k Meta+k" title="Search · Ctrl K"><Search size={16}/></button>
       {children}
     </div>
   </div>
 }
 
-export function FocusControl() {
-  const [focused, setFocused] = useState(false)
+export function InterfaceModes() {
+  const { interfaceMode, update } = useAppearance()
+  const [zen, setZen] = useState(false)
+  const ownsFullscreen = useRef(false)
+  const [error, setError] = useState(false)
+  function enterZen() {
+    setZen(true)
+    if (!document.fullscreenEnabled || document.fullscreenElement) return
+    ownsFullscreen.current = true
+    void document.documentElement.requestFullscreen().catch(() => {
+      // Some embedded windows only support the in-page layout.
+      ownsFullscreen.current = false
+    })
+  }
   useEffect(() => {
-    const toggle = () => setFocused(value => !value)
+    const toggle = () => setZen(value => !value)
     window.addEventListener('mr:focus', toggle)
     return () => window.removeEventListener('mr:focus', toggle)
   }, [])
   useEffect(() => {
-    if (!focused) return
+    if (!zen) return
     const root = document.documentElement
     root.dataset.focusMode = 'true'
-    const exit = () => { if (!document.fullscreenElement) setFocused(false) }
+    const exit = () => { if (!document.fullscreenElement) setZen(false) }
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !document.querySelector('[role=dialog],[role=menu]')) {
-        event.preventDefault()
-        setFocused(false)
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented ||
+        document.querySelector('dialog[open],[role=dialog],[role=menu],.desk-popover:not([hidden])')) return
+      event.preventDefault()
+      setZen(false)
     }
     document.addEventListener('fullscreenchange', exit)
-    document.addEventListener('keydown', key, true)
+    document.addEventListener('keydown', key)
     return () => {
       delete root.dataset.focusMode
-      document.removeEventListener('keydown', key, true)
+      document.removeEventListener('keydown', key)
       document.removeEventListener('fullscreenchange', exit)
-      if (document.fullscreenElement === root) void document.exitFullscreen()
+      if (ownsFullscreen.current && document.fullscreenElement === root) void document.exitFullscreen()
+      ownsFullscreen.current = false
     }
-  }, [focused])
-  return <button type="button" className="tool-button focus-control" aria-pressed={focused} title={focused ? 'Exit focus mode · Esc' : 'Focus mode'}
-    aria-label={focused ? 'Exit focus mode' : 'Enter focus mode'} onClick={() => {
-      if (!focused && document.fullscreenEnabled && !document.fullscreenElement) {
-        // Embedded windows may only permit the in-page layout.
-        void document.documentElement.requestFullscreen().catch(error => console.info('Using in-page focus mode', error))
-      }
-      setFocused(!focused)
-    }}>{focused ? <Minimize/> : <Maximize/>}</button>
+  }, [zen])
+  return <div className="interface-modes" role="group" aria-label="Interface mode">
+    <div className="flex items-center justify-between px-1 pb-2 text-ui-meta text-muted">
+      Interface mode
+      {zen && <kbd>Esc</kbd>}
+    </div>
+    <div className="mode-choices">
+      {(['standard', 'minimal'] as const).map(mode => (
+        <button key={mode} type="button" aria-pressed={!zen && mode === interfaceMode} onClick={() => {
+          setZen(false)
+          try {
+            if (interfaceMode !== mode) update({ interfaceMode: mode })
+            setError(false)
+          } catch { setError(true) }
+        }}>{mode === 'standard' ? 'Standard' : 'Minimal'}</button>
+      ))}
+      <button type="button" className="focus-control" aria-pressed={zen} title={zen ? 'Exit focus mode · Esc' : 'Focus mode'}
+        onClick={() => zen ? setZen(false) : enterZen()}><Maximize size={13} aria-hidden />Zen</button>
+    </div>
+    {error && <p role="alert" className="text-caution-bright">Could not save interface mode.</p>}
+  </div>
 }
 
 function JumpDialog({ close }: { close: () => void }) {
   const [term, setTerm] = useState('')
   const modal = useRef<HTMLDialogElement>(null)
-  const { language } = useAppearance()
-  const choices: { url: string; label: string; icon: typeof BookOpen }[] = destinations.map(([id, en, vi, icon]) => ({ url: routes[id], label: language === 'vi' ? vi : en, icon }))
+  const choices: { url: string; label: string; icon: typeof BookOpen }[] = destinations.map(([id, label, icon]) => ({ url: routes[id], label, icon }))
   choices.push({ url: '/?sessions=1', label: 'Session manager', icon: BookOpen },
     { url: '/research?playbooks=1', label: 'Playbooks', icon: BookOpen },
     { url: '/research?challenge=1', label: 'Blind challenges', icon: GraduationCap },
     { url: '/?settings=1', label: 'Workspace settings', icon: Settings })
-  const matches = choices.filter(item => uiText(item.label).toLocaleLowerCase().includes(term.toLocaleLowerCase().trim()))
+  const matches = choices.filter(item => item.label.toLowerCase().includes(term.toLowerCase().trim()))
   useEffect(() => {
     const node = modal.current!
     node.showModal()
@@ -117,10 +178,15 @@ function JumpDialog({ close }: { close: () => void }) {
   return <dialog ref={modal} aria-label="Workspace search" className="desk-jump" onCancel={close} onClick={e=>{if(e.target===e.currentTarget)close()}}>
     <div className="flex items-center gap-2 border-b border-line p-3">
       <Search size={16}/><input autoFocus aria-label="Search destinations" placeholder="Find a workspace or tool" className="field-input min-w-0 flex-1" value={term} onChange={event => setTerm(event.target.value)}
-        onKeyDown={e=>{if(e.key==='Enter' && matches[0]) void navigate(matches[0].url)}}/>
+        onKeyDown={event => {
+          if (event.key === 'Enter' && matches[0]) {
+            close()
+            void navigate(matches[0].url)
+          }
+        }}/>
       <button type="button" className="tool-button" aria-label="Close search" onClick={close}><X/></button>
     </div>
-    <nav aria-label="Search results">{matches.map(({url,label,icon:Icon})=><a key={url} href={url}><Icon size={16}/>{label}</a>)}
+    <nav aria-label="Search results">{matches.map(({url,label,icon:Icon})=><a key={url} href={url} onClick={close}><Icon size={16}/>{label}</a>)}
       {!matches.length && <p className="p-3 text-muted">No matches. Try Journal or Analytics.</p>}
     </nav>
   </dialog>

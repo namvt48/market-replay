@@ -3,7 +3,9 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ChartSyncControls } from '../../chart-workspace/ChartSyncControls'
 import { useChartWorkspace } from '../../chart-workspace/use-chart-workspace'
 import { createPane, LAYOUT_TEMPLATES, paneIds, type LayoutTemplateNode } from '../../chart-workspace/layout-presets'
-import { deleteSavedLayout, loadSavedLayouts, saveNamedLayout, type SavedChartLayout } from '../../chart-workspace/saved-layouts'
+import { deleteSavedLayout, saveNamedLayout } from '../../chart-workspace/saved-layouts'
+import { replayEngine } from '../../replay/replay-engine'
+import { useSavedChartLayouts } from './use-saved-chart-layouts'
 import { useDismissableLayer } from '../../hooks/use-dismissable-layer'
 import { DEFAULT_CHART_PANE_SETTINGS } from '../../replay/chart-settings-store'
 import { intervalLabel } from '../../replay/timeframe-preferences'
@@ -47,11 +49,11 @@ interface LayoutMenuProps {
 }
 
 export function LayoutMenu({ openRequest = 0 }: LayoutMenuProps) {
-  const { state, dispatch, setPreset, loadLayout } = useChartWorkspace()
+  const { state, dispatch, setPreset } = useChartWorkspace()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [saved, setSaved] = useState<SavedChartLayout[]>(() => loadSavedLayouts())
+  const { saved, apply } = useSavedChartLayouts()
   const layerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const ids = paneIds(state.root)
@@ -65,7 +67,6 @@ export function LayoutMenu({ openRequest = 0 }: LayoutMenuProps) {
 
   useEffect(() => {
     if (openRequest <= 0) return
-    setSaved(loadSavedLayouts())
     setOpen(true)
   }, [openRequest])
 
@@ -81,7 +82,8 @@ export function LayoutMenu({ openRequest = 0 }: LayoutMenuProps) {
   const save = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
     try {
-      setSaved(saveNamedLayout(name, state))
+      const studies = Object.fromEntries(ids.map(id => [id, replayEngine.chartIndicators(id)]))
+      saveNamedLayout(name, state, undefined, studies)
       setName('')
       setError(null)
     } catch (saveError) {
@@ -94,7 +96,7 @@ export function LayoutMenu({ openRequest = 0 }: LayoutMenuProps) {
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => { setSaved(loadSavedLayouts()); setOpen((current) => !current) }}
+        onClick={() => setOpen((current) => !current)}
         aria-label="Chart layouts"
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -111,7 +113,7 @@ export function LayoutMenu({ openRequest = 0 }: LayoutMenuProps) {
             {PRESET_GROUPS.map(({ count, templates }) => (
               <div key={count} role="group" aria-label={`${count} chart layout${count === 1 ? '' : 's'}`} className="flex min-h-10 items-center gap-2 py-1.5">
                 <span aria-hidden="true" className="w-3 shrink-0 text-center font-mono text-ui-meta tabular-nums text-dim">{count}</span>
-                <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="flex min-w-0 flex-1 flex-wrap gap-1 py-0.5">
                   {templates.map((template) => (
                     <button
                       key={template.id}
@@ -120,7 +122,7 @@ export function LayoutMenu({ openRequest = 0 }: LayoutMenuProps) {
                       aria-label={template.label}
                       aria-pressed={state.preset === template.id}
                       title={template.label}
-                      className="grid size-11 shrink-0 place-items-center rounded-control border border-transparent text-muted transition-[color,background-color,border-color] duration-100 hover:border-line-strong hover:bg-surface-3 hover:text-ink focus-visible:z-10 sm:size-8 aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-surface-0"
+                      className="grid size-11 shrink-0 place-items-center rounded-control border border-transparent text-muted transition-[color,background-color,border-color] duration-100 hover:border-line-strong hover:bg-surface-3 hover:text-ink focus-visible:z-10 sm:size-8 aria-pressed:border-active aria-pressed:bg-active/15 aria-pressed:text-active-bright"
                     >
                       <LayoutPreview root={template.root} />
                     </button>
@@ -140,11 +142,11 @@ export function LayoutMenu({ openRequest = 0 }: LayoutMenuProps) {
               <ul className="max-h-44 overflow-y-auto border-y border-line">
                 {saved.map((layout) => (
                   <li key={layout.id} className="group flex items-center gap-2 px-2 py-1.5 hover:bg-surface-2">
-                    <button type="button" onClick={() => { loadLayout(layout.state); setOpen(false) }} className="min-w-0 flex-1 rounded-control px-1 py-1 text-left">
+                    <button type="button" onClick={() => { apply(layout); setOpen(false) }} className="min-w-0 flex-1 rounded-control px-1 py-1 text-left">
                       <span className="block truncate text-ui-body font-medium text-ink">{layout.name}</span>
                       <span className="block truncate font-mono text-ui-meta text-dim">{paneIds(layout.state.root).length} charts · {Object.values(layout.state.panes).map((pane) => intervalLabel(pane.timeframe)).join(' / ')}</span>
                     </button>
-                    <button type="button" onClick={() => setSaved(deleteSavedLayout(layout.id))} className="grid size-8 shrink-0 place-items-center rounded-control text-dim opacity-60 hover:bg-loss/10 hover:text-loss-bright group-hover:opacity-100" aria-label={`Delete ${layout.name}`}><Trash2 size={13} /></button>
+                    <button type="button" onClick={() => deleteSavedLayout(layout.id)} className="grid size-8 shrink-0 place-items-center rounded-control text-dim opacity-60 hover:bg-loss/10 hover:text-loss-bright group-hover:opacity-100" aria-label={`Delete ${layout.name}`}><Trash2 size={13} /></button>
                   </li>
                 ))}
               </ul>

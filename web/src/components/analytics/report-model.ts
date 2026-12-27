@@ -43,11 +43,19 @@ export function equityCurve(input: AnalyticsPerformance['equityCurve'], initial:
   const points = groupEvalEquityCurve(input, period, timeZone)
   // Sample the full-resolution running peak, not the peak of bucket closes.
   const drawdown: number[] = []
+  let maxDrawdown = 0
   let peak = Math.round(initial * 100)
   for (const point of input) {
     const balance = Math.round(point.balance * 100)
     peak = Math.max(peak, balance)
-    if (point === points[drawdown.length]) drawdown.push((balance - peak) / 100)
+    const drop = (balance - peak) / 100
+    maxDrawdown = Math.min(maxDrawdown, drop)
+    if (point === points[drawdown.length]) drawdown.push(drop)
   }
-  return { drawdown, times: points.map(p => p.closedAt ? Date.parse(p.closedAt) : null), values: points.map(p => p.cumulativePnl) }
+  return {
+    drawdown, maxDrawdown: input.length ? maxDrawdown : null,
+    times: points.map(p => p.closedAt ? Date.parse(p.closedAt) : null),
+    values: points.map(p => p.cumulativePnl),
+    balances: points.map(p => p.balance),
+  }
 }

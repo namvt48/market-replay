@@ -1,5 +1,4 @@
 import { defineConfig } from 'vite'
-import { localize } from './localize.ts'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -12,7 +11,7 @@ import tailwindcss from '@tailwindcss/vite'
 // have nothing to reach — this is what actually wires FE and BE together
 // for local development; run the Go server on :8080 alongside `pnpm dev`.
 export default defineConfig({
-  plugins: [localize(), react(), tailwindcss()],
+  plugins: [react(), tailwindcss()],
   worker: { format: 'es' }, // Historical feed chunks are imported on demand by the module worker.
   // This package is a live file dependency in the repository. Keeping it out
   // of Vite's dependency prebundle makes drawing renderer edits visible during

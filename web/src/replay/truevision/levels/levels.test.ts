@@ -133,6 +133,44 @@ describe('TrueVision historical inputs',()=>{
     expect(run('TV_OFPLAN',noProf).legend).toContain('historical ETH profiles unavailable')
     expect(scene<{gex:{list:unknown[]}}>('TV_OFPLAN',noProf).data.gex.list).toEqual([])
   })
+  it('scores the strongest historical GEX match within 10 points without requiring footprint or visible GEX lines',()=>{
+    const wall={p:27444,name:'Call wall',pts:3}, flip={p:27433,name:'Flip',pts:1}
+    const historicalGex={ratio:40,list:[wall,flip,{p:27444.25,name:'Outside',pts:4}]}
+    const c=ctx(dec3,{historicalGex:true},{days,historicalGex})
+    const plan=scene<{zones:{score:number}[];gex:typeof historicalGex}>('TV_OFPLAN',c).data
+    expect(plan.gex).toEqual(historicalGex)
+    expect(plan.zones.map(z=>z.score)).toEqual([8,14,1,5])
+    expect(plan.zones[0]).toMatchObject({grade:'B',gex:[wall,flip]})
+    expect(run('TV_OFPLAN',c).legend).toContain('QQQ 0DTE estimate')
+    const visible=painted('TV_OFPLAN',c)
+    expect(visible.texts).toContain('Call wall')
+    expect(visible.lines).toContainEqual([0,1556.5,dec3.length*12,1556.5])
+    const hidden=painted('TV_OFPLAN',{...c,inputs:{...c.inputs,gex:false}})
+    expect(hidden.texts).toContain('Z1 B 8')
+    expect(hidden.texts).not.toContain('Call wall')
+    expect(hidden.lines).not.toContainEqual([0,1556.5,dec3.length*12,1556.5])
+  })
+  it('drops historical GEX when disabled, missing or malformed without carrying the prior score forward',()=>{
+    const id='TV_OFPLAN', wall={p:27430,name:'Call wall',pts:3}, historicalGex={ratio:40,list:[wall]}
+    const baseline=ctx(dec3,{},{days}), supplied={days,historicalGex}
+    expect(run(id,ctx(dec3,{},supplied))).toEqual(run(id,baseline))
+    const on={historicalGex:true}
+    expect(painted(id,ctx(dec3,on,supplied)).texts).toContain('Z1 B 8')
+    expect(run(id,ctx(dec3,{historicalGex:false},supplied))).toEqual(run(id,baseline))
+    for(const snapshot of [undefined,{ratio:0,list:[wall]},{ratio:40,list:[]},
+      ...[{p:NaN},{pts:-1},{name:' '}].map(bad=>({ratio:40,list:[wall,{...wall,...bad}]}))]){
+      const c=ctx(dec3,on,{days,historicalGex:snapshot})
+      expect(scene(id,c).data).toEqual(scene(id,baseline).data)
+      expect(run(id,c).legend).toContain('Historical GEX unavailable')
+    }
+  })
+  it('draws historical GEX from bar-only session history without recorded profiles',()=>{
+    const history=days.flatMap(({t})=>[bar([t,27400,27410,27390,27400,5]),bar([t+16*3600,27400,27420,27390,27410,8])])
+    const c=ctx([...history,...dec3],{historicalGex:true,useFootprint:false},
+      {historicalGex:{ratio:40,list:[{p:27410,name:'Flip',pts:1}]}})
+    expect(painted('TV_OFPLAN',c).texts).toContain('Flip')
+    expect(run('TV_OFPLAN',c).legend).toContain('historical ETH profiles unavailable')
+  })
   it('counts a new day gap even when filled on the opening candle',()=>{
     const a=Date.parse('2026-12-02T21:59Z')/1000, b=Date.parse('2026-12-02T23:00Z')/1000
     const c=ctx([bar([a,100,102,99,100,1]),bar([b,103,105,99,101,1])],{showFilled:true})

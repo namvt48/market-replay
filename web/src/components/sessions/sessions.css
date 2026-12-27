@@ -1,0 +1,230 @@
+[data-session-dialog="manager"] {
+  container: session-manager / size;
+  min-width: 0;
+}
+.session-search {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .875rem 1.25rem;
+}
+.session-search input { padding-left: 2.25rem; }
+.session-view { display: none; }
+#session-filters {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+#session-filters :is(label,select) { min-width: 0; }
+.session-scopes { padding-inline: 1.25rem; }
+.session-scopes button { min-height: max(2.5rem, var(--ui-row)); }
+.session-rows { scroll-padding-top: var(--ui-row); }
+.session-rows > table > thead th {
+  font-size: var(--text-ui-table);
+  font-weight: 500;
+  color: var(--color-muted);
+  border-bottom: 1px solid var(--color-line-strong);
+}
+@media (hover: hover) and (pointer: fine) {
+  .saved-session:not(:hover,:focus-within) :is(button[aria-pressed=false], button[aria-haspopup=menu][aria-expanded=false]),
+  .quick-item:not(:hover,:focus-within) button[aria-haspopup=menu][aria-expanded=false] { opacity: 0; }
+}
+.saved-session:hover { background: var(--ui-row-hover); }
+.session-search label:focus-within svg { color: var(--color-focus); }
+.saved-session:focus-within { background: var(--ui-selection); }
+.session-name button { padding-block: .75rem; }
+.session-name span + span { margin-top: .125rem; }
+.session-actions .secondary-button { min-width: 6rem; }
+.session-rows .workspace-empty { min-height: min(90%,24rem); border: 0; background: none; }
+
+@container session-manager (max-width: 61rem) {
+  .session-search {
+    flex-wrap: wrap;
+    gap: .5rem;
+    padding: .75rem;
+  }
+  .session-view {
+    display: inline-flex;
+    width: max(38px, var(--ui-input));
+    height: max(38px, var(--ui-input));
+    padding: 0;
+  }
+  .session-view:is([aria-expanded=true],[aria-pressed=true],[data-applied=true]) {
+    color: var(--color-active-bright);
+    border-color: var(--color-active);
+    background: var(--ui-selection);
+  }
+  .session-search input { min-height: max(38px, var(--ui-input)); }
+  #session-filters {
+    flex: 1 0 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0,1fr)) minmax(0,1.3fr);
+    gap: .5rem;
+    padding: .25rem 0;
+  }
+  #session-filters[data-open=false] { display: none; }
+  #session-filters select { flex: 1; width: 100%; max-width: 100%; }
+  #session-filters label { white-space: nowrap; }
+  .session-scopes { gap: .25rem .75rem; padding: 0 .75rem; }
+  .session-rows[data-table=false] { scroll-padding-top: .25rem; }
+  .session-rows[data-table=false] > table:not([data-arranged]) {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    --session-gap: .75rem;
+  }
+  .session-rows[data-table=false] table:not([data-arranged]) > thead { display: none; }
+  .session-rows[data-table=false] table:not([data-arranged]) > tbody {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem),1fr));
+    grid-auto-rows: auto;
+    gap: .75rem;
+    padding: .75rem;
+    background: var(--color-surface-0);
+  }
+  .session-rows[data-table=false] table:not([data-arranged]) tr:has(> [scope=rowgroup]) {
+    display: grid;
+    grid-column: 1/-1;
+  }
+  .session-rows[data-table=false] table:not([data-arranged]) .saved-session {
+    display: grid;
+    grid-template-columns: 2.25rem minmax(0,1fr) minmax(0,1.3fr) minmax(0,1.45fr);
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas:
+      "pin name name status"
+      "trades trades rate pnl"
+      "time time actions actions";
+    gap: .5rem .25rem;
+    padding: .75rem;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-panel);
+    background: var(--color-surface-1);
+    align-items: center;
+  }
+  .session-rows[data-table=false] table:not([data-arranged]) .saved-session:focus-within { border-color: var(--color-active); }
+  .session-rows[data-table=false] table:not([data-arranged]) .saved-session > td {
+    padding: 0;
+    border: 0;
+    height: auto;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .session-rows[data-table=false] table:not([data-arranged]) .saved-session {
+    & td:first-child { grid-area: pin; align-self: start; }
+    & td:nth-child(3) { grid-area: status; text-align: right; }
+    & .session-name { grid-area: name; }
+    & .session-name button { min-width: 0; padding: 0; }
+    & .session-name span { white-space: normal; width: auto; overflow-wrap: anywhere; }
+    & .session-elapsed { grid-area: time; font-size: var(--text-ui-meta); }
+    & .session-count { grid-area: trades; text-align: left; }
+    & .session-win { grid-area: rate; text-align: center; }
+    & .session-pnl { grid-area: pnl; text-align: right; }
+    & [colspan="3"] { grid-area: trades / trades / pnl / pnl; text-align: left; }
+    & .session-actions { grid-area: actions; }
+    & .session-actions .secondary-button { min-width: 0; min-height: 36px; }
+    & .tool-button { min-width: 36px; min-height: 36px; }
+    & td[data-label] {
+      align-self: end;
+      padding: .625rem 0;
+      font-size: var(--text-ui-control);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    & td[data-label]::before {
+      display: block;
+      margin-bottom: .125rem;
+      font-family: var(--font-sans);
+      font-size: var(--text-ui-meta);
+      color: var(--color-muted);
+      font-weight: 400;
+      content: attr(data-label);
+    }
+  }
+}
+@container session-manager (max-width: 35rem) {
+  [data-session-dialog] > header { padding: .625rem .75rem; }
+  [data-session-dialog] > header .primary-button { padding-inline: .625rem; white-space: nowrap; }
+  #session-manager-title { font-size: var(--text-ui-title); }
+  #session-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #session-filters label { grid-column: 1/-1; }
+  .session-scopes { justify-content: space-between; gap: 0 .375rem; }
+  .session-scopes [role=status] { font-size: var(--text-ui-meta); }
+  .session-rows[data-table=false] table:not([data-arranged]) > tbody { grid-template-columns: minmax(0,1fr); padding: .5rem; gap: .5rem; }
+}
+@container session-manager (max-width: 21rem) {
+  .session-scopes [role=status] { flex-basis: 100%; text-align: right; margin-bottom: .375rem; }
+  .session-rows[data-table=false] table:not([data-arranged]) .saved-session {
+    grid-template-columns: 2rem minmax(0,.8fr) minmax(0,.95fr) minmax(0,1.45fr);
+    grid-template-areas:
+      "pin name name name"
+      "status status time time"
+      "trades trades rate pnl"
+      "actions actions actions actions";
+    & .session-elapsed { text-align: right; }
+    & td:nth-child(3) { text-align: left; }
+    & .session-actions .secondary-button { flex: 1; }
+    & td[data-label] { font-size: var(--text-ui-table); }
+  }
+}
+@container session-manager (max-height: 28rem) {
+  [data-session-dialog] > header { padding-block: .25rem; }
+  .session-search { padding-block: .375rem; }
+  .session-scopes button { min-height: 2rem; }
+  .session-search:has(#session-filters[data-open=true]) + .session-scopes { display: none; }
+}
+
+.session-details {
+  width: min(47rem, 100%, 960px);
+  container: session-details / inline-size;
+}
+.session-summary > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  container-type: inline-size;
+}
+.session-summary dd {
+  font-size: clamp(var(--text-ui-table), 11.5cqi, var(--text-ui-title));
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+.session-detail-actions > :is(a, button) {
+  flex: 1 0 auto;
+  gap: .375rem;
+  padding-inline: .625rem;
+  white-space: nowrap;
+}
+@container session-details (width < 38rem) {
+  .session-detail-actions > :is(a, button) { flex-basis: 30%; }
+  .session-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.quick-sessions { container: quick-sessions / inline-size; }
+.quick-sessions header button { white-space: nowrap; }
+.quick-drills button { min-width: 0; }
+.quick-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+}
+.quick-item-side {
+  display: flex;
+  flex-direction: column;
+  align-items: end;
+  justify-content: space-between;
+  padding: .25rem .625rem .625rem 0;
+  min-width: 5rem;
+}
+.quick-item-side > div { margin-right: -.375rem; }
+.quick-item:focus-within:not(:has([aria-current])) { background: var(--color-surface-2); }
+@container quick-sessions (width < 20rem) {
+  .quick-sessions header { gap: .35rem; padding-inline: .5rem; }
+  .quick-sessions header button { padding-inline: .375rem; }
+  .quick-drills button svg { display: none; }
+  .quick-drills button { white-space: normal; line-height: 1.25; padding-block: .25rem; }
+}
+@container quick-sessions (width < 17rem) {
+  .quick-sessions header { display: grid; grid-template-columns: 1fr 1fr; }
+  .quick-sessions header h2 { grid-column: 1 / -1; }
+}

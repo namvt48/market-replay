@@ -4,7 +4,7 @@ const DAY = 24 * HOUR
 export interface TimeTick { time: number; label: string }
 
 /** Only emit distinct local labels. Short sessions need seconds; long ones need a year. */
-export function timeTicks(min: number, max: number, count = 7, timeZone = 'UTC'): TimeTick[] {
+export function timeTicks(min: number, max: number, count = 7, timeZone = 'UTC', plotWidth = Infinity): TimeTick[] {
   if (!Number.isFinite(min) || !Number.isFinite(max)) return []
   const span = max - min
   const steps = Math.max(1, count - 1)
@@ -20,6 +20,14 @@ export function timeTicks(min: number, max: number, count = 7, timeZone = 'UTC')
     const label = formatter.format(time).replace(',', '')
     if (!seen.has(label)) ticks.push({ time, label })
     seen.add(label)
+  }
+  // A short session can put two full timestamps on an axis narrower than
+  // their combined labels. The inspector still reports the complete date.
+  if (ticks.length === 2 && (ticks[0].label.length + ticks[1].label.length) * 7.3 + 8 > plotWidth) {
+    const clocks = ticks.map(tick => tick.label.split(' ').at(-1) ?? '')
+    if (clocks[0] !== clocks[1] && clocks.every(clock => clock.includes(':'))) {
+      return ticks.map((tick, i) => ({ ...tick, label: clocks[i] }))
+    }
   }
   return ticks
 }

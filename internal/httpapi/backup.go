@@ -15,7 +15,6 @@ import (
 
 func (s *Server) registerDataRoutes(mux *http.ServeMux) {
 	protect := http.NewCrossOriginProtection()
-	mux.HandleFunc("GET /api/v1/data-quality", s.handleDataQuality)
 	mux.HandleFunc("GET /api/v1/backup/db", s.handleBackupDB)
 	mux.HandleFunc("GET /api/v1/backups/{id}", s.handleBackupDB)
 	mux.HandleFunc("GET /api/v1/backups", s.handleBackups)

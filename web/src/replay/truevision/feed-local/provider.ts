@@ -15,22 +15,57 @@ async function open(e: Entry) {
   if (h.from !== m.from || h.until !== m.until || h.kind !== m.kind || h.symbol !== m.symbol || JSON.stringify(h.windows) !== JSON.stringify(m.windows)) throw Error('Local pack eligibility mismatch')
   return data
 }
-function project(id: string, p: Checked, at: number, from: number): Record<string,unknown> | undefined {
+function project(id: string, p: Checked, at: number, from: number): Record<string,unknown> | Promise<Record<string,unknown>> | undefined {
   const kind = p.header.kind, feedNote = note[kind]
   if (kind === 'smile' && p.smile) {
     const s = p.smile
     return {options:{ticker:s.ticker, days:[{date:s.date, smiles:[s]}]}, feedNote}
   }
   if (kind === 'vixClose') return {vixRows:p.rows, feedNote}
+  if (kind === 'options0dte') return import('./model').then(m => m.modelFeed(id,p,at,feedNote))
+  if (kind === 'footprint' || kind === 'gamma0dte') return sampleFeed(p, at, feedNote)
   // Rows are ordered by both event and availability. A late published group keeps its
   // original event time but cannot enter the packet until publication.
   const start = Math.max(from, at - maxLookback)
   let lo = 0, hi = p.rows.length
   while (lo < hi) { const m = (lo + hi) >>> 1; if ((p.rows[m][0] as number) < start) lo = m + 1; else hi = m }
   const first = lo; hi = p.availableAt.length
-  while (lo < hi) { const m = (lo + hi) >>> 1; if (p.availableAt[m] <= at) lo = m + 1; else hi = m }
+  const end = kind === 'prints5s' ? Math.floor(at / 5) * 5 + 5 : undefined
+  while (lo < hi) {
+    const m = (lo + hi) >>> 1
+    if (end === undefined ? p.availableAt[m] <= at : p.availableAt[m] < end) lo = m + 1
+    else hi = m
+  }
   if (lo <= first) return undefined
+  if (end !== undefined) return {prints:p.rows.slice(first,lo), printEndExclusive:end, feedNote}
   return kind === 'big' ? {big:p.rows.slice(first,lo), bigMin:p.bigMin, feedNote:feedNote + (id === 'TV_BIG' ? ' Reversal odds need matching minute bars.' : '')} : {[kind]:p.rows.slice(first,lo), feedNote}
+}
+const clock = new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit'})
+const day = new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',dateStyle:'short'})
+function sampleFeed(p: Checked, at: number, feedNote: string) {
+  if (p.header.kind === 'footprint') {
+    const flowSourceBars = [], footprintByTime: Record<number,number[][]> = {}, deltaByTime: Record<number,number> = {}
+    for (let i=0; i<p.rows.length && p.availableAt[i]<=at; i++) {
+      const [time,openTicks,highTicks,lowTicks,closeTicks,volume,levels] = p.rows[i] as [number,number,number,number,number,number,number[][]]
+      flowSourceBars.push({time,openTicks,highTicks,lowTicks,closeTicks,volume})
+      footprintByTime[time] = levels
+      deltaByTime[time] = levels.reduce((d,[,b,a]) => d+a-b,0)
+    }
+    return {flowSourceBars,footprintByTime,deltaByTime,flowMinute:flowSourceBars.at(-1)!.time,feedNote}
+  }
+  const slices = [], spot = []
+  let projectionMinute = 0
+  for (let i=0; i<p.rows.length && p.availableAt[i]<=at; i++) {
+    const [t,path,levels] = p.rows[i] as [number,number[],number[][]]
+    if (i && t !== Number(p.rows[i-1][0])+300) { slices.length=0; spot.length=0 }
+    const hm = clock.format(t*1000)
+    slices.push([hm,Object.fromEntries(levels.map(([k,c,v]) => [k,[c-v,null,null,null,c,-v]]))])
+    for (let j=0; j<path.length && t+j*60+55<=at; j++) {
+      projectionMinute = t+j*60
+      spot.push([clock.format(projectionMinute*1000),path[j]])
+    }
+  }
+  return {options:{ticker:'QQQ',days:[{date:day.format(at*1000),surface:{slices,spot}}]},projectionMinute,feedNote}
 }
 export function provider(entries: Entry[]) {
   if (entries.length > maxPacks || entries.some(e => !validHeader(e.header) || !/^[a-f0-9]{64}$/.test(e.digest))) throw Error('Invalid local replay manifest')
@@ -50,6 +85,7 @@ export function provider(entries: Entry[]) {
     return byStudy.get(id+'/'+symbol)?.find(e => covers(e.header,at))
   }
   let cached: { entry: Entry; data: Promise<Checked> } | undefined
+  let options: { entry: Entry; data: Promise<Checked> } | undefined
   return {
     feedStatus(id: string,symbol: string,tf: string,at: number): 'partial' | undefined { return select(id,symbol,tf,at) ? 'partial' : undefined },
     feedExample(id: string,symbol: string,tf: string): number | undefined {
@@ -60,6 +96,10 @@ export function provider(entries: Entry[]) {
       if (!Number.isFinite(from) || from < 0 || from > at) return undefined
       const e = select(id,symbol,tf,at)
       if (!e) return undefined
+      if (e.header.kind === 'options0dte') {
+        if (options?.entry !== e) options = {entry:e,data:open(e)}
+        return project(id,await options.data,at,from)
+      }
       if (cached?.entry !== e) cached = {entry:e,data:open(e)}
       return project(id,await cached.data,at,from)
     },

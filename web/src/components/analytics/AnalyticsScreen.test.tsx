@@ -1,6 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { appearance } from '../../store/appearance'
 import { AnalyticsScreen } from './AnalyticsScreen'
 import { drawdownFixture, edgeFixture, executionFixture, monteFixture, performanceFixture, rrFixture, stopLossFixture } from './analytics-fixtures'
 import { useReviewStore } from '../../store/review-store'
@@ -29,7 +30,7 @@ function installAnalyticsApi(performance: AnalyticsPerformance = performanceFixt
 }
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
-beforeEach(() => { window.history.replaceState({}, '', '/?analytics=source-1&sourceType=session'); localStorage.clear(); getEvalState().abandon(); useReviewStore.setState({ documents: {}, tagGroups: [] }); installAnalyticsApi() })
+beforeEach(() => { window.history.replaceState({}, '', '/?analytics=source-1&sourceType=session'); localStorage.clear(); appearance().update({ interfaceMode: 'standard' }); getEvalState().abandon(); useReviewStore.setState({ documents: {}, tagGroups: [] }); installAnalyticsApi() })
 
 describe('AnalyticsScreen', () => {
   it('keeps the analytics scroll gutter stable while switching tabs', () => {
@@ -61,6 +62,16 @@ describe('AnalyticsScreen', () => {
     expect(await screen.findByRole('heading', { name: 'Profit and loss' })).toBeVisible()
     expect(screen.getAllByText('$101,250.00')[0]).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Performance calendar' })).toBeVisible()
+  })
+
+  it('separates the calendar from the four headline metrics in Minimal', async () => {
+    appearance().update({ interfaceMode: 'minimal' })
+    render(<AnalyticsScreen />)
+    expect(await screen.findByRole('heading', { name: 'Equity curve' })).toBeVisible()
+    expect(document.querySelectorAll('.analytics-headline > div')).toHaveLength(4)
+    expect(screen.queryByRole('heading', { name: 'Performance calendar' })).toBeNull()
+    await userEvent.click(screen.getByRole('tab', { name: 'Calendar' }))
+    expect(await screen.findByRole('heading', { name: 'Performance calendar' })).toBeVisible()
   })
 
   it('navigates the performance calendar by month and year', async () => {
@@ -148,14 +159,20 @@ describe('AnalyticsScreen', () => {
     expect(screen.getByRole('heading', { name: 'Max position size' })).toBeVisible()
     expect(screen.getByText('5 contracts')).toBeVisible()
     expect(screen.getByText('5W / 27L')).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Expectancy & profit factor' })).toBeVisible()
+    expect(screen.getByText('Profit factor')).toBeVisible()
+    const drawdown = screen.getByText('Max drawdown').parentElement!.parentElement!
+    expect(await within(drawdown).findByText('-$2,061.30')).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Performance calendar' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Average trade frequency' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Average trade frequency' })).toBeNull()
     expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
     await user.click(screen.getByRole('button', { name: 'Day' }))
     const chart = screen.getByRole('img', { name: /Evaluation profit and loss curve for Day period/ })
     expect(chart).toBeVisible()
     expect(chart).toHaveAttribute('viewBox', '0 0 1100 320')
+    await user.click(screen.getByRole('tab', { name: 'Performance' }))
+    expect(screen.getByRole('heading', { name: 'Expectancy & profit factor' })).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: 'Time' }))
+    expect(screen.getByRole('heading', { name: 'Average trade frequency' })).toBeVisible()
   })
 
   it('loads drawdown only when its tab is selected', async () => {
@@ -169,7 +186,8 @@ describe('AnalyticsScreen', () => {
   it('runs all simulations through backend endpoints', async () => {
     const user = userEvent.setup()
     render(<AnalyticsScreen />)
-    await user.click(screen.getByRole('tab', { name: 'Simulation' }))
+    await user.click(screen.getByRole('button', { name: 'More views' }))
+    await user.click(screen.getByRole('button', { name: 'Simulation' }))
     expect(await screen.findByRole('table', { name: 'Stop loss simulation results' })).toBeVisible()
     expect(await screen.findByRole('table', { name: 'Risk-reward simulation results' })).toBeVisible()
     expect(screen.queryByText(/Simulations use .* completed trades/i)).not.toBeInTheDocument()
@@ -192,7 +210,8 @@ describe('AnalyticsScreen', () => {
     })
     render(<AnalyticsScreen />)
 
-    await user.click(screen.getByRole('tab', { name: 'Simulation' }))
+    await user.click(screen.getByRole('button', { name: 'More views' }))
+    await user.click(screen.getByRole('button', { name: 'Simulation' }))
     expect(await screen.findByRole('table', { name: 'Risk-reward simulation results' })).toBeVisible()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
@@ -200,7 +219,8 @@ describe('AnalyticsScreen', () => {
   it('shows an honest empty state when the selected source has no user-created tags', async () => {
     const user = userEvent.setup()
     render(<AnalyticsScreen />)
-    await user.click(screen.getByRole('tab', { name: 'Tags' }))
+    await user.click(screen.getByRole('button', { name: 'More views' }))
+    await user.click(screen.getByRole('button', { name: 'Tags' }))
     expect(screen.getByRole('heading', { name: 'No tagged trades yet' })).toBeVisible()
   })
 })

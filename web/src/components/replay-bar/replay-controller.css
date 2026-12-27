@@ -7,7 +7,8 @@
   justify-content: center;
   background: var(--color-desk);
   border-top: 1px solid var(--color-line);
-  z-index: 40;
+  /* The chart library places pane resize handles at z-index 50. */
+  z-index: 51;
 }
 .replay-stage[data-floating=true] { height: 0; border: 0; }
 /* The workstation's legacy full-width transport container is replaced by the
@@ -37,7 +38,7 @@
 .replay-console[data-floating=true][data-attentive=false]:not(:hover,:focus-visible,:has(:focus-visible,[aria-expanded=true])) {
   animation: rc-dim 180ms ease-out 2.5s forwards;
 }
-@keyframes rc-dim { to { opacity: .78; } }
+@keyframes rc-dim { to { opacity: .92; } }
 @media (prefers-reduced-motion: reduce) {
   .replay-console[data-floating=true][data-attentive=false]:not(:hover,:focus-visible,:has(:focus-visible,[aria-expanded=true])) { animation-duration: 1ms; }
 }
@@ -61,6 +62,10 @@
 .rc-clock { padding-inline: .25rem .5rem; font-size: var(--text-ui-control); }
 .rc-guidance { padding: 0 .25rem; font-size: var(--text-ui-table); font-weight: 550; white-space: normal; }
 .rc-transport { gap: .125rem; padding-inline: .25rem; position: relative; }
+.replay-console[data-mode=minimal] .rc-row { padding: .1875rem; min-height: var(--ui-row); }
+.replay-console[data-mode=minimal] .rc-speed input { width: 3.875rem; }
+.replay-console[data-mode=minimal] .rc-transport::before,
+.replay-console[data-mode=minimal] .rc-transport::after { display: none; }
 .rc-transport::before, .rc-transport::after {
   content: '';
   height: 60%;
@@ -134,6 +139,34 @@
   .rc-speed input { width: 3.5rem; }
   .rc-row .rc-interval { padding-inline: .25rem; }
   .rc-row > .rc-extras .rc-date span { display: none; }
+  .rc-transport { padding-inline: 2px; }
+  .rc-row .rc-speed { padding-inline: 0; gap: 2px; }
+  .rc-row :is(.rc-options, .replay-icon-button, .rc-play) { width: 36px; height: 36px; }
+  .rc-row .rc-grip { width: 20px; height: 36px; }
+  .rc-row { min-height: 40px; padding: 3px 1px; }
+  .rc-row .rc-speed input { width: clamp(45px, 11cqw, 65px); }
+}
+@container replay-stage (width < 30rem) {
+  /* Keep time and transport together and split the remaining controls evenly. */
+  .replay-console[data-mode=standard] .rc-row {
+    display: grid;
+    grid-template-columns: auto auto auto 36px;
+    justify-content: center;
+    gap: 2px;
+  }
+  .replay-console[data-mode=standard] .rc-clock,
+  .replay-console[data-mode=standard] .rc-guidance { grid-column: 1 / 3; justify-self: center; font-size: min(var(--text-ui-control), 15px); }
+  .replay-console[data-mode=standard] .rc-transport { grid-column: 3 / 5; justify-content: center; }
+  .replay-console[data-mode=standard] .rc-grip { display: none; }
+  .replay-console[data-mode=standard] .rc-speed { justify-self: center; }
+  .replay-console[data-mode=standard] .rc-speed input { width: clamp(45px, 16cqw, 90px); }
+  .rc-row > .rc-extras { gap: 2px; }
+  .rc-row .rc-interval { gap: 2px; padding-inline: 3px; }
+  .rc-row > .rc-extras :is(.rc-start, .rc-date) { min-width: 32px; min-height: 36px; }
+}
+@container replay-stage (width < 16rem) {
+  .replay-console[data-mode=standard] .rc-row { display: flex; flex-wrap: wrap; }
+  .replay-console[data-mode=standard] .rc-speed input { width: 44px; }
 }
 
 .rt-navigator { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; font-variant-numeric:tabular-nums; }
@@ -165,9 +198,13 @@
 .rt-detail section { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; align-content:start; }
 .rt-detail section .rt-tools { justify-content:space-between; }
 .rt-detail :is(svg,img) { background:var(--color-chart); width:100%; object-fit:contain; max-height:240px; }
-.rt-list { max-height:340px; overflow:auto; overscroll-behavior:contain; }
+.rt-list { container: timeline-list / inline-size; max-height:340px; overflow:auto; overscroll-behavior:contain; }
 .rt-list button { display:grid; grid-template-columns:auto 6em minmax(0,1fr); gap:8px; padding:9px 6px; width:100%; text-align:start; font-size:var(--text-ui-table); border-bottom:1px solid var(--color-line); }
-.rt-list button span:last-child { text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.rt-list button span { overflow-wrap:anywhere; }
+@container timeline-list (width < 23rem) {
+  .rt-list button { grid-template-columns:auto minmax(0,1fr); row-gap:2px; }
+  .rt-list button span:last-child { grid-column:1 / -1; }
+}
 .rt-list button:hover { background:var(--color-surface-3); }
 .rt-list button[aria-pressed=true] { background:var(--ui-selection); }
 .rt-list button:focus-visible { outline-offset:-2px; }
@@ -175,3 +212,18 @@
   .rt-detail { grid-template-columns:minmax(0,1fr); }
   .rt-list { max-height:168px; }
 }
+
+.rc-speed-picker {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  min-height: var(--ui-button);
+  padding-inline: .4375rem;
+  color: var(--color-active-bright);
+  font: 600 var(--text-ui-table)/1 var(--font-mono);
+  border-radius: var(--radius-control);
+}
+.rc-popup.rc-speeds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; width: 13rem; }
+.rc-speeds button { height: var(--ui-button); border-radius: var(--radius-control); font-family: var(--font-mono); }
+.rc-speeds button:hover, .rc-speed-picker:hover { background: var(--color-surface-3); }
+.rc-speeds button[aria-pressed=true], .rc-speed-picker[aria-expanded=true] { color: var(--color-active-bright); background: var(--ui-selection); }

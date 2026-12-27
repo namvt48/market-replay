@@ -1,3 +1,4 @@
+import { parseTimeframe } from '../../timeframe'
 import manifest from './manifest.json'
 export { alignFeedContext } from './align'
 
@@ -9,12 +10,30 @@ export const profileIds = ids('TV_PROFILE TV_PROFILE2 TV_PANEL_VP TV_PANEL_VP2 T
 export const levelIds = ids('TV_PLAN TV_REACT TV_DAILY DC_PIVOT DC_IMPORTANT DC_PML DC_CONFL TV_OFPLAN')
 const deltaIds = ids('TV_DELTA TV_CVD TV_BIDASK TV_DDIV DC_DELTAPCT DC_CDCANDLE SCR_Delta_EMA TV_EFFORT TV_VOLFILTER DC_SPRINT DC_DIV DC_VSWING DC_STATS TV_CSTAT DC_EFFORT TV_EFFAT TV_EXSIG VOL')
 export const closedMinute = (at: number) => Math.floor((at - manifest.closeOffset) / 60) * 60
+
+export function higherIntraday(tf: string) {
+  const frame = parseTimeframe(tf)
+  return !!frame && frame.seconds > 60 && frame.seconds < 86400
+}
+
+// Giới hạn theo ngày UTC như các shard /flow, gồm cả ngày chứa phút vừa đóng.
+export function flowHistoryDays(id: string, reset: unknown) {
+  return id === 'TV_CVD' && reset === 'week' ? 7 : 3
+}
+
+export function supportsLocalFlow(id: string, symbol: string, tf: string) {
+  if (symbol === 'NQTV') return false
+  if (tf !== '1m') return deltaIds.has(id) && higherIntraday(tf)
+  return deltaIds.has(id) || footprintIds.has(id) || profileIds.has(id) ||
+    id === 'TV_PLAN' || id === 'DC_CONFL' || (id === 'TV_OFPLAN' && /^M?NQ/.test(symbol))
+}
 export const blocks = (kind: string, start: number, end: number) => manifest.chunks.filter(c => c.kind === kind && c.start <= end && c.end >= start)
 export type Block = (typeof manifest.chunks)[number]
 function has(kind: string, t: number) { return manifest.chunks.some(c => c.kind === kind && c.start <= t && t <= c.end) }
 
 export function feedStatus(id: string, symbol: string, tf: string, at: number): 'ready' | 'partial' | undefined {
-  if (symbol !== 'NQ' || tf !== '1m' || !Number.isFinite(at)) return
+  if (symbol !== 'NQ' || !Number.isFinite(at)) return
+  if (tf !== '1m' && !(bigIds.has(id) && higherIntraday(tf))) return
   const t = closedMinute(at), current = Math.floor(at / 60) * 60
   // Do not leave a recording available after its final minute, across maintenance or a missing source row.
   const covered = (kind: string) => has(kind,t) && (current === t || has(kind,current))
@@ -34,9 +53,10 @@ export function feedExample(id: string, symbol: string, tf: string) {
   }
 }
 
-export async function loadFeed(id: string, symbol: string, tf: string, at: number, from: number, useFootprint = true): Promise<Record<string, unknown> | undefined> {
+export async function loadFeed(id: string, symbol: string, tf: string, at: number, from: number, useFootprint = true, vps = false): Promise<Record<string, unknown> | undefined> {
   if (!feedStatus(id,symbol,tf,at) || !Number.isFinite(from) || from > closedMinute(at)) return
   // Worker-only decoding; menu discovery must never import the data-chunk registry.
   const estimates = !useFootprint && ['TV_PROFILE','TV_PROFILE2','TV_PANEL_VP','TV_PANEL_VP2','TV_OFPLAN'].includes(id)
-  return (await import('./load')).load(id,at,from,estimates)
+  const module = await import('./load')
+  return (vps ? module.loadVPS : module.load)(id,at,from,estimates)
 }

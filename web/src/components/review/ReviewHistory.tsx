@@ -6,10 +6,6 @@ import { useReviewStore, type TradeGrade } from '../../store/review-store'
 import { useUiStore } from '../../store/ui-store'
 import { pnlLabel, pnlTone, rLabel } from './review-format'
 
-const monthTitle = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: 'long' })
-const calendarDate = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric' })
-const calendarWeekday = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' })
-
 interface TradesProps {
   trades: ReviewTrade[]
   selectedId: string
@@ -51,13 +47,15 @@ function TradeList({ trades, selectedId, onSelect, timezone }: TradesProps): Rea
       <label className="relative block">
         <span className="sr-only">Search trades</span>
         <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-        <input value={query} onChange={event => { setQuery(event.target.value); setLimit(60) }} placeholder="Symbol, grade, tag or note" className="field-input w-full pl-9 font-sans" />
+        <input value={query} onChange={event => { setQuery(event.target.value); setLimit(60) }} placeholder="Search trades" title="Symbol, grade, tag or note" className="field-input w-full pl-9 font-sans" />
       </label>
       <div className="flex items-center justify-between gap-2">
-        <select aria-label="Filter trades" value={filter} onChange={event => { setFilter(event.target.value); setLimit(60) }} className="field-input min-w-0 font-sans">
+        <select aria-label="Filter trades" value={filter} onChange={event => { setFilter(event.target.value); setLimit(60) }} className="field-input min-w-0 flex-1 text-ellipsis font-sans">
           {filters.map(name => <option key={name}>{name}</option>)}
         </select>
-        <span className="text-ui-meta text-muted" role="status">{filtered.length} of {trades.length} closed</span>
+        <span className="shrink-0 font-mono text-ui-meta text-muted" role="status">
+          <span className="sr-only">Closed trades</span> {filtered.length} / {trades.length}
+        </span>
       </div>
     </div>
     {filtered.length ? <ul className="min-h-28 flex-1 divide-y divide-line overflow-y-auto overscroll-contain" aria-label="Trade Review history">
@@ -104,6 +102,9 @@ function shiftMonth(value: string, delta: number): string {
 }
 
 function TradeCalendar({ trades, onSelect, timezone }: { trades: ReviewTrade[]; onSelect: (id: string) => void; timezone: ChartTimezone }): ReactElement {
+  const monthTitle = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: 'long' })
+  const calendarDate = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric' })
+  const calendarWeekday = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' })
   const latestTs = trades[0]?.exitTs ?? Math.floor(Date.now() / 1000)
   const [month, setMonth] = useState(() => chartTimezoneDateValue(latestTs, timezone).slice(0, 7))
   useEffect(() => setMonth(chartTimezoneDateValue(latestTs, timezone).slice(0, 7)), [latestTs, timezone])
@@ -130,11 +131,12 @@ function TradeCalendar({ trades, onSelect, timezone }: { trades: ReviewTrade[]; 
             const date = new Date(`${month}-${String(day).padStart(2, '0')}T12:00:00Z`)
             const pnl = dayTrades.reduce((sum, trade) => sum + trade.realizedCents, 0)
             const latestTrade = dayTrades[0]
+            const count = dayTrades.length + ' ' + (dayTrades.length === 1 ? 'closed trade' : 'closed trades')
             return (
               <li key={day}>
-                <button type="button" onClick={() => latestTrade && onSelect(latestTrade.id)} aria-label={`${calendarDate.format(date)}, ${dayTrades.length} closed trade${dayTrades.length === 1 ? '' : 's'}, ${pnlLabel(pnl)}`} className="grid min-h-16 w-full grid-cols-[44px_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-3 py-2 text-left hover:bg-surface-2">
+                <button type="button" onClick={() => latestTrade && onSelect(latestTrade.id)} aria-label={`${calendarDate.format(date)}, ${count}, ${pnlLabel(pnl)}`} className="grid min-h-16 w-full grid-cols-[2.875rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-3 py-2 text-left hover:bg-surface-2">
                   <span className="row-span-2 grid h-11 place-items-center rounded-control border border-line-strong bg-surface-2"><span className="text-ui-meta text-muted">{calendarWeekday.format(date)}</span><strong className="-mt-1 font-mono text-ui-control text-ink">{day}</strong></span>
-                  <span className="min-w-0"><strong className="block text-ui-body font-medium text-ink">{calendarDate.format(date)}</strong><span className="mt-0.5 block text-ui-meta text-muted">{dayTrades.length} closed trade{dayTrades.length === 1 ? '' : 's'}</span></span>
+                  <span className="min-w-0"><strong className="block text-ui-body font-medium text-ink">{calendarDate.format(date)}</strong><span className="mt-0.5 block text-ui-meta text-muted">{count}</span></span>
                   <span className="flex shrink-0 items-center gap-1.5"><span className={`font-mono text-ui-meta font-semibold ${pnl >= 0 ? 'text-profit-bright' : 'text-loss-bright'}`}>{pnlLabel(pnl)}</span><ChevronRight size={14} className="text-muted" /></span>
                 </button>
               </li>

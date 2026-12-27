@@ -365,7 +365,7 @@ return; }
  const memo=prepared ?? math.panelProfile(id,o,l,step,visibleRange),P=memo.P;
  const gap=c.reserveGutter(o.side,w+2), left=o.side==='left'?gap:c.width-w-gap;
  if(!P)return;const g=ctx;g.save();g.translate(left,0);g.beginPath();g.rect(0,0,w,h);g.clip();
- if(o.bgMode!=='none'){g.fillStyle=o.bgMode==='custom'?o.bgColor:(c.light?'#fdfdfd':'#161616');g.fillRect(0,0,w,h);}
+ if(o.bgMode!=='none'){g.fillStyle=o.bgMode==='custom'?o.bgColor:c.backgroundColor??(c.light?'#fdfdfd':'#161616');g.fillRect(0,0,w,h);}
   const lastC = data.lastClose, pxTick = Math.abs(yAxis.convertToPixel(lastC) - yAxis.convertToPixel(lastC + tick * 1000)) / 1000 || 0.01;   // over a long way: pixels come rounded
   // the row: fixed in ticks, or (auto) the first round number of ticks at least 3 px tall at this zoom
   const bin = auto ? tick * (PANEL_ROUND.find(m => m * pxTick >= 3 && m * tick >= memo.dataStep) ?? PANEL_ROUND.at(-1)) : memo.dataStep, rowPx = bin / tick * pxTick; memo.bin = bin;

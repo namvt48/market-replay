@@ -1,5 +1,6 @@
 .drawing-toolbar {
   background: var(--color-surface-1);
+  padding-inline: .125rem;
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -7,6 +8,60 @@
   scroll-padding-block: .75rem;
 }
 .drawing-toolbar > div { flex: none; }
+@media (hover: hover) and (pointer: fine) {
+  .drawing-toolbar [role=menu] :not(:hover, :focus-within) > .drawing-star[aria-checked=false] { opacity: 0; }
+}
+.drawing-toolbar .drawing-tool-button { color: var(--color-muted); }
+.drawing-toolbar .drawing-tool-button:is([aria-pressed=true], [aria-expanded=true]) {
+  color: var(--color-active-bright);
+  background: var(--ui-selection);
+  box-shadow: inset 2px 0 var(--color-focus);
+}
+.drawing-toolbar .drawing-tool-button:hover:enabled { color: var(--color-ink); background: var(--color-surface-3); }
+.drawing-toolbar .drawing-tool-button:focus-visible { outline-offset: -2px; }
+.drawing-toolbar .drawing-tool-button > svg:first-child { stroke-width: 1.65; }
+.drawing-toolbar button.drawing-more {
+  position: relative;
+  margin-block: .375rem;
+  height: max(1.5rem, var(--ui-button) - .5rem);
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--color-active-bright) 55%, var(--color-line));
+  background: var(--ui-selection);
+  color: var(--color-active-bright);
+  box-shadow: none;
+}
+.drawing-toolbar button.drawing-more > svg:first-child {
+  width: 1.125rem;
+  height: 1.125rem;
+  stroke-width: 2.4;
+}
+.drawing-toolbar button.drawing-more[aria-expanded=true] {
+  color: var(--color-on-active);
+  background: var(--color-active);
+  border-color: var(--color-active-bright);
+  box-shadow: none;
+}
+.drawing-toolbar button.drawing-more:hover:enabled {
+  color: var(--color-on-active);
+  background: var(--ui-pressed);
+  border-color: var(--color-focus);
+}
+.drawing-toolbar button.drawing-more:focus-visible { outline-offset: 1px; }
+.drawing-more[data-active=true]::before {
+  content: '';
+  position: absolute;
+  width: .5rem;
+  height: .5rem;
+  background: var(--color-active-bright);
+  border: 1px solid var(--color-surface-1);
+  border-radius: 50%;
+  top: -.125rem;
+  right: -.0625rem;
+}
+.drawing-toolbar > span { width: 1.5rem; background-color: var(--color-line-strong); }
+@media (pointer: fine) and (min-height: 800px) {
+  .drawing-toolbar { gap: .1875rem; }
+}
 .drawing-toolbar:has([aria-expanded=true], .drawing-tool-button:hover, .drawing-tool-button:focus-visible) { z-index: 78; }
 .drawing-toolbar::before, .drawing-toolbar::after {
   content: '';
@@ -52,8 +107,9 @@
 .drawing-toolbar [role=menuitem][aria-current=true], .drawing-favorite[aria-pressed=true],
 .drawing-selected [role=menuitemradio][aria-checked=true] { background: var(--ui-selection); color: var(--color-active-bright); }
 .drawing-toolbar [role=menuitem][aria-current=true] svg { color: var(--color-active-bright); }
-.drawing-toolbar:not(:has([aria-expanded=true])) .drawing-tool-button[data-hint]:is(:hover, :focus-visible)::after {
+.drawing-toolbar:not(:has([role=menu])) .drawing-tool-button[data-hint]:is(:hover, :focus-visible)::after {
   content: attr(data-hint);
+  animation: drawing-hint 0s .4s backwards;
   position: fixed;
   left: var(--hint-left);
   top: var(--hint-top, -100vh);
@@ -70,6 +126,7 @@
   max-width: calc(100vw - var(--hint-left) - .5rem);
   box-shadow: var(--shadow-overlay);
 }
+@keyframes drawing-hint { from { visibility: hidden; } to { visibility: visible; } }
 .drawing-line-group + .drawing-line-group { border-top: 1px solid var(--color-line); margin-top: .25rem; padding-top: .25rem; }
 .drawing-toolbar [role=menu] > div[aria-hidden=true], .drawing-group-label {
   padding: .375rem .5rem .25rem;

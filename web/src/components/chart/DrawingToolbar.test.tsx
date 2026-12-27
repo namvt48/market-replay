@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { appearance } from '../../store/appearance'
 import { DEFAULT_DRAWING_METADATA, type DrawingAppearance } from '../../replay/drawing-appearance'
 import { CONTEXTUAL_DRAWING_TOOLBAR_POSITION_STORAGE_KEY } from '../../replay/drawing-toolbar-position'
 import { defaultDrawingTemplateAppearance } from '../../replay/drawing-templates'
@@ -135,6 +136,7 @@ vi.mock('../../replay/drawing-templates', async (importOriginal) => {
 
 beforeEach(() => {
   window.localStorage.clear()
+  appearance().update({ interfaceMode: 'standard' })
   drawingTemplateMocks.templates = []
 })
 
@@ -724,6 +726,8 @@ describe('DrawingToolbar menus', () => {
     expect(screen.getByRole('button', { name: 'Brush tools' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Text and notes' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Range tools' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Zoom in chart by region' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'More drawing tools' }))
     expect(screen.getByRole('button', { name: 'Zoom in chart by region' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Keep drawing' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Lock all drawings' })).toBeInTheDocument()
@@ -761,6 +765,7 @@ describe('DrawingToolbar menus', () => {
     render(<DrawingToolbar />)
     await flushLazyPanels()
 
+    await user.click(screen.getByRole('button', { name: 'More drawing tools' }))
     await user.click(screen.getByRole('button', { name: 'Zoom in chart by region' }))
     await user.click(screen.getByRole('button', { name: 'Keep drawing' }))
     await user.click(screen.getByRole('button', { name: 'Lock all drawings' }))
@@ -775,6 +780,8 @@ describe('DrawingToolbar menus', () => {
     await flushLazyPanels()
 
     const rail = screen.getByRole('navigation', { name: 'Drawing tools' })
+    expect(within(rail).getAllByRole('button')).toHaveLength(8)
+    await userEvent.click(within(rail).getByRole('button', { name: 'More drawing tools' }))
     const buttons = within(rail).getAllByRole('button')
     expect(rail).toHaveClass('drawing-toolbar', 'bg-[#0d0e10]')
     expect(buttons[0]).toHaveAttribute('aria-label', 'Cursor tools')
@@ -943,6 +950,7 @@ describe('DrawingToolbar menus', () => {
     render(<DrawingToolbar />)
     await flushLazyPanels()
 
+    await user.click(screen.getByRole('button', { name: 'More drawing tools' }))
     await user.click(screen.getByRole('button', { name: 'Drawing and indicator visibility' }))
     const menu = screen.getByRole('menu', { name: 'Visibility menu' })
     expect(within(menu).getByRole('menuitem', { name: 'Hide drawings' })).toBeInTheDocument()
@@ -957,6 +965,7 @@ describe('DrawingToolbar menus', () => {
     render(<DrawingToolbar />)
     await flushLazyPanels()
 
+    await user.click(screen.getByRole('button', { name: 'More drawing tools' }))
     await user.click(screen.getByRole('button', { name: 'Remove drawings and indicators' }))
     const menu = screen.getByRole('menu', { name: 'Remove drawings and indicators menu' })
     expect(within(menu).getByRole('menuitem', { name: 'Remove 2 drawings' })).toBeInTheDocument()
@@ -964,26 +973,41 @@ describe('DrawingToolbar menus', () => {
     expect(within(menu).getByRole('menuitem', { name: 'Remove 2 drawings & 3 indicators' })).toBeInTheDocument()
   })
 
-  it('hides only the rail favorite manager while menu stars still populate the floating toolbar', async () => {
+  it('keeps the floating tools in both layouts and restores the shortcuts after removing the last favorite', async () => {
     const user = userEvent.setup()
     const view = render(<DrawingToolbar />)
     await flushLazyPanels()
 
     expect(screen.queryByRole('button', { name: 'Manage favorite tools' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('navigation', { name: 'Favorite drawing tools' })).not.toBeInTheDocument()
+    const bar = screen.getByRole('navigation', { name: 'Favorite drawing tools' })
+    const floatingLabels = () => within(bar).getAllByRole('button', { name: /^Favorite / }).map(button => button.getAttribute('aria-label'))
+    const defaults = [
+      'Favorite Rectangle', 'Favorite Path', 'Favorite Trend Line', 'Favorite Brush', 'Favorite Fibonacci Retracement',
+      'Favorite Text', 'Favorite Curve', 'Favorite Price Range', 'Favorite Date Range',
+    ]
+    expect(floatingLabels()).toEqual(defaults)
     await user.click(screen.getByRole('button', { name: 'Brush tools' }))
     await user.click(within(screen.getByRole('menu', { name: 'Brush tools menu' })).getByRole('menuitemcheckbox', { name: 'Star Path' }))
 
-    const floatingToolbar = screen.getByRole('navigation', { name: 'Favorite drawing tools' })
-    expect(within(floatingToolbar).getByRole('button', { name: 'Favorite Path' })).toBeInTheDocument()
-    await user.click(within(floatingToolbar).getByRole('button', { name: 'Favorite Path' }))
+    expect(floatingLabels()).toEqual(['Favorite Path'])
+    await user.click(within(bar).getByRole('button', { name: 'Favorite Path' }))
     expect(engineMocks.setDrawingTool).toHaveBeenLastCalledWith('path')
-
+    act(() => appearance().update({ interfaceMode: 'minimal' }))
+    expect(floatingLabels()).toEqual(['Favorite Path'])
     view.unmount()
     render(<DrawingToolbar />)
     await flushLazyPanels()
     expect(screen.getByRole('navigation', { name: 'Favorite drawing tools' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Favorite Path' })).toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: 'More drawing tools', expanded: false })
+    await user.click(toggle)
+    expect(screen.getByRole('button', { name: 'Fewer drawing tools', expanded: true })).toBe(toggle)
+    await user.click(screen.getByRole('button', { name: 'Brush tools' }))
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Unstar Path' }))
+    expect(screen.getAllByRole('button', { name: /^Favorite / })).toHaveLength(defaults.length)
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Brush tools' })).not.toBeInTheDocument()
   })
 
   it('uses a hand cursor and motion cue without turning the drag handle into a hover button', async () => {

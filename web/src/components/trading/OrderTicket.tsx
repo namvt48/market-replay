@@ -1,5 +1,5 @@
 import { Minus, Plus } from 'lucide-react'
-import { useRef, useState, type ReactElement } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import type { SymbolMeta } from '../../api/types'
 import type { FillEngineState, OrderSide, OrderType } from '../../fill-engine/types'
 import { hasStress, orderDelay } from '../../fill-engine/execution-model'
@@ -206,10 +206,12 @@ function OrderInputs({ fields: f, draft, symbol, last }: InputProps): ReactEleme
 
 function SubmitOrder({ fields: f, draft, fill, symbol, last, onSubmitted }: InputProps): ReactElement {
   const feedback = useRef<HTMLDivElement>(null)
-  const review = (order: OrderTicketDraft) => {
-    stage(order, symbol)
+  const reviewing = draft !== null
+  useLayoutEffect(() => {
+    if (!reviewing) return
     feedback.current?.focus({ preventScroll: true })
-  }
+    feedback.current?.parentElement?.scrollIntoView?.({ block: 'nearest' })
+  }, [reviewing])
   const confirm = () => {
     if (!draft || f.error || replayEngine.getOrderDraft() !== draft) return
     const current = replayEngine.getSnapshot()
@@ -236,7 +238,7 @@ function SubmitOrder({ fields: f, draft, fill, symbol, last, onSubmitted }: Inpu
       <button type="button" className="secondary-button" onClick={event => { if (event.detail < 2) replayEngine.handleOrderLineAction({ type: 'discard' }) }}>Discard</button>
       <button type="button" className="primary-button flex-1" disabled={!!error} aria-describedby="ticket-feedback" onClick={event => { if (event.detail < 2) confirm() }}>Confirm {orderSides[draft.side]} × {draft.qty}</button>
     </div> : <div className="grid grid-cols-2 gap-2">
-      {choices.map(({ side, order, error: sideIssue }) => <button type="button" data-side={side} className="ticket-side" key={side} aria-describedby="ticket-feedback" disabled={!order || !!sideIssue} onClick={() => order && review(order)}>
+      {choices.map(({ side, order, error: sideIssue }) => <button type="button" data-side={side} className="ticket-side" key={side} aria-describedby="ticket-feedback" disabled={!order || !!sideIssue} onClick={() => order && stage(order, symbol)}>
         {orderSides[side]}{f.qty !== null && <span className="font-mono"> × {f.qty}</span>}
       </button>)}
     </div>}

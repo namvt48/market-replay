@@ -116,6 +116,11 @@ function request<T>(type: string, payload?: unknown, signal?: AbortSignal): Prom
   return promise
 }
 
+// Không xếp tải I/O vào hàng đợi tính toán tuần tự của worker.
+export function warmIndicatorFlow(symbol: string, tick: number, minute: number): void {
+  getWorker().postMessage({ type: 'warm-flow', symbol, tick, minute })
+}
+
 export function localIndicatorCatalog(signal?: AbortSignal): Promise<IndicatorDescriptor[]> {
   return request<IndicatorDescriptor[]>('list', undefined, signal)
 }

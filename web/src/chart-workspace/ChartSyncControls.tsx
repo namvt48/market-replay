@@ -1,5 +1,4 @@
 import { useChartWorkspace } from './use-chart-workspace'
-import { uiText } from '../locale/text'
 
 const fields = [
   ['crosshair', 'Crosshair'], ['dateRange', 'Viewport'], ['lockZoom', 'Lock zoom'],
@@ -14,7 +13,7 @@ export function ChartSyncControls() {
       {fields.map(([field, label]) => <label key={field} className="flex min-h-7 cursor-pointer items-center gap-2 has-disabled:opacity-50">
         <input type="checkbox" checked={syncFlags[field] !== false} disabled={field === 'lockZoom' && !syncFlags.dateRange}
           onChange={event => dispatch({ type: 'set-sync-flags', syncFlags: { [field]: event.target.checked } })} />
-        {uiText(label)}
+        {label}
       </label>)}
     </div>
     <p className="mt-1 text-ui-meta text-muted">{syncFlags.drawings === false

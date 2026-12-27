@@ -1,15 +1,20 @@
 import { localIndicatorCatalog, runLocalIndicator } from '../replay/local-indicator-engine'
 import catalog from '../replay/truevision/catalog.json'
 import { trueVisionHistory } from './truevision-history'
+import { PendingReads } from '../replay/pending-reads'
+import { BarSource } from '../replay/bar-source'
+import { DisplayAggregator } from '../replay/aggregate'
+import { marketSessionIncludes, type MarketSession } from '../replay/market-session'
 import { z } from 'zod'
 import { marketSchema } from '../research/market-data'
 import { decodeBarFrame, type BarFrame } from './binary-frame'
 import type { CalendarEntry, ChartBarTicks, ClosedTrade, EconMeta, EconWeek, EconWeekQuery, IndicatorDescriptor, IndicatorRunResult, IndicatorInputValue, PersistedDrawing, PersistedDrawingTemplate, ReplaySession, SymbolMeta, Timeframe, WorkspaceSnapshotAck, WorkspaceSnapshotEnvelope } from './types'
 import { timeframeSchema } from '../replay/timeframe'
-import type { MarketSession } from '../replay/market-session'
 
 const rangeSchema = z.object({ from: z.number(), to: z.number() })
 const symbolSchema = z.object({
+  marketSource: z.string().optional(),
+  localFootprint: z.boolean().optional(),
   symbol: z.string(), name: z.string(), kind: z.string(), tickSize: z.number().positive(),
   pointValue: z.number().positive(), currency: z.string(), priceDecimals: z.number().int().nonnegative(),
   sessionTz: z.string(), rollRule: z.string(), commissionPerSide: z.number().nonnegative(),
@@ -139,7 +144,10 @@ export async function fetchSymbols(): Promise<SymbolMeta[]> {
 export async function fetchBarsAt(symbol: string, tf: Timeframe, at: number, before = 1500, after = 5000, signal?: AbortSignal): Promise<BarFrame> {
   const query = new URLSearchParams({ symbol, tf, at: String(at), before: String(before), after: String(after) })
   const response = await checkedFetch(`/api/v1/bars/at?${query}`, { signal })
-  return decodeBarFrame(await response.arrayBuffer())
+  const frame = decodeBarFrame(await response.arrayBuffer())
+  if (signal?.aborted) throw abortError()
+  if (frame.count) rememberReplayPage(symbol, tf, frame, before === 0)
+  return frame
 }
 
 export async function fetchChartBarsAt(
@@ -184,35 +192,48 @@ export async function fetchEconWeek(query: EconWeekQuery, signal?: AbortSignal):
 export async function fetchIndicators(signal?: AbortSignal): Promise<IndicatorDescriptor[]> {
   return localIndicatorCatalog(signal)
 }
-const indicatorBarsInFlight = new Map<AbortSignal | undefined, Map<string, Promise<ChartBarTicks[]>>>()
+// Hai trang liền nhau đủ để nối qua biên prefetch. Giữ tham chiếu RBR1,
+// không sao chép cột và không đưa cả trang vào worker.
+const replayPages = new Map<string, { tf: Timeframe; pages: BarSource[] }>()
+const chartTails = new Map<string, { at: number; bars: ChartBarTicks[]; expires: number }>()
+const indicatorBarsInFlight = new PendingReads<ChartBarTicks[]>()
 
-function sharedHistory(key: string, signal: AbortSignal | undefined, load: () => Promise<ChartBarTicks[]>): Promise<ChartBarTicks[]> {
-  if (signal?.aborted) return Promise.reject(abortError())
-  let cursors = indicatorBarsInFlight.get(signal)
-  if (!cursors) {
-    cursors = new Map()
-    indicatorBarsInFlight.set(signal, cursors)
-  }
-  const cached = cursors.get(key)
-  if (cached) return cached
-  const pending = load()
-    .finally(() => {
-      if (cursors?.get(key) === pending) cursors.delete(key)
-      if (cursors?.size === 0) indicatorBarsInFlight.delete(signal)
-    })
-  cursors.set(key, pending)
-  return pending
+function rememberReplayPage(symbol: string, tf: Timeframe, frame: BarFrame, append: boolean): void {
+  const previous = replayPages.get(symbol)
+  const pages = [new BarSource(frame)]
+  if (append && previous?.tf === tf) pages.push(previous.pages[0])
+  replayPages.delete(symbol)
+  if (replayPages.size >= 16) replayPages.delete(replayPages.keys().next().value!)
+  replayPages.set(symbol, { tf, pages })
 }
 
-// Cache immutable historical pages briefly across playback ticks. Never keep
-// a forming candle or share an outstanding request across abort scopes.
+// Chỉ tái sử dụng nến ở độ phân giải gốc. Không cắt nến 1m đã hoàn tất
+// thay cho phần 5s đã trôi qua, kể cả đúng tại biên phút.
+function replayRows(symbol: SymbolMeta, tf: Timeframe, at: number, count: number): ChartBarTicks[] | undefined {
+  const replay = replayPages.get(symbol.symbol)
+  if (replay?.tf !== tf) return
+  for (const source of replay.pages) {
+    if (at < source.firstTs || at > source.lastTs) continue
+    const last = source.findIndex(at)
+    if (last + 1 < count && source.firstTs > (symbol.ranges[tf]?.from ?? 0)) continue
+    const rows: ChartBarTicks[] = []
+    const frame = source.frame
+    for (let i = Math.max(0, last + 1 - count); i <= last; i++) {
+      rows.push({ time: frame.ts[i], openTicks: frame.open[i], highTicks: frame.high[i], lowTicks: frame.low[i], closeTicks: frame.close[i], volume: frame.volume[i] })
+    }
+    return rows
+  }
+}
+
+// Trang lịch sử đã đóng và trang raw có giới hạn cứng, không cache OHLC tổng hợp theo thời gian tương lai.
 const completedPages = new Map<string, { expires: number; bars: ChartBarTicks[] }>()
 
-function historyPage(key: string, completed: boolean, signal: AbortSignal | undefined, load: () => Promise<ChartBarTicks[]>) {
+function historyPage(key: string, completed: boolean, signal: AbortSignal | undefined, load: (shared: AbortSignal) => Promise<ChartBarTicks[]>) {
   const cached = completed && completedPages.get(key)
   if (cached && cached.expires > Date.now()) return Promise.resolve(cached.bars)
-  return sharedHistory(key, signal, async () => {
-    const bars = await load()
+  return indicatorBarsInFlight.read(key, signal, async shared => {
+    const bars = await load(shared)
+    if (shared.aborted) throw abortError()
     if (completed) {
       if (completedPages.size >= 32) completedPages.delete(completedPages.keys().next().value!)
       completedPages.set(key, { expires: Date.now() + 30_000, bars })
@@ -221,26 +242,107 @@ function historyPage(key: string, completed: boolean, signal: AbortSignal | unde
   })
 }
 
-function fetchIndicatorBarsAt(symbol: string, tf: Timeframe, at: number, count: number, session: MarketSession, signal?: AbortSignal, completed = false) {
+function fetchIndicatorBarsAt(meta: SymbolMeta, tf: Timeframe, at: number, count: number, session: MarketSession,
+  signal: AbortSignal | undefined, completed: boolean, replay: boolean) {
+  const { symbol } = meta
   const key = JSON.stringify([symbol, tf, at, count, session])
-  return historyPage(key, completed, signal, () => fetchChartBarsAt(symbol, tf, at, count, 0, at, signal, session)
-    .then(bars => bars.every(bar => bar.time <= at) ? bars : bars.filter(bar => bar.time <= at)))
+  return historyPage(key, completed, signal, async shared => {
+    const rolling = !completed && replay
+    if (rolling && tf === '5s' && session === 'eth' && count === 12) {
+      const rows = replayRows(meta, tf, at, count)
+      if (rows) return rows
+      // Mã đối chiếu SSMT có thể chưa được mở trên chart. Chỉ một trang
+      // raw mỗi giờ, không chạy lại chart-bars/at cho từng mẫu 5s.
+      const hour = Math.floor(at / 3600) * 3600
+      const page = await fetchRawPage(symbol, tf, hour, hour + 3599, true, shared)
+      const end = afterCursor(page, at)
+      return page.slice(Math.max(0, end - count), end)
+    }
+    const tailKey = JSON.stringify([symbol, tf, count, session])
+    const cached = rolling && chartTails.get(tailKey)
+    let bars: ChartBarTicks[] | undefined
+    let expires = Date.now() + 30_000
+    if (cached && cached.expires > Date.now() && at >= cached.at && at - cached.at <= 86400) {
+      if (at === cached.at) return cached.bars
+      bars = await advanceStudyBars(meta, tf, cached, at, count, session, shared)
+      if (bars) expires = cached.expires
+    }
+    if (!bars) {
+      const page = await fetchChartBarsAt(symbol, tf, at, count, 0, at, shared, session)
+      bars = page.every(bar => bar.time <= at) ? page : page.filter(bar => bar.time <= at)
+    }
+    if (rolling && !shared.aborted) {
+      if (chartTails.size >= 64 && !chartTails.has(tailKey)) chartTails.delete(chartTails.keys().next().value!)
+      chartTails.set(tailKey, { at, bars, expires })
+    }
+    return bars
+  })
 }
 
-function fetchMinutePage(symbol: string, from: number, to: number, completed: boolean, signal?: AbortSignal) {
-  const key = JSON.stringify([symbol, 'raw-minutes', from, to])
-  return historyPage(key, completed, signal, async () => {
-    const query = new URLSearchParams({ symbol, tf: '1m', from: String(from), to: String(to), limit: '10080' })
-    const response = await checkedFetch(`/api/v1/bars?${query}`, { signal })
-    if (response.headers.get('X-Bars-Truncated') === '1') throw new Error('Incomplete minute history page')
+// Nối đúng phần (cursor cũ, cursor mới] vào nến cuối của server. Tua lùi
+// luôn đọc lại mốc gốc, vì high/low/volume đã gộp không thể đảo ngược.
+async function advanceStudyBars(meta: SymbolMeta, tf: Timeframe, cached: { at: number; bars: ChartBarTicks[] },
+  at: number, count: number, session: MarketSession, signal: AbortSignal): Promise<ChartBarTicks[] | undefined> {
+  const seconds = tf.endsWith('s')
+  const step = seconds ? 5 : 60
+  const start = (Math.floor(cached.at / step) + 1) * step
+  if (start > at) return cached.bars
+  const n = Math.floor((at - start) / step) + 1
+  let rows = replayRows(meta, seconds ? '5s' : '1m', at, n)
+  if (!rows) {
+    if (seconds || !meta.ranges['1m'] || Math.floor(start / 86400) !== Math.floor(at / 86400)) return
+    const day = Math.floor(at / 86400) * 86400
+    const page = await fetchRawPage(meta.symbol, '1m', day, day + 86399, true, signal)
+    rows = page.slice(afterCursor(page, cached.at), afterCursor(page, at))
+  }
+  const previous = cached.bars.at(-1)
+  const aggregator = new DisplayAggregator(tf, meta, 1, session, previous && {
+    time: previous.time, open: previous.openTicks, high: previous.highTicks, low: previous.lowTicks,
+    close: previous.closeTicks, volume: previous.volume,
+  })
+  let next: ChartBarTicks[] | undefined
+  for (const row of rows) {
+    if (row.time < start || row.time > at || !marketSessionIncludes(row.time, session, meta)) continue
+    const { forming } = aggregator.push({ ts: row.time, ...row })
+    next ??= cached.bars.slice()
+    const index = next.at(-1)?.time === forming.time ? next.length - 1 : next.length
+    next[index] = { time: forming.time, openTicks: forming.open, highTicks: forming.high,
+      lowTicks: forming.low, closeTicks: forming.close, volume: forming.volume }
+  }
+  if (!next) return cached.bars
+  return next.length > count ? next.slice(-count) : next
+}
+
+function fetchRawPage(symbol: string, tf: '5s' | '1m', from: number, end: number, cache: boolean, signal?: AbortSignal) {
+  const key = JSON.stringify([symbol, 'raw', tf, from, end])
+  return historyPage(key, cache, signal, async shared => {
+    const query = new URLSearchParams({ symbol, tf, from: String(from), to: String(end), limit: '10080' })
+    const response = await checkedFetch(`/api/v1/bars?${query}`, { signal: shared })
+    if (response.headers.get('X-Bars-Truncated') === '1') throw new Error(tf === '1m' ? 'Incomplete minute history page' : 'Incomplete 5s history page')
     const frame = decodeBarFrame(await response.arrayBuffer())
     const bars: ChartBarTicks[] = []
     for (let i = 0; i < frame.count; ++i) {
       const time = frame.ts[i]
-      if (time >= from && time <= to) bars.push({ time, openTicks: frame.open[i], highTicks: frame.high[i], lowTicks: frame.low[i], closeTicks: frame.close[i], volume: frame.volume[i] })
+      if (time >= from && time <= end) bars.push({ time, openTicks: frame.open[i], highTicks: frame.high[i], lowTicks: frame.low[i], closeTicks: frame.close[i], volume: frame.volume[i] })
     }
     return bars
   })
+}
+
+async function fetchMinutePage(symbol: string, from: number, to: number, completed: boolean, signal: AbortSignal | undefined, replay: boolean) {
+  const end = replay && !completed ? from + 86400 - 1 : to
+  const rows = await fetchRawPage(symbol, '1m', from, end, completed || replay, signal)
+  return end === to || !rows.length || rows[rows.length - 1].time <= to ? rows : rows.slice(0, afterCursor(rows, to))
+}
+
+function afterCursor(rows: ChartBarTicks[], to: number): number {
+  let left = 0, right = rows.length
+  while (left < right) {
+    const mid = (left + right) >>> 1
+    if (rows[mid].time <= to) left = mid + 1
+    else right = mid
+  }
+  return left
 }
 
 
@@ -265,9 +367,14 @@ export async function runIndicator(
   if (signal?.aborted) throw abortError()
   const meta = symbols.find((item) => item.symbol === symbol)
   if (!meta) throw new Error(`Unknown symbol: ${symbol}`)
+  const replay = replayPages.has(symbol)
   const history = await trueVisionHistory(meta, symbols, tf, script, at, inputs, session,
-    (name, frame, end, count, market, completed) => fetchIndicatorBarsAt(name, frame, end, count, market, signal, completed),
-    (name, from, end, completed) => fetchMinutePage(name, from, end, completed, signal), fineCursor ?? Boolean(meta.ranges['5s']))
+    (name, frame, end, count, market, completed) => {
+      const feed = name === symbol ? meta : symbols.find(s => s.symbol === name)
+      if (!feed) throw new Error('Unknown chart history symbol: ' + name)
+      return fetchIndicatorBarsAt(feed, frame, end, count, market, signal, completed ?? false, replay)
+    },
+    (name, from, end, completed) => fetchMinutePage(name, from, end, completed, signal, replay), fineCursor ?? Boolean(meta.ranges['5s']))
   if (signal?.aborted) throw abortError()
   return runLocalIndicator({ script, context: { symbol, timeframe: tf, inputs, tickSize: meta.tickSize, ...history } }, signal)
 }

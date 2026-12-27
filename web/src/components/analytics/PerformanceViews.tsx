@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useAppearance } from '../../store/appearance'
 import type { AnalyticsPerformance } from '../../api/analytics'
 import type { SavedEvalAccount } from '../../store/eval-store'
 import { toAnalyticsReportView, type AnalyticsReportView, type PointDatum, type SplitPointDatum } from './analytics-view-model'
@@ -20,10 +21,11 @@ const metricLabels: Record<TimeMetric, string> = {
   profitPct: '% Profit',
   winRate: 'Win Rate',
 }
-interface ViewsProps { tab: 'overview' | 'performance' | 'time'; data: AnalyticsPerformance; account: SavedEvalAccount | null; timeZone: string }
+interface ViewsProps { tab: 'overview' | 'performance' | 'time' | 'calendar'; data: AnalyticsPerformance; account: SavedEvalAccount | null; timeZone: string }
 interface DetailProps { data: AnalyticsPerformance; report: AnalyticsReportView }
 
 export function PerformanceViews({ tab, data, account, timeZone }: ViewsProps) {
+  const standard = useAppearance().interfaceMode === 'standard'
   const report = useMemo(() => 'view' in data ? data.view as AnalyticsReportView : toAnalyticsReportView(data, timeZone), [data, timeZone])
   const open = useOpenTrades()
   return <div className="space-y-5">
@@ -31,24 +33,24 @@ export function PerformanceViews({ tab, data, account, timeZone }: ViewsProps) {
       <EquityOverview performance={data} account={account} />
       {data.source.type === 'evaluation' && <EvaluationObjectives account={account} />}
     </>}
-    {tab !== 'time' && <Expectancy data={data} />}
     {tab === 'performance' && <>
+      <Expectancy data={data} />
       <Outcomes data={data} report={report} />
       <RrSummary data={data} report={report} />
     </>}
     {tab !== 'performance' && <>
-      <AnalyticsInsightStrip report={report} />
       {tab === 'time' && <>
+        <AnalyticsInsightStrip report={report} />
         <PerformanceByTime report={report} source={data} />
-        <div className="grid gap-4 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <PerformanceByDay report={report} source={data} />
           <SessionTable data={data} />
         </div>
         <Monthly data={data} />
       </>}
-      <PerformanceCalendar entries={report.calendarEntries} initialDate={report.calendarInitialDate}
-        onSelectDate={date => open?.({ date, label: 'Closed on ' + date, expected: data.calendar.find(row => row.date === date)?.trades })} />
-      <TradeFrequency report={report} />
+      {(standard || tab === 'calendar') && <PerformanceCalendar entries={report.calendarEntries} initialDate={report.calendarInitialDate}
+        onSelectDate={date => open?.({ date, label: 'Closed on ' + date, expected: data.calendar.find(row => row.date === date)?.trades })} />}
+      {tab === 'time' && <TradeFrequency report={report} />}
     </>}
   </div>
 }
@@ -59,6 +61,7 @@ function Expectancy({ data }: Pick<DetailProps, 'data'>) {
   return <section>
     <SectionTitle>Expectancy &amp; profit factor</SectionTitle>
     <div className="analytics-stats">
+      <Measure label="Total trades" help="Count of recorded closes, including breakeven trades." value={String(o.totalTrades)} detail={o.longTrades + ' ' + 'long' + ' · ' + o.shortTrades + ' ' + 'short'} group={all} />
       <Measure label="Expectancy" group={all} value={signedDollars.format(e.value)} tone={resultTone(e.value)} detail="Per closed trade" help="Net realized USD ÷ all closes, including breakevens. Uses actual amounts, not threshold classifications." />
       <Measure label="Profit factor" group={{ match: p => p.cents !== 0 }} value={e.profitFactor?.toFixed(2) ?? 'N/A'} detail={e.profitFactor === null ? 'No gross losses' : 'Gross profit / gross loss'} help="Sum of positive P&L ÷ absolute sum of negative P&L. Unitless; undefined when losses are zero." />
       <Measure label="Average win" group={{ match: p => p.cents > 0 }} value={e.averageWin ? signedDollars.format(e.averageWin) : '—'} tone="text-profit-bright" help="Gross profit in USD ÷ number of positive closes, regardless of threshold." />
@@ -73,7 +76,7 @@ function Outcomes({ data, report }: DetailProps) {
     { expected: data.winners.total, match: (row, limit) => row.cents > limit },
     { expected: data.losers.total, match: (row, limit) => row.cents < -limit },
   ]
-  return <div className="grid items-start gap-4 xl:grid-cols-2">
+  return <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
     <section><SectionTitle info="Returns are measured against initial balance. Runs count consecutive closes of the same outcome. A breakeven interrupts either run.">Winners and losers</SectionTitle>
       <ReportPanel className="overflow-x-auto"><table className="analytics-table" aria-label="Winners and losers"><thead><tr><th>Measure</th><th>Winners</th><th>Losers</th></tr></thead>
         <tbody>{labels.map((label, i) => <tr key={label}><th scope="row">{label}</th>
@@ -167,11 +170,11 @@ function PerformanceByTime({ report, source }: { report: AnalyticsReportView; so
         </label>
       }>Performance by time</SectionTitle>
       <ReportPanel className="overflow-x-auto p-3 sm:p-5">
-        <div className="min-w-[560px]">{metric === 'profitPct' && !source.source.initialBalance ? <p>Return undefined without starting capital.</p> : metric === 'rr' && !source.riskReward.series.actual.length ? <p>No recorded risk multiples.</p> : split
+        <div>{metric === 'profitPct' && !source.source.initialBalance ? <p>Return undefined without starting capital.</p> : metric === 'rr' && !source.riskReward.series.actual.length ? <p>No recorded risk multiples.</p> : split
           ? <SplitBars data={data as SplitPointDatum[]} valueFormatter={splitFormatter} axisFormatter={metric === 'pnl' ? (value) => compactMoney.format(value) : undefined} ariaLabel={`${metricLabels[metric]} by entry hour`} />
           : <VerticalBars data={data as PointDatum[]} valueSuffix={metric === 'winRate' ? '%' : 'R'} tone={metric === 'winRate' ? 'green' : 'blue'} ariaLabel={`${metricLabels[metric]} by entry hour`} />}
         </div>
-        <div className="flex items-center gap-2 overflow-x-auto border-t border-line pt-2"><span className="shrink-0 text-ui-table text-muted">Trade groups</span>
+        <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2"><span className="shrink-0 text-ui-table text-muted">Trade groups</span>
           {source.byTime.pnl.filter(row => row.totalTrades).map(row => <EvidenceButton key={row.hour} label={row.hour + ':00 entries'} group={{ expected: row.totalTrades, journal: (_trade, hour) => row.hour === hour }} className="shrink-0 px-2 py-1 font-mono text-ui-table text-active-bright">{row.hour}:00 · {row.totalTrades}</EvidenceButton>)}
         </div>
       </ReportPanel>
@@ -183,7 +186,7 @@ function PerformanceByDay({ report, source }: { report: AnalyticsReportView; sou
   return (
     <section>
       <SectionTitle info="By closing weekday in the selected timezone. Bars show gross profit and loss in USD. Rate = winning closes ÷ all closes.">Performance by day</SectionTitle>
-      <ReportPanel className="overflow-x-auto px-4 py-5"><div className="min-w-[480px]"><HorizontalDayBars data={report.dayData} /><div className="flex flex-wrap gap-x-4 gap-y-2 pt-2">{source.byDay.filter(day => day.totalTrades > 0).map(day => <EvidenceButton key={day.day} group={{ weekday: day.day, expected: day.totalTrades }} label={day.day + ' closes'} className="text-ui-table text-active-bright">{day.day} · {day.totalTrades}</EvidenceButton>)}</div></div></ReportPanel>
+      <ReportPanel className="overflow-x-auto px-4 py-5"><div><HorizontalDayBars data={report.dayData} /><div className="flex flex-wrap gap-x-4 gap-y-2 pt-2">{source.byDay.filter(day => day.totalTrades > 0).map(day => <EvidenceButton key={day.day} group={{ weekday: day.day, expected: day.totalTrades }} label={day.day + ' closes'} className="text-ui-table text-active-bright">{day.day} · {day.totalTrades}</EvidenceButton>)}</div></div></ReportPanel>
     </section>
   )
 }
@@ -201,4 +204,3 @@ function TradeFrequency({ report }: { report: AnalyticsReportView }) {
     </section>
   )
 }
-

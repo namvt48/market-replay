@@ -7,6 +7,7 @@ import { footprints, packet, type PriceRow, type TradePrint } from './packets'
 export type Options = Record<string, string | number | boolean>
 export interface Bar {timestamp: number; open: number; high: number; low: number; close: number; volume: number; delta?: number; deltaPath?: number[]}
 interface Feed {
+  eventLevels?: Map<number,[number,string][]>
   prints?: TradePrint[]; footprintByTime?: Record<string, PriceRow[]>; big?: number[][]; heat?: unknown[][]
   ohlc?: number[][]; sessionProfile?: PriceRow[]; levels?: [number, string][]; bigMin?: number; rth?: boolean; light?: boolean
 }
@@ -77,7 +78,8 @@ export function adapt(id:string, ctx:TVContext): {payload:FlowPayload; unavailab
   const cursor=typeof s.flowMinute==='number' ? s.flowMinute+60-1e-6 : typeof s.cursorTs==='number'?s.cursorTs:Infinity
   const bars=ctx.bars.at(-1)!.time>cursor?ctx.bars.filter(b=>b.time<=cursor):ctx.bars
   const close=(bars.at(-1)?.time ?? 0)+seconds
-  const endTime=Math.min(close,Math.floor(cursor)+1)
+  const printEnd = tape.has(id) && typeof s.printEndExclusive === 'number' ? s.printEndExclusive : undefined
+  const endTime=Math.min(close,printEnd ?? Math.floor(cursor)+1)
   const needDelta=delta.has(id)||mixedDelta.has(id)
   const wantsFP=footprint.has(id)||id==='DC_STATS'&&Boolean(options.ratio)
   const fp=seconds>=60&&(wantsFP||needDelta)?footprints(s.footprintByTime):undefined
@@ -95,14 +97,19 @@ export function adapt(id:string, ctx:TVContext): {payload:FlowPayload; unavailab
   if(!list.length)return {payload,unavailable:'No bars at this cursor'}
   if(wantsFP && seconds>=60) feed.footprintByTime=fp
   if(id==='TV_MAXLV' && options.mode==='session')feed.sessionProfile=packet('sessionProfile',s.sessionProfile)
-  if(tape.has(id)||id==='DC_CDCANDLE'||id==='DC_STATS'&&options.cot)feed.prints=clipped(packet('prints',s.prints),close,cursor)
+  if(tape.has(id)||id==='DC_CDCANDLE'||id==='DC_STATS'&&options.cot) {
+    feed.prints=clipped(packet('prints',s.prints),endTime,printEnd ?? cursor)
+  }
   if(id==='DC_STATS' && feed.prints?.some(r=>r[1]===null))feed.prints=undefined // COT needs execution prices.
   if(big.has(id)) {
     // Preserve capture order and the client's binary replay cut, but never let a disordered future event leak through.
     const events=packet('big',s.big)
     if(events) {let lo=0,hi=events.length;while(lo<hi){const m=(lo+hi)>>>1;if(events[m][0]<close&&events[m][0]<=cursor)lo=m+1;else hi=m}feed.big=events.slice(0,lo).filter(e=>e[0]<close&&e[0]<=cursor)}
     if(typeof s.bigMin==='number')feed.bigMin=s.bigMin
-    if(id==='TV_BIG3')feed.levels=packet('levels',s.levels)
+    if(id==='TV_BIG3') {
+      feed.levels=packet('levels',s.levels)
+      if(s.eventLevels instanceof Map) feed.eventLevels=s.eventLevels
+    }
     if(id==='TV_BIG') {
       const m=(s.minuteBars as ChartBarTicks[]|undefined) ?? (seconds===60?bars:[])
       feed.ohlc=m.filter(b=>b.time<endTime).map(b=>[b.time,b.openTicks*ctx.tickSize,b.highTicks*ctx.tickSize,b.lowTicks*ctx.tickSize,b.closeTicks*ctx.tickSize,b.volume])
@@ -127,7 +134,7 @@ export function adapt(id:string, ctx:TVContext): {payload:FlowPayload; unavailab
     if (id!=='DC_SPRINT'&&id!=='TV_VOLFILTER')warning='Bar delta unavailable; showing OHLCV-only features'
   }
   if(id==='DC_CDCANDLE'&&!feed.prints&&!s.deltaPath)warning='No tape: wicks use bar endpoints only'
-  if(id==='TV_BIG3'&&!feed.levels)warning='No historical reference levels: level proximity not scored'
+  if(id==='TV_BIG3'&&!feed.levels&&!feed.eventLevels)warning='No historical reference levels: level proximity not scored'
   if(id==='DC_STATS') {
     const missing=[warning,options.ratio&&!fp?'Ratio unavailable without a footprint':'',options.cot&&!feed.prints?'COT unavailable without trade prints':''].filter(Boolean)
     warning=missing.join(' · ')||undefined

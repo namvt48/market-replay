@@ -21,7 +21,7 @@ export function ChartActions({ timeframe, split, maximized, detached, onMaximize
     setOpen(false)
     if (reason === 'escape') trigger.current?.focus()
   } })
-  const iconButton = 'tool-button chart-action-button border border-line bg-surface-1/95'
+  const iconButton = 'tool-button chart-action-button'
   const actions = [
     { label: 'Chart settings for ' + timeframe, title: 'Chart settings', Icon: Settings, run: onSettings },
     ...(onPopOut ? [{ label: 'Open ' + timeframe + ' chart in new window', title: 'Open in new window', Icon: ExternalLink, run: onPopOut }] : []),
@@ -29,11 +29,16 @@ export function ChartActions({ timeframe, split, maximized, detached, onMaximize
   ]
   return <div ref={root} className="chart-actions">
     {!detached && <button type="button" className={iconButton} onClick={onMaximize} aria-label={(maximized ? 'Restore ' + timeframe + ' chart layout' : 'Maximize ' + timeframe + ' chart')} title={maximized ? 'Restore layout' : 'Maximize chart'}>{maximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>}
-    {split ? <>
+    {!split && actions.map(({ label, title, Icon, run }) => (
+      <button key={label} type="button" className={iconButton + ' chart-action-direct'} aria-label={label} title={title} onClick={run}>
+        <Icon size={15} />
+      </button>
+    ))}
+    <div className={split ? 'chart-action-menu' : 'chart-action-menu chart-action-compact'}>
       <button type="button" ref={trigger} className={iconButton} aria-label="More chart actions" title="More chart actions" aria-expanded={open} onClick={() => setOpen(!open)}><MoreHorizontal size={14} /></button>
-      {open && <div className="absolute right-0 top-full mt-1 min-w-44 w-max rounded-control border border-line-strong bg-surface-1 p-1 shadow-overlay">
+      {open && <div className="chart-action-list absolute right-0 top-full z-20 mt-1 min-w-44 w-max rounded-control border border-line-strong bg-surface-1 p-1 shadow-overlay">
         {actions.map(({ label, title, Icon, run }) => <button key={label} type="button" aria-label={label} className="flex h-8 w-full items-center gap-2 whitespace-nowrap rounded-control px-2 text-left text-ui-control text-muted hover:bg-surface-2 focus-visible:bg-surface-2" onClick={() => { setOpen(false); run() }}><Icon size={14} className="shrink-0" />{title}</button>)}
       </div>}
-    </> : actions.map(({ label, title, Icon, run }) => <button key={label} type="button" className={iconButton} aria-label={label} title={title} onClick={run}><Icon size={14} /></button>)}
+    </div>
   </div>
 }

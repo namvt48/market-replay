@@ -162,7 +162,7 @@ func (s *Server) validateStudy(r *http.Request, data []byte) error {
 			return invalid
 		}
 		if item.Feed == "1m" {
-			err := s.Registry.WithDataset(sess.Symbol, "5s", func(*bars.BarFile, *bars.Calendar, string) error { return nil })
+			_, err := s.Registry.Version(sess.Symbol, "5s")
 			if err == nil {
 				return invalid
 			}
@@ -170,12 +170,14 @@ func (s *Server) validateStudy(r *http.Request, data []byte) error {
 				return err
 			}
 		}
-		return s.Registry.WithDataset(sess.Symbol, item.Feed, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
-			if item.Dataset != f.ContentDigest() {
-				return fmt.Errorf("%w: the feed has changed", errBadRequest)
-			}
-			return nil
-		})
+		version, err := s.Registry.Version(sess.Symbol, item.Feed)
+		if err != nil {
+			return err
+		}
+		if item.Dataset != version {
+			return fmt.Errorf("%w: the feed has changed", errBadRequest)
+		}
+		return nil
 	default:
 		return invalid
 	}

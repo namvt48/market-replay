@@ -1,5 +1,6 @@
 import { aggregateRange } from '../replay/aggregate'
 import { feedCutoff, referenceSymbol } from '../replay/truevision/feed-clock'
+import { bigIds, closedMinute, feedStatus, flowHistoryDays, higherIntraday, supportsLocalFlow } from '../replay/truevision/feed-flow'
 import type { MarketSession } from '../replay/market-session'
 import { timeframeSeconds } from '../replay/timeframe'
 import type { ChartBarTicks, IndicatorInputValue, SymbolMeta, Timeframe } from './types'
@@ -77,7 +78,6 @@ function minuteDays(id: string, o: Inputs): number {
     case 'DC_IMPORTANT': return calendarDays(Math.max(o.week === false ? 0 : 10, integer(o.days, 1, 20) + 1))
     case 'DC_CONFL': return calendarDays(integer(o.days, 5, 20) + 1)
     case 'DC_PML': case 'DC_PIVOT': case 'TV_REACT': return calendarDays(3)
-    // Big trades cannot be reconstructed from our OHLCV-only local feed. Do not load extra minutes for an absent print stream.
     default: return 0
   }
 }
@@ -169,12 +169,28 @@ function appendTail(prefix: Bars, rows: Bars, tf: Timeframe, meta: SymbolMeta, s
 
 export async function trueVisionHistory(meta: SymbolMeta, symbols: SymbolMeta[], tf: Timeframe, id: string, at: number,
   inputs: Inputs, session: MarketSession, read: ChartRead, minuteRead: MinuteRead, fineCursor: boolean) {
-  const count = chartCount(id, inputs, tf, meta.symbol), htf = id === 'TV_IRWP' ? irwp(inputs) : undefined
-  const days = htf?.minutes ?? minuteDays(id, inputs), daily = htf?.daily ?? dailyCount(id, inputs, at)
-  const current = tf.endsWith('s') && !days && !htf?.weekly ? { end: at, rows: Promise.resolve([]) } : tail(meta, at, fineCursor, read)
+  const archive = meta.marketSource === 'trtrade' || meta.marketSource === 'unified'
+  const cursorTs = feedCutoff(meta.symbol, at, fineCursor, archive && !meta.ranges['5s'])
+  const frameFlow = tf !== '1m' && meta.localFootprint && inputs.useFootprint !== false && supportsLocalFlow(id, meta.symbol, tf)
+  const frameOrders = archive && bigIds.has(id) && (meta.symbol === 'NQ' || meta.symbol === 'ES') && higherIntraday(tf) &&
+    !(meta.marketSource === 'unified' && feedStatus(id, meta.symbol, tf, cursorTs))
+  const flowDays = frameFlow ? flowHistoryDays(id, inputs.reset) : frameOrders ? 1 : 0
+  const multiDay = archive && tf === '1m' && ['TV_DARKPOOL', 'TV_UWDRIFT', 'TV_UWFLOW'].includes(id)
+  const count = flowDays ? 1 + Math.ceil(flowDays * DAY / timeframeSeconds(tf))
+    : multiDay ? MINUTES_PER_SESSION * (integer(inputs.days, 2, 5) + 1)
+    : chartCount(id, inputs, tf, meta.symbol)
+  const htf = id === 'TV_IRWP' ? irwp(inputs) : undefined
+  // EOD cần close 16:00 ETH thật, kể cả khi chart RTH không có nến 16:00.
+  const walls = archive && tf === '1m' && meta.symbol === 'NQ' &&
+    (id === 'TV_ATRAIN' || (id === 'TV_IVWALL' && inputs.mode !== 'live'))
+  const days = flowDays || (walls ? 10 : htf?.minutes ?? minuteDays(id, inputs)), daily = htf?.daily ?? dailyCount(id, inputs, at)
+  // Delta và mẫu số volume luôn dừng ở cùng phút M1. Grouped trades có clock riêng theo event.
+  const current = frameFlow ? { end: closedMinute(cursorTs), rows: Promise.resolve([]) }
+    : tf.endsWith('s') && !days && !htf?.weekly ? { end: at, rows: Promise.resolve([]) } : tail(meta, at, fineCursor, read)
   const minuteChart = tf === '1m' && session === 'eth' && (days > 0 || count > 2000)
   const rawDays = Math.max(days, minuteChart ? calendarDays(Math.ceil(count / MINUTES_PER_SESSION)) : 0)
-  const raw = rawDays ? minutesBetween(meta, at - rawDays * DAY, current.end, minuteRead) : Promise.resolve([])
+  const rawFrom = frameFlow ? Math.floor(current.end / DAY) * DAY - (flowDays - 1) * DAY : at - rawDays * DAY
+  const raw = rawDays ? minutesBetween(meta, rawFrom, current.end, minuteRead) : Promise.resolve([])
   const display = minuteChart ? raw.then(rows => rows.slice(-count))
     : chartWindow(meta, tf, tf.endsWith('s') ? at : current.end, count, session, read)
   const peerName = /^M?NQ/i.test(meta.symbol) ? 'ES' : /^M?ES/i.test(meta.symbol) ? 'NQ' : undefined
@@ -191,7 +207,9 @@ export async function trueVisionHistory(meta: SymbolMeta, symbols: SymbolMeta[],
     daily ? read(meta.symbol, '1d', current.end, daily, 'eth') : [],
     htf?.weekly ? read(meta.symbol, '1w', current.end, htf.weekly, 'eth') : [], current.rows, other])
   const bars = tf.endsWith('s') ? history : appendTail(history, seconds, tf, meta, session, count)
-  const supplemental: Record<string, unknown> = { cursorTs: feedCutoff(meta.symbol, at, fineCursor), session }
+  const supplemental: Record<string, unknown> = { cursorTs, session }
+  if (meta.localFootprint && (tf === '1m' || frameFlow)) supplemental.localFootprint = true
+  if (archive) supplemental.marketSource = meta.marketSource
   supplemental.historyBounds = { chartFrom: bars[0]?.time ?? null, chartLimit: count,
     ...(days ? { minuteFrom: minutes[0]?.time ?? null, minuteCalendarDays: rawDays } : {}),
     ...(peer ? { peerFrom: otherBars[0]?.time ?? null, peerCalendarDayLimit: MAX_MINUTE_DAYS } : {}) }

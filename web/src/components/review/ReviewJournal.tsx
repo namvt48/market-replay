@@ -64,7 +64,14 @@ function CaptureButton({ trade, inspect }: CaptureProps): ReactElement {
   </>
 }
 
-const standard = ['## Trade thesis', '', '- Setup:', '- Entry trigger:', '- Invalidation:', '', '## Execution review', '', '- What went well:', '- What to improve:', ''].join('\n')
+function standardTemplate(): string {
+  return [
+    '## Trade thesis', '',
+    '- Setup:', '- Entry trigger:', '- Invalidation:', '',
+    '## Execution review', '',
+    '- What went well:', '- What to improve:', '',
+  ].join('\n')
+}
 
 interface NoteProps extends CaptureProps { timezone: ChartTimezone }
 
@@ -72,11 +79,11 @@ function NoteActions({ disabled, onInsert, onReflect }: { disabled: boolean; onI
   const templates = useWorkspaceSettingsStore(s => s.journalTemplates)
   const [choice, setChoice] = useState('')
   const template = templates.find(item => item.id === choice)
-  const body = template ? template.body : standard
+  const body = template ? template.body : standardTemplate()
   return <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-4 py-2">
     <button type="button" onClick={onReflect} className="mr-auto inline-flex min-h-(--ui-button) items-center gap-1 text-ui-control font-medium text-active-bright hover:underline"><Plus size={16} />Add reflection</button>
     {templates.length > 0 && <select aria-label="Journal template" value={choice} disabled={disabled}
-      className="field-input max-w-40 font-sans disabled:opacity-60" onChange={event => setChoice(event.target.value)}>
+      className="field-input min-w-0 max-w-52 text-ellipsis font-sans disabled:opacity-60" onChange={event => setChoice(event.target.value)}>
       <option value="">Trade thesis</option>
       {templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
     </select>}
@@ -123,12 +130,12 @@ export function ReviewJournal({ trade, timezone, inspect }: NoteProps): ReactEle
           <button type="button" onClick={() => setPreview(true)} aria-pressed={preview} className={tab}>Preview</button>
         </div>
       </header>
-      <div className="h-32 min-h-32 grow px-4 py-2">
+      <div className="h-20 grow px-4 py-2">
         {preview ? <div className="h-full overflow-auto [overflow-wrap:anywhere]" tabIndex={0}>
           {note ? <MarkdownPreview markdown={note} onImageOpen={setImage} /> : <p className="text-ui-journal text-muted">Nothing to preview yet.</p>}
         </div> : <InlineMarkdownEditor value={note} onChange={change} onImageOpen={setImage} />}
       </div>
-      <div className="flex shrink-0 flex-wrap justify-between gap-x-2 px-4 py-2 text-ui-meta text-muted">
+      <div className="flex shrink-0 flex-wrap justify-between gap-x-2 px-4 pb-2 text-ui-meta text-muted">
         <span>Markdown supported · Paste images at the cursor</span>
         {doc && <span>Modified {formatChartTime(doc.updatedAt / 1000, timezone, !blind)}</span>}
       </div>

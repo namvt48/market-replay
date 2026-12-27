@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useUiStore } from '../store/ui-store'
 import { useEvalStore } from '../store/eval-store'
+import { appearance } from '../store/appearance'
 import { TopBar } from './TopBar'
 
 const replayMocks = vi.hoisted(() => ({ beginReplaySelection: vi.fn(), requestChartViewSymbol: vi.fn(), selectSymbol: vi.fn().mockResolvedValue(undefined) }))
@@ -45,6 +46,7 @@ vi.mock('./chart/LayoutMenu', () => ({ LayoutMenu: () => <button type="button">L
 
 describe('TopBar timeframe visibility', () => {
   beforeEach(() => {
+    appearance().update({ interfaceMode: 'standard' })
     replayMocks.beginReplaySelection.mockReset()
     replayMocks.requestChartViewSymbol.mockReset()
     replayMocks.selectSymbol.mockReset().mockResolvedValue(undefined)
@@ -81,24 +83,38 @@ describe('TopBar timeframe visibility', () => {
     expect(screen.getByRole('link', { name: 'Open analytics' })).toHaveAttribute('href', '/analytics')
   })
 
-  it('provides Live as a top-bar destination outside the sidebar', () => {
+  it('provides Live under More and returns focus on Escape', async () => {
+    const user = userEvent.setup()
     render(<TopBar />)
+    const more = screen.getByRole('button', { name: 'More' })
+    await user.click(more)
 
     const live = screen.getByRole('link', { name: 'Open live accounts' })
     expect(live).toHaveAttribute('href', '/live')
     expect(live).toHaveTextContent('Live')
+    await user.keyboard('{Escape}')
+    expect(more).toHaveFocus()
+    expect(screen.queryByRole('link', { name: 'Open live accounts' })).toBeNull()
   })
 
-  it('orders workspace tools, live execution, analytics, then utilities', () => {
+  it('keeps the three primary workspaces available without opening More', () => {
     render(<TopBar />)
-
     const controls = screen.getByLabelText('Workspace controls')
-    const live = screen.getByRole('link', { name: 'Open live accounts' })
-    const analytics = screen.getByRole('link', { name: 'Open analytics' })
-    const settings = screen.getByRole('button', { name: 'Workspace settings' })
-    expect(live.compareDocumentPosition(analytics) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-    expect(analytics.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-    expect(controls).toContainElement(live)
+    expect(controls.querySelectorAll('nav.desk-destinations > a')).toHaveLength(3)
+    expect(screen.getByRole('link', { name: 'Trade journal' })).toHaveAttribute('href', '/research?journal=1')
+    expect(screen.getByRole('button', { name: 'More' })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('switches all workspaces to the logo menu in Minimal', async () => {
+    appearance().update({ interfaceMode: 'minimal' })
+    render(<TopBar />)
+    expect(screen.queryByRole('link', { name: 'Trade journal' })).toBeNull()
+    const menu = screen.getByRole('button', { name: 'Workspaces' })
+    await userEvent.click(menu)
+    expect(screen.getByRole('link', { name: 'Trade journal' })).toHaveAttribute('href', '/research?journal=1')
+    expect(screen.getByRole('link', { name: 'Open analytics' })).toHaveAttribute('href', '/analytics')
+    await userEvent.keyboard('{Escape}')
+    expect(menu).toHaveFocus()
   })
 
   it('shows the active replay session name in the top bar', () => {

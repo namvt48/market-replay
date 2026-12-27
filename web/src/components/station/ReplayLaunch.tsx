@@ -1,3 +1,4 @@
+import { CircleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { fetchSessions } from '../../api/client'
 import { useChartWorkspace } from '../../chart-workspace/use-chart-workspace'
@@ -38,11 +39,14 @@ export function ReplayLaunch() {
       const next = replayEngine.getSnapshot()
       if (next.sessionId !== id) throw Error(next.error ?? 'Could not open replay.')
     }
-    void enter().catch(error => setMessage(String(error)))
+    void enter().catch(error => { if (!cancelled) setMessage(error instanceof Error ? error.message : String(error)) })
     return () => { cancelled = true }
   }, [query, ready])
-  if (message) return <div role="alert" className="fixed inset-x-4 top-24 z-50 mx-auto w-fit rounded-panel border border-line bg-surface-1 p-3 text-ui-body">
-    {message} <button className="secondary-button" onClick={() => setMessage('')}>Dismiss</button></div>
+  if (message) return <div role="alert" className="fixed inset-x-4 top-24 z-[80] mx-auto flex w-fit max-w-[min(38rem,90vw)] items-center gap-3 rounded-panel border border-line-strong bg-surface-1 p-3 text-ui-body shadow-overlay">
+    <CircleAlert size={18} aria-hidden className="shrink-0 text-caution-bright" />
+    <span className="min-w-0 wrap-anywhere">{message}</span>
+    <button type="button" className="secondary-button shrink-0" onClick={() => setMessage('')}>Dismiss</button>
+  </div>
   if (!creating) return null
   return <ReplaySessionDialog mode="new" timezone={state.timezone} onClose={() => setCreating(false)}
     onSubmit={async (name, ts) => { if (!ts) throw Error('Missing start time'); await createReplay(name, ts) }} />

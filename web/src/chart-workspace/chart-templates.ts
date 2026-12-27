@@ -12,12 +12,13 @@ const study = z.object({
   id: z.string().min(1), name: z.string(), scriptId: z.string().min(1), visible: z.boolean(),
   inputs: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), color])),
 })
+export const chartIndicatorsSchema = z.preprocess(withoutRetiredInstances, z.array(study))
 const schema = z.object({
   name: z.string().trim().min(1).max(64),
   timeframe: timeframeSchema,
   settings: chartPaneSettingsSchema,
   drawingStyles: stylesSchema,
-  indicators: z.preprocess(withoutRetiredInstances, z.array(study)),
+  indicators: chartIndicatorsSchema,
 })
 export type ChartTemplate = z.infer<typeof schema>
 const library = z.array(schema)

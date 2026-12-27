@@ -56,7 +56,10 @@ async function install(root: string, text: string, digest: string, header: Heade
     if (!e.isDirectory() || !/^[a-f0-9]{64}$/.test(e.name)) throw Error('Unexpected local pack directory entry')
     const h = await readJSON(join(dir,e.name,'meta.json'),128*1024)
     if (!validHeader(h)) throw Error('Invalid installed pack manifest')
-    if (h.symbol === header.symbol && h.kind === header.kind && h.until > header.from && header.until > h.from) throw Error('Overlapping local pack; remove the old installation explicitly before replacement')
+    const ids: readonly string[] = studies[header.kind]
+    if (h.symbol === header.symbol && h.until > header.from && header.until > h.from && studies[h.kind].some(id=>ids.includes(id))) {
+      throw Error('Overlapping local pack; remove the old installation explicitly before replacement')
+    }
   }
   const staging = await mkdtemp(join(root,'.staging-'))
   try {

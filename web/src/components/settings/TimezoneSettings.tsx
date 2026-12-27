@@ -23,7 +23,7 @@ export function TimezoneSettings({ value, onChange }: TimezoneSettingsProps) {
     <fieldset className="mt-5 border-b border-line pb-5">
       <legend className="mb-3 text-ui-control font-medium">Market presets</legend>
       <div className="grid gap-2 sm:grid-cols-2">
-        {PRESETS.map(({ id, city }) => <label key={id} className="flex min-h-(--ui-row) cursor-pointer items-center gap-3 rounded-control border border-line-strong px-3 py-2 hover:bg-surface-2 has-checked:border-active has-checked:bg-[var(--ui-selection)]">
+        {PRESETS.map(({ id, city }) => <label key={id} className="flex min-h-(--ui-row) cursor-pointer items-center gap-3 rounded-control border border-line-strong px-3 py-2 hover:bg-surface-2 has-checked:border-active-bright has-checked:bg-[var(--ui-selection)]">
           <input type="radio" name="market-clock" className="size-4 accent-active" checked={value.kind === 'preset' && value.id === id}
             onChange={() => onChange({ kind: 'preset', id })} />
           <strong className="w-8 text-ui-control font-semibold">{id}</strong>

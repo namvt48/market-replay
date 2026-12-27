@@ -46,6 +46,9 @@ import type { Bar1m, EngineTrade, FillEngineState, OrderSide, OrderType } from '
 import { getEvalState, isEvalActive, type EvalFillState } from '../store/eval-store'
 import { executionCostFor } from '../store/workspace-settings-store'
 import { BarSource } from './bar-source'
+import { PendingReads } from './pending-reads'
+import { warmIndicatorFlow } from './local-indicator-engine'
+import { closedMinute, supportsLocalFlow } from './truevision/feed-flow'
 import { aggregateRange } from './aggregate'
 import { isEvent, takeFrames } from '../research/timeline'
 import { REPLAY_STEP_TIMEFRAMES, parseTimeframe, timeframeSeconds, type ReplayStepTimeframe } from './timeframe'
@@ -98,6 +101,16 @@ export type { ReplayStepTimeframe } from './timeframe'
 
 function replayBaseTimeframe(symbol: SymbolMeta): Timeframe {
   return symbol.ranges['5s'] ? '5s' : '1m'
+}
+
+// Chừa hơn ngưỡng prefetch 2.000 mẫu, nhưng không chặn seek để tải trước 10.000 mẫu.
+function initialAhead(symbol: SymbolMeta): number {
+  return symbol.marketSource === 'unified' ? 2500 : SOURCE_PREFETCH_PAGE_BARS
+}
+
+function outsideHistory(symbol: SymbolMeta, timestamp: number): boolean {
+  const range = symbol.ranges[replayBaseTimeframe(symbol)]
+  return !range || timestamp < range.from || timestamp > range.to
 }
 
 // The minute dataset contains a whole minute, including trades a 5s replay
@@ -153,6 +166,8 @@ export interface ReplaySnapshot {
   evalFill: EvalFillState | null
   stats: TradeStats
   journal?: EngineTrade[]
+  /** Changes when a saved workspace replaces the journal, even for the same owner. */
+  journalRestoreCount?: number
   sessionEquityCents?: number
   frameMetrics: FrameMetrics
   lastBar: Bar1m | null
@@ -212,6 +227,7 @@ export class ReplayEngine {
   private peerPrefetchFailures = new Set<string>()
   private sourcePrefetchController: AbortController | null = null
   private sourcePrefetchPromise: Promise<void> | null = null
+  private failedPrefetchSource: BarSource | null = null
   private resumeAfterSourcePrefetch = false
   private seekController: AbortController | null = null
   private waitingForPeerData = false
@@ -239,6 +255,9 @@ export class ReplayEngine {
   private viewportCache = new BoundedBarCache()
   private viewportRequests = new Map<string, { demand: ViewportDemand; controller: AbortController }>()
   private readonly viewportClient: ViewportDataClient
+  private readonly cursorPages = new PendingReads<CursorChartHistory>()
+  private readonly peerPages = new PendingReads<BarSource>()
+  private readonly minuteOnlySymbols = new Set<string>()
   private persistTimer: ReturnType<typeof setTimeout> | null = null
   private drawingTimer: ReturnType<typeof setTimeout> | null = null
   private transientErrorTimer: ReturnType<typeof setTimeout> | null = null
@@ -251,6 +270,7 @@ export class ReplayEngine {
   private homeRestorePromise: Promise<void> | null = null
   private homeRestoreChecked = false
   private homeReady = false
+  private homePreview = false
   private homeRestoring = false
   private homeDestroyed = false
   private homeRecovery: SessionWorkspaceSnapshot | null = null
@@ -313,6 +333,7 @@ export class ReplayEngine {
   private orderDraft: OrderTicketDraft | null = null
   private drawingClipboard: SerializedDrawing | null = null
   private pendingTimeframeSwitches = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly requestedTimeframes = new Map<string, Timeframe>()
   private timeframeControllers = new Map<string, AbortController>()
   private createSessionOnSelection = false
   private sessionNameOnSelection: string | null = null
@@ -409,28 +430,30 @@ export class ReplayEngine {
     const initialTimestamp = saved.replayMode === 'active'
       ? saved.replayStartTs ?? saved.cursorTs
       : saved.cursorTs
+    this.homePreview = outsideHistory(symbol, initialTimestamp) || outsideHistory(symbol, saved.cursorTs)
     // Chỉ bỏ lần tải thứ hai khi các pane đã sẵn sàng tại đúng nến Home ban đầu.
-    const loadedAtBoot = this.bootstrapHome === saved && saved.replayMode === 'inactive'
-      && this.snapshot.symbol === symbol && this.snapshot.cursorTs === initialTimestamp
+    const loadedAtBoot = this.bootstrapHome === saved && this.snapshot.status === 'ready'
+      && this.snapshot.symbol === symbol && this.snapshot.cursorTs === saved.cursorTs
     this.bootstrapHome = undefined
-    if (!loadedAtBoot) await this.loadSymbol(symbol, initialTimestamp)
+    if (!loadedAtBoot) await this.loadSymbol(symbol, saved.cursorTs)
     if (this.homeDestroyed || this.currentSnapshotOwner() || isEvalActive()) {
       this.homeRestoring = false
       return
     }
-    if (saved.replayMode === 'active') {
-      this.beginReplaySelection({ createSession: false })
-      await this.selectReplayBar(initialTimestamp)
-      if (saved.cursorTs !== this.snapshot.cursorTs) await this.seek(saved.cursorTs)
-    }
-    if (this.homeDestroyed || this.currentSnapshotOwner() || isEvalActive()) {
-      this.homeRestoring = false
-      return
+    // Không phát lại thao tác chọn nến: nó làm tròn đến cuối phút và tải lại ngày bắt đầu.
+    this.homePreview ||= this.snapshot.cursorTs !== saved.cursorTs
+    if (!this.homePreview && saved.replayMode === 'active') {
+      this.setSnapshot({ replayMode: 'active', replayStartTs: initialTimestamp }, true)
+      this.views.setReplaySelection({ mode: 'active', timestamp: initialTimestamp })
     }
     this.activateChartView(saved.layout.activePaneId)
     this.setSnapshot({ playing: false }, true)
+    if (this.snapshot.status !== 'ready') return
     this.restoreWorkspaceRuntime(saved)
     await this.refreshIndicators()
+    if (this.homePreview) {
+      this.setSnapshot({ error: 'Saved Home time is outside the available bars. Preview only: Home autosave is off. Reopen with data covering the saved time.' }, true)
+    }
     this.homeReady = true
     this.homeRestoring = false
     this.emitSnapshot(true)
@@ -461,7 +484,7 @@ export class ReplayEngine {
   }
 
   private scheduleHomeSave(): void {
-    if (!this.homeReady || this.homeRestoring || this.homeDestroyed || this.homeSaveTimer !== null
+    if (!this.homeReady || this.homePreview || this.homeRestoring || this.homeDestroyed || this.homeSaveTimer !== null
       || this.currentSnapshotOwner() || isEvalActive() || this.snapshot.status !== 'ready'
       || this.snapshot.replayMode === 'selecting') return
     this.homeSaveTimer = setTimeout(() => {
@@ -476,7 +499,7 @@ export class ReplayEngine {
       clearTimeout(this.homeSaveTimer)
       this.homeSaveTimer = null
     }
-    if (!this.homeReady || this.homeRestoring || this.currentSnapshotOwner() || isEvalActive()
+    if (!this.homeReady || this.homePreview || this.homeRestoring || this.currentSnapshotOwner() || isEvalActive()
       || this.snapshot.status !== 'ready' || this.snapshot.replayMode === 'selecting') return
     this.saveWorkspaceRecoveryPoint({ kind: 'home', id: 'home' }, 'home-autosave', undefined, forceRemote)
   }
@@ -544,7 +567,8 @@ export class ReplayEngine {
       if (!isCurrentView()) return
       const loadedAt = this.snapshot.cursorTs
       const raw = this.rawHistory()
-      const displayBars = await this.loadInitialDisplayHistory(view.id, view.timeframe, symbol, raw)
+      const displayBars = !symbolCode || symbolCode === symbol.symbol
+        ? await this.loadInitialDisplayHistory(view.id, view.timeframe, symbol, raw) : undefined
       if (!isCurrentView() || this.snapshot.symbol !== symbol || view.symbol() !== symbol) return
       const unchanged = this.snapshot.cursorTs === loadedAt
       view.rebuild(unchanged ? raw : this.rawHistory(), symbol, false, this.snapshot.cursorTs >= loadedAt ? displayBars : undefined)
@@ -558,8 +582,8 @@ export class ReplayEngine {
     }
     if (!isCurrentView()) return
     if (symbolCode && view.symbol()?.symbol !== symbolCode) await this.setChartViewSymbol(id, symbolCode)
+    else if (!this.indicatorResultCursors.has(view.id)) await this.refreshIndicatorView(view)
     if (!isCurrentView()) return
-    await this.refreshIndicatorView(view)
     this.applyWorkspaceRestoreToView(view)
     await this.restoreHomeWorkspace()
   }
@@ -589,7 +613,7 @@ export class ReplayEngine {
     const symbol = view.symbol() ?? this.snapshot.symbol
     const fill = symbol ? this.ensureSymbolFill(symbol) : null
     const source = symbol ? this.sourceForSymbol(symbol.symbol) : null
-    const lastBar = source ? this.barAtCursor(source) : null
+    const lastBar = source && symbol ? this.barAtCursor(source, symbol.symbol) : null
     view.adapter.setCursorMode(this.snapshot.cursorMode)
     const indicators = this.indicatorsForView(view.id)
     this.setSnapshot({ activeViewId: view.id, indicators, activeSymbol: symbol, timeframe: view.timeframe, fill, evalFill: isEvalActive() ? this.aggregateEvaluationFill() : null, lastBar, stats: fill ? journalStats(fill.trades) : EMPTY_STATS, selectedDrawing: null, drawingInspectorOpen: false, activeDrawingTool: null, areaZoomSelecting: areaZoom.selecting, areaZoomed: areaZoom.zoomed }, true)
@@ -620,7 +644,7 @@ export class ReplayEngine {
         // Do not paint a handful of local buckets while the new session loads.
         void this.replaceSessionHistory(view, symbol, cursor)
       } else {
-        view.rebuild(this.rawHistoryFromSource(source, cursor), symbol)
+        view.rebuild(this.rawHistoryFromSource(source, cursor, symbol), symbol)
         view.syncEconomicEventMarkers(this.economicEventMarkers)
       }
     }
@@ -649,7 +673,15 @@ export class ReplayEngine {
     if (!Number.isFinite(time.from) || !Number.isFinite(time.to) || time.to <= time.from) return
     this.views.syncViewport(source.id, { time })
   }
-  resetChartView(id: string): void { this.views.resetView(id) }
+  resetChartView(id: string): void {
+    const pending = this.viewportRequests.get(id)
+    if (pending) {
+      pending.controller.abort()
+      this.viewportRequests.delete(id)
+      if (!this.viewportRequests.size) this.setSnapshot({ eagerState: 'ready' }, true)
+    }
+    this.views.resetView(id)
+  }
 
   setEconomicEventMarkers(markers: EconomicEventMarker[]): void {
     this.economicEventMarkers = markers
@@ -669,8 +701,8 @@ export class ReplayEngine {
   }
 
   private hasAnyVisibleIndicator(): boolean {
-    for (const view of this.views.all()) {
-      if (this.visibleIndicatorsForView(view.id).length > 0) return true
+    for (const [id, list] of this.viewIndicators) {
+      if (this.views.get(id) && list.some(study => study.visible)) return true
     }
     return false
   }
@@ -1007,7 +1039,23 @@ export class ReplayEngine {
     return [...groups.values()]
   }
 
+  private warmCursorFlow(cursorTs: number): void {
+    const minute = closedMinute(this.snapshot.symbol?.ranges['5s'] ? cursorTs : cursorTs + 55)
+    const seen = new Set<string>()
+    for (const view of this.views.all()) {
+      const meta = view.symbol()
+      if (!meta?.localFootprint || meta.marketSource !== 'unified' || seen.has(meta.symbol)) continue
+      const range = meta.ranges['1m']
+      if (!range || minute < range.from || minute > range.to) continue
+      if (!this.indicatorsForView(view.id).some(s => s.visible && s.inputs.useFootprint !== false &&
+        supportsLocalFlow(s.scriptId, meta.symbol, view.timeframe))) continue
+      seen.add(meta.symbol)
+      warmIndicatorFlow(meta.symbol, meta.tickSize, minute)
+    }
+  }
+
   private async refreshIndicators(): Promise<void> {
+    this.clearIndicatorRefresh()
     await Promise.all(this.indicatorRefreshGroups().map((views) => this.refreshIndicatorGroup(views)))
   }
 
@@ -1042,8 +1090,10 @@ export class ReplayEngine {
     // Stage only a target the raw-feed barrier can actually reach.
     let end = Math.min(this.cursorIndex + steps, source.count - 1)
     for (const [code, peer] of this.peerSources) {
-      if (code !== this.snapshot.symbol?.symbol && peer.lastTs < source.frame.ts[end]) {
-        end = Math.min(end, source.findIndex(peer.lastTs))
+      if (code !== this.snapshot.symbol?.symbol && peer.lastTs < this.feedThrough(code, source.frame.ts[end])) {
+        // M1 tiếp theo (lastTs + 60) chỉ đến hạn ở giây :55 của phút đó.
+        const covered = this.snapshot.symbol?.ranges['5s'] && this.minuteOnlySymbols.has(code) ? peer.lastTs + 60 + 55 - 1 : peer.lastTs
+        end = Math.min(end, source.findIndex(covered))
       }
     }
     if (end <= this.cursorIndex) { this.advance(1); this.applyCommittedPause(); return }
@@ -1055,7 +1105,6 @@ export class ReplayEngine {
 
   private async preparePlaybackFrame(controller: AbortController, steps: number, at: number): Promise<void> {
     const start = this.snapshot.cursorTs
-    const source = this.source
     const members = this.views.all().map(view => ({ view, symbol: view.symbol(), timeframe: view.timeframe }))
     const { signal } = controller
     const pending = new Set<string>()
@@ -1102,7 +1151,8 @@ export class ReplayEngine {
         return { symbol, timeframe, perViewResults }
       }))
       if (signal.aborted || !this.snapshot.playing || this.snapshot.status !== 'ready') return
-      if (this.snapshot.cursorTs !== start || this.source !== source || this.views.size() !== members.length ||
+      // Prefetch có thể thay BarSource và bỏ phần đầu nhưng không đổi đích đã tính.
+      if (this.snapshot.cursorTs !== start || this.source?.frame.ts[this.cursorIndex + steps] !== at || this.views.size() !== members.length ||
         members.some(({ view, symbol, timeframe }) => this.views.get(view.id) !== view ||
           view.symbol() !== symbol || view.timeframe !== timeframe)) return
       // One JavaScript turn: no paint between the raw/fill batch and its studies.
@@ -1135,7 +1185,7 @@ export class ReplayEngine {
 
   // Playback stages its own results before committing each target.
   private scheduleIndicatorRefresh(delay = 1_000): void {
-    if (this.snapshot.playing || this.snapshot.indicators.every((indicator) => !indicator.visible)) {
+    if (this.snapshot.playing || !this.hasAnyVisibleIndicator()) {
       this.clearIndicatorRefresh()
       return
     }
@@ -1151,15 +1201,13 @@ export class ReplayEngine {
   }
 
   private scheduleSecondsPaneRefresh(immediate = false): void {
-    const panes = this.secondsPaneViews()
-    if (panes.length === 0) {
-      if (this.secondsPaneRefreshTimer) {
-        clearInterval(this.secondsPaneRefreshTimer)
-        this.secondsPaneRefreshTimer = null
-      }
-      return
+    const needed = this.secondsPaneViews().length > 0
+    if ((!this.snapshot.playing || !needed) && this.secondsPaneRefreshTimer) {
+      clearInterval(this.secondsPaneRefreshTimer)
+      this.secondsPaneRefreshTimer = null
     }
-    if (!this.secondsPaneRefreshTimer) {
+    if (!needed) return
+    if (this.snapshot.playing && !this.secondsPaneRefreshTimer) {
       this.secondsPaneRefreshTimer = setInterval(() => void this.refreshSecondsPanes(), 1_000)
     }
     if (immediate) void this.refreshSecondsPanes()
@@ -1172,26 +1220,17 @@ export class ReplayEngine {
       const symbol = view.symbol()
       const { timeframe } = view
       const marketSession = this.marketSession
-      if (!symbol) return
+      if (!symbol || this.timeframeControllers.has(view.id)) return
+      const controller = new AbortController()
+      this.timeframeControllers.set(view.id, controller)
       try {
-        const page = await this.viewportClient.load({
-          symbol: symbol.symbol,
-          visibleTimeframe: view.timeframe,
-          direction: 'before',
-          anchorTs: cursorTs,
-          pageBars: this.pageSize(view.id),
-          maxTs: cursorTs,
-          tickSize: symbol.tickSize,
-          marketSession: this.marketSession,
-        }, new AbortController().signal)
-        if (this.views.get(view.id) !== view || view.symbol() !== symbol || view.timeframe !== timeframe || this.snapshot.cursorTs !== cursorTs || this.marketSession !== marketSession) return
-        const displayBars = page.bars.filter((bar) => bar.time <= cursorTs)
-        // Empty means "no fresher data yet" (or a transient miss) — keep
-        // whatever the pane is already showing rather than blank it.
-        if (displayBars.length > 0) view.rebuild([], symbol, true, { bars: displayBars, throughTs: cursorTs })
-      } catch {
-        // Best-effort background refresh — leave the pane's current (if
-        // slightly stale) bars alone rather than surface a transient error.
+        const page = await this.fetchCursorHistory(timeframe, symbol, cursorTs, controller.signal, this.pageSize(view.id))
+        if (controller.signal.aborted || this.views.get(view.id) !== view || view.symbol() !== symbol || view.timeframe !== timeframe || this.snapshot.cursorTs !== cursorTs || this.marketSession !== marketSession) return
+        if (page.bars.length) view.rebuild([], symbol, true, page)
+      } catch (error) {
+        if (!controller.signal.aborted) this.setSnapshot({ error: error instanceof Error ? error.message : 'Could not refresh seconds chart' }, true)
+      } finally {
+        if (this.timeframeControllers.get(view.id) === controller) this.timeframeControllers.delete(view.id)
       }
     }))
   }
@@ -1208,9 +1247,11 @@ export class ReplayEngine {
       await Promise.all(sessions.filter((session) => session.status === 'active').map((session) => patchSession(session.id, { status: 'paused' }).catch(() => undefined)))
       if (symbols.length === 0) throw new Error('No symbols are available in the local data registry')
       if (this.homeDestroyed) return
+      this.minuteOnlySymbols.clear()
+      for (const meta of symbols) if (!meta.ranges['5s']) this.minuteOnlySymbols.add(meta.symbol)
       const evaluation = getEvalState()
       if (evaluation.phase !== 'running' && !this.currentSnapshotOwner()) this.bootstrapHome = home
-      const saved = this.bootstrapHome?.replayMode === 'inactive' ? this.bootstrapHome : null
+      const saved = this.bootstrapHome
       const restored = saved && symbols.find((item) => item.symbol === saved.symbol)
       const symbol = restored ?? symbols.find((item) => item.symbol === 'NQ') ?? symbols[0]
       const start = evaluation.phase === 'running'
@@ -1250,6 +1291,7 @@ export class ReplayEngine {
     for (const view of this.views.all()) publishIndicatorReadouts(view.id, [])
     this.pendingTimeframeSwitches.forEach((timer) => clearTimeout(timer))
     this.pendingTimeframeSwitches.clear()
+    this.requestedTimeframes.clear()
     this.timeframeControllers.forEach((controller) => controller.abort())
     this.timeframeControllers.clear()
     this.peerSources.clear()
@@ -1291,6 +1333,7 @@ export class ReplayEngine {
     if (!symbol) return
     const controller = new AbortController()
     this.timeframeControllers.set(id, controller)
+    this.requestedTimeframes.set(id, timeframe)
     const cursorTs = this.snapshot.cursorTs
     let page: CursorChartHistory | undefined
     try {
@@ -1304,14 +1347,17 @@ export class ReplayEngine {
     } finally {
       if (this.timeframeControllers.get(id) === controller) this.timeframeControllers.delete(id)
     }
+    this.requestedTimeframes.delete(id)
     const source = this.peerSources.get(symbol.symbol)
     const raw = this.snapshot.symbol?.symbol === symbol.symbol && this.source
-      ? this.rawHistory(timeframe) : source ? this.rawHistoryFromSource(source, cursorTs) : []
+      ? this.rawHistory(timeframe) : source ? this.rawHistoryFromSource(source, cursorTs, symbol) : []
     await view.changeTimeframe(timeframe, symbol, raw, page)
     view.syncEconomicEventMarkers(this.economicEventMarkers)
     this.syncChartTradingState(true)
     if (!this.reloadDrawingDocumentForView(symbol.symbol, view.id) && this.snapshot.symbol?.symbol === symbol.symbol) await this.reconcileDrawings(view.id)
     await this.refreshIndicatorView(view)
+    // React đã commit layout trước khi trang dữ liệu cuối cùng sẵn sàng.
+    if (this.homeRestoring) await this.restoreHomeWorkspace()
   }
 
   async setChartViewSymbol(id: string, symbolCode: string): Promise<void> {
@@ -1330,13 +1376,13 @@ export class ReplayEngine {
         this.fetchCursorHistory(view.timeframe, symbol, this.snapshot.cursorTs, controller.signal, this.pageSize(id)),
         isReplaySymbol
           ? Promise.resolve<BarSource | null>(null)
-          : fetchBarsAt(symbol.symbol, replayBaseTimeframe(symbol), this.snapshot.cursorTs, 3000, 10000, controller.signal).then((frame) => new BarSource(frame)),
+          : this.peerSourceAt(symbol, this.snapshot.cursorTs, controller.signal),
       ])
       if (controller.signal.aborted || this.timeframeControllers.get(id) !== controller) return
       if (peerSource) this.peerSources.set(symbol.symbol, peerSource)
       const raw = isReplaySymbol && this.source
         ? this.rawHistory()
-        : peerSource ? this.rawHistoryFromSource(peerSource, this.snapshot.cursorTs) : []
+        : peerSource ? this.rawHistoryFromSource(peerSource, this.snapshot.cursorTs, symbol) : []
       view.changeSymbol(symbol, raw, page)
       view.setReplaySelection(this.currentReplaySelectionState())
       view.syncEconomicEventMarkers(this.economicEventMarkers)
@@ -1346,6 +1392,7 @@ export class ReplayEngine {
       if (!this.reloadDrawingDocumentForView(symbol.symbol, id)) await this.reconcileDrawings(id)
       await this.refreshIndicatorView(view)
       this.pruneInactiveSymbolCaches()
+      if (this.homeRestoring) await this.restoreHomeWorkspace()
     } catch (error) {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return
       this.setSnapshot({ error: error instanceof Error ? error.message : `Could not load ${symbolCode} for this chart` }, true)
@@ -1368,6 +1415,7 @@ export class ReplayEngine {
       this.pendingTimeframeSwitches.delete(id)
       void this.setChartViewTimeframe(id, timeframe)
     }, TIMEFRAME_SWITCH_SETTLE_MS)
+    this.requestedTimeframes.set(id, timeframe)
     this.pendingTimeframeSwitches.set(id, timer)
   }
 
@@ -1386,6 +1434,8 @@ export class ReplayEngine {
     this.lastFrameAt = Math.round(performance.now() * 1000)
     this.firstPlaybackFrame = true
     this.setSnapshot({ playing: true }, true)
+    void this.prefetchSource()
+    this.prefetchPeerSources(this.snapshot.cursorTs)
     cancelAnimationFrame(this.animationFrame)
     this.animationFrame = requestAnimationFrame(this.frame)
   }
@@ -1657,14 +1707,7 @@ export class ReplayEngine {
       this.setSnapshot({ error: 'Use Step back to rewind recorded trades, or inspect the trade in Review.' }, true)
       return
     }
-    this.seekController?.abort()
-    const controller = new AbortController()
-    this.seekController = controller
-    this.abortViewportLoads()
-    this.abortSourcePrefetch()
-    this.abortPeerPrefetches()
-    this.clearIndicatorRefresh()
-    for (const run of this.indicatorControllers.values()) run.abort()
+    const controller = this.beginCursorLoad()
     const evaluation = getEvalState()
     if (evaluation.phase === 'running') evaluation.prepareFillRebase()
     const minimum = evaluation.phase === 'running' ? (evaluation.startTs ?? 0) : 0
@@ -1673,7 +1716,7 @@ export class ReplayEngine {
     this.setSnapshot({ status: 'seeking' }, true)
     try {
       if (!this.source || targetTimestamp < this.source.firstTs || targetTimestamp > this.source.lastTs) {
-        const frame = await fetchBarsAt(symbol.symbol, replayBaseTimeframe(symbol), targetTimestamp, 3000, 10000, controller.signal)
+        const frame = await fetchBarsAt(symbol.symbol, replayBaseTimeframe(symbol), targetTimestamp, 3000, initialAhead(symbol), controller.signal)
         if (controller.signal.aborted) return
         this.source = new BarSource(frame)
       }
@@ -1688,14 +1731,21 @@ export class ReplayEngine {
       if (preserve) {
         this.fillSnapshots.clear()
         const ts = this.source.at(this.cursorIndex)?.ts ?? targetTimestamp
-        for (const [code, state] of this.symbolFills) this.symbolFills.set(code, { ...state, lastTs: ts, previousRangeTicks: undefined })
+        for (const [code, state] of this.symbolFills) {
+          this.symbolFills.set(code, { ...state, lastTs: this.feedThrough(code, ts), previousRangeTicks: undefined })
+        }
       } else {
         this.resetFillEngine()
       }
       this.recenterViewportCache()
       if (this.rebuildChart()) this.saveActiveCheckpoint()
       const cursorTs = this.source.at(this.cursorIndex)?.ts ?? targetTimestamp
-      await this.refreshPeerViewsAtCursor(cursorTs, controller.signal)
+      const targets = this.views.all().filter(view => view.symbol()?.symbol === symbol.symbol)
+      this.warmCursorFlow(cursorTs)
+      await Promise.all([
+        this.restoreDisplayHistory(targets, cursorTs, false),
+        this.refreshPeerViewsAtCursor(cursorTs, controller.signal),
+      ])
       if (controller.signal.aborted) return
       this.setSnapshot({ status: 'ready', cursorTs }, true)
       for (const view of this.views.all()) {
@@ -1709,13 +1759,10 @@ export class ReplayEngine {
       }
       const activeView = this.views.active()
       if (activeView) this.activateChartView(activeView.id)
-      await this.reconcileDrawings(undefined, controller.signal)
-      if (controller.signal.aborted) return
-      // Indicator output follows the cursor; refreshing in the background
-      // (debounced, and preemptive on the next user action) keeps a seek from
-      // blocking on script execution.
+      // Không chặn study theo độ trễ của luồng drawings độc lập.
       this.scheduleIndicatorRefresh(0)
       this.scheduleSecondsPaneRefresh(true)
+      await this.reconcileDrawings(undefined, controller.signal)
     } catch (error) {
       if (controller.signal.aborted) return
       this.setSnapshot({ status: 'error', error: error instanceof Error ? error.message : 'Seek failed' }, true)
@@ -1728,7 +1775,7 @@ export class ReplayEngine {
     const symbol = this.tradingSymbol()
     if (!symbol || !this.canTrade()) return
     const source = this.sourceForSymbol(symbol.symbol)
-    const lastBar = source ? this.barAtCursor(source) : this.snapshot.lastBar
+    const lastBar = source ? this.barAtCursor(source, symbol.symbol) : this.snapshot.lastBar
     if (!lastBar) {
       this.setSnapshot({ error: 'No replay bar is available for the market ticket' }, true)
       return
@@ -1921,7 +1968,7 @@ export class ReplayEngine {
   placePendingAtLast(side: OrderSide, type: Exclude<OrderType, 'market'>): void {
     const symbol = this.tradingSymbol()
     const source = symbol ? this.sourceForSymbol(symbol.symbol) : null
-    const lastBar = source ? this.barAtCursor(source) : this.snapshot.lastBar
+    const lastBar = source && symbol ? this.barAtCursor(source, symbol.symbol) : this.snapshot.lastBar
     if (!symbol || !lastBar) return
     this.placePending(side, type, lastBar.closeTicks * symbol.tickSize)
   }
@@ -1958,7 +2005,6 @@ export class ReplayEngine {
       recoveryPoint = { ...recoveryPoint, fills: {}, cursorTs: session.cursorTs }
     }
     if (recoveryPoint && session.config?.bySymbol && recoveryPoint.cursorTs !== session.cursorTs && (recoveryPoint.cursorTs < session.cursorTs || recoveryPoint.reason !== 'trade-close')) recoveryPoint = null
-    if (recoveryPoint) this.prepareWorkspaceRestore(recoveryPoint)
     const recoveredPane = recoveryPoint?.layout.panes[recoveryPoint.layout.activePaneId]
       ?? (recoveryPoint ? Object.values(recoveryPoint.layout.panes)[0] : undefined)
     // session.symbol/recoveryPoint.symbol are legacy clock anchors, not data
@@ -1976,7 +2022,6 @@ export class ReplayEngine {
       this.setSnapshot({ error: 'This session could not be activated because its trade history is unavailable.' }, true)
       return
     }
-    this.retainedSessionTrades = []
     if (recoveryPoint) recoveryPoint = recoverJournal(recoveryPoint, trades)
     // Never replace a more complete server journal with an older local layout.
     if (recoveryPoint && trades.length && Object.keys(recoveryPoint.fills).length) {
@@ -1984,6 +2029,12 @@ export class ReplayEngine {
       if (trades.some(t => !ids.has(t.id))) recoveryPoint = null
     }
     const checkpoint = recoveryPoint?.cursorTs ?? (session.cursorTs || session.startTs)
+    if (outsideHistory(symbol, checkpoint)) {
+      this.setSnapshot({ error: 'Session cursor is outside the available history. Reopen with data covering this session.' }, true)
+      return
+    }
+    this.retainedSessionTrades = []
+    if (recoveryPoint) this.prepareWorkspaceRestore(recoveryPoint)
     const useSavedRuntime = recoveryPoint && Object.keys(recoveryPoint.fills).length > 0
     const hasRecoveryTrades = recoveryPoint ? Object.values(recoveryPoint.fills).some((fill) => fill.trades.length > 0) : false
     const resolution = !challengeRoute && trades.length === 0 && !hasRecoveryTrades
@@ -2070,13 +2121,17 @@ export class ReplayEngine {
     const evaluation = getEvalState()
     if (evaluation.phase !== 'running' || evaluation.startTs === null) return
     const recoveryPoint = evaluation.accountId ? await this.resolveWorkspaceRecoveryPoint({ kind: 'eval', id: evaluation.accountId }) : null
-    if (recoveryPoint) this.prepareWorkspaceRestore(recoveryPoint)
     const recoveredPane = recoveryPoint?.layout.panes[recoveryPoint.layout.activePaneId]
       ?? (recoveryPoint ? Object.values(recoveryPoint.layout.panes)[0] : undefined)
     const recoveredSymbol = recoveredPane ? this.snapshot.symbols.find((item) => item.symbol === recoveredPane.symbol) : null
     const symbol = recoveredSymbol ?? this.views.active()?.symbol() ?? this.snapshot.symbol ?? this.snapshot.symbols.find((item) => item.symbol === 'NQ') ?? this.snapshot.symbols[0]
     if (!symbol) return
     const checkpoint = recoveryPoint?.cursorTs ?? evaluation.lastCursorTs ?? evaluation.startTs
+    if (outsideHistory(symbol, checkpoint)) {
+      this.setSnapshot({ error: 'Evaluation cursor is outside the available history. Reopen with data covering this evaluation.' }, true)
+      return
+    }
+    if (recoveryPoint) this.prepareWorkspaceRestore(recoveryPoint)
     const recoveredTrades = recoveryPoint ? Object.values(recoveryPoint.fills).flatMap((fill) => fill.trades) : []
     const latestTradeTs = recoveredTrades.reduce<number | null>((latest, trade) => latest === null || trade.exitTs > latest ? trade.exitTs : latest, null)
       ?? evaluation.trades.reduce<number | null>((latest, trade) => latest === null || trade.exitTime > latest ? trade.exitTime : latest, null)
@@ -2091,6 +2146,7 @@ export class ReplayEngine {
     if (recoveryPoint) {
       this.prepareWorkspaceRestore(recoveryPoint)
       this.restoreWorkspaceRuntime(recoveryPoint)
+      await this.refreshIndicators()
     }
     this.emitSnapshot(true)
     this.views.setReplaySelection({ mode: 'active', timestamp: evaluation.startTs })
@@ -2145,19 +2201,46 @@ export class ReplayEngine {
     if (!range) return { timestamp, calendarAvailable: false }
     const bounded = Math.max(range.from, Math.min(timestamp, range.to))
     try {
-      const calendar = await fetchCalendar(symbol.symbol, baseTimeframe, range.from, range.to)
-      return { timestamp: nearestDataTimestamp(calendar, bounded, direction) ?? bounded, calendarAvailable: true }
+      // Chỉ mở rộng qua khoảng nghỉ dài khi trang gần cursor chưa đủ để chọn phiên.
+      for (let radius = 7 * 86400; ; radius *= 2) {
+        const from = Math.max(range.from, bounded - radius)
+        const to = Math.min(range.to, bounded + radius)
+        const calendar = await fetchCalendar(symbol.symbol, baseTimeframe, from, to)
+        const nearest = nearestDataTimestamp(calendar, bounded, direction)
+        if (nearest !== null && (direction === 'nearest' ? Math.abs(nearest - bounded) <= radius : nearest >= bounded)) {
+          return { timestamp: nearest, calendarAvailable: true }
+        }
+        if (from === range.from && to === range.to) return { timestamp: nearest ?? bounded, calendarAvailable: true }
+      }
     } catch {
       return { timestamp: bounded, calendarAvailable: false }
     }
   }
 
-  private async loadSymbol(symbol: SymbolMeta, requestedStart?: number): Promise<void> {
-    if (this.views.size() === 0) return
+  private beginCursorLoad(): AbortController {
+    // Hủy trang ở cursor cũ, không hủy lựa chọn khung thời gian của người dùng.
+    for (const [id, timeframe] of this.requestedTimeframes) {
+      this.cancelPendingTimeframeSwitch(id)
+      const view = this.views.get(id)
+      if (!view) continue
+      view.prepareTimeframe(timeframe)
+      this.clearIndicatorResults(view, true)
+    }
     this.seekController?.abort()
     this.abortSourcePrefetch()
     this.abortPeerPrefetches()
     this.abortViewportLoads()
+    this.clearIndicatorRefresh()
+    for (const run of this.indicatorControllers.values()) run.abort()
+    for (const run of this.timeframeControllers.values()) run.abort()
+    this.timeframeControllers.clear()
+    this.seekController = new AbortController()
+    return this.seekController
+  }
+
+  private async loadSymbol(symbol: SymbolMeta, requestedStart?: number): Promise<void> {
+    if (this.views.size() === 0) return
+    const controller = this.beginCursorLoad()
     this.views.setReplaySelection({ mode: 'inactive' })
     this.setSnapshot({ status: 'loading', error: null, eagerState: 'idle', sessionId: null, sessionName: null, sessionStatus: null, replayMode: 'inactive', replayStartTs: null }, true)
     try {
@@ -2166,7 +2249,8 @@ export class ReplayEngine {
       if (!range) throw new Error(`${symbol.symbol} has no ${baseTimeframe} data range`)
       const fallbackStart = Math.max(range.from, range.to - 5 * 86400)
       const start = Math.min(range.to, Math.max(range.from, requestedStart ?? fallbackStart))
-      const frame = await fetchBarsAt(symbol.symbol, baseTimeframe, start, 3000, 10000)
+      const frame = await fetchBarsAt(symbol.symbol, baseTimeframe, start, 3000, initialAhead(symbol), controller.signal)
+      if (controller.signal.aborted) return
       this.source = new BarSource(frame)
       this.cursorIndex = this.source.findIndex(start)
       this.startIndex = this.cursorIndex
@@ -2184,13 +2268,17 @@ export class ReplayEngine {
         if (!view.isInitialized()) await view.initialize(symbol)
         else if (view.symbol()?.symbol !== symbol.symbol) view.changeSymbol(symbol, [], undefined, true)
       }))
+      if (controller.signal.aborted) return
       const cursorTs = this.source.at(this.cursorIndex)?.ts ?? start
+      this.warmCursorFlow(cursorTs)
       const raw = this.rawHistory()
-      await Promise.all(targetViews.map(async (view) => {
-        const displayBars = await this.loadInitialDisplayHistory(view.id, view.timeframe, symbol, raw, cursorTs)
+      await Promise.all([this.refreshPeerViewsAtCursor(cursorTs, controller.signal), ...targetViews.map(async (view) => {
+        const { timeframe } = view
+        const displayBars = await this.loadInitialDisplayHistory(view.id, timeframe, symbol, raw, cursorTs)
+        if (controller.signal.aborted || this.views.get(view.id) !== view || view.timeframe !== timeframe || view.symbol() !== symbol) return
         view.rebuild(raw, symbol, false, displayBars)
-      }))
-      await this.refreshPeerViewsAtCursor(cursorTs)
+      })])
+      if (controller.signal.aborted) return
       this.snapshot = { ...this.snapshot, cursorTs }
       const evaluation = getEvalState()
       for (const view of this.views.all()) {
@@ -2202,21 +2290,21 @@ export class ReplayEngine {
       this.snapshot = { ...this.snapshot, fill: activeFill, evalFill: evaluation.phase === 'running' ? this.aggregateEvaluationFill() : null }
       const last = this.source.at(this.cursorIndex)
       const activeSource = activeSymbol ? this.sourceForSymbol(activeSymbol.symbol) : null
-      const activeLast = activeSource && activeSource.count > 0 && cursorTs >= activeSource.firstTs
-        ? activeSource.at(activeSource.findIndex(cursorTs)) ?? null
-        : null
-      this.snapshot = { ...this.snapshot, cursorTs, lastBar: activeLast ?? last }
+      const activeLast = activeSource && activeSymbol ? this.barAtCursor(activeSource, activeSymbol.symbol, cursorTs) : last
+      this.snapshot = { ...this.snapshot, cursorTs, lastBar: activeLast }
       this.syncChartTradingState(true)
       const evaluationActive = evaluation.phase === 'running'
       const replayMode: ReplayMode = evaluationActive ? 'active' : 'inactive'
       const replayStartTs = evaluationActive ? evaluation.startTs : null
       this.setSnapshot({ status: 'ready', cursorTs, sessionId: null, sessionName: null, sessionStatus: null, timeframe: this.views.active()?.timeframe ?? this.snapshot.timeframe, replayMode, replayStartTs }, true)
       this.views.setReplaySelection(replayMode === 'active' && replayStartTs !== null ? { mode: 'active', timestamp: replayStartTs } : { mode: 'inactive' })
-      await this.reconcileDrawings()
-      await this.refreshIndicators()
-      this.setSnapshot({ eagerState: 'ready' }, true)
+      await Promise.all([this.reconcileDrawings(undefined, controller.signal), this.refreshIndicators()])
+      if (!controller.signal.aborted) this.setSnapshot({ eagerState: 'ready' }, true)
     } catch (error) {
+      if (controller.signal.aborted) return
       this.setSnapshot({ status: 'error', error: error instanceof Error ? error.message : `Could not load ${symbol.symbol}` }, true)
+    } finally {
+      if (this.seekController === controller) this.seekController = null
     }
   }
 
@@ -2277,9 +2365,17 @@ export class ReplayEngine {
     pruneSymbolCache(this.drawingDocuments, retainedSymbols)
   }
 
-  private barAtCursor(source: BarSource): Bar1m | null {
-    if (source.count === 0 || this.snapshot.cursorTs < source.firstTs) return null
-    return source.at(source.findIndex(this.snapshot.cursorTs)) ?? null
+  // Nến M1 của mã phụ chỉ được phép xuất hiện sau mẫu :55 của clock 5s.
+  // Cùng một mốc cho chart, báo giá, khớp lệnh và hàng rào đồng bộ.
+  private feedThrough(code: string, cursorTs: number): number {
+    if (!this.snapshot.symbol?.ranges['5s'] || !this.minuteOnlySymbols.has(code)) return cursorTs
+    return Math.floor((cursorTs + 5) / 60) * 60 - 60
+  }
+
+  private barAtCursor(source: BarSource, code: string, cursorTs = this.snapshot.cursorTs): Bar1m | null {
+    const through = this.feedThrough(code, cursorTs)
+    if (source.count === 0 || through < source.firstTs) return null
+    return source.at(source.findIndex(through)) ?? null
   }
 
   private createSymbolFill(symbol: SymbolMeta, current: Bar1m | null, inherited?: FillEngineState): FillEngineState {
@@ -2304,7 +2400,7 @@ export class ReplayEngine {
     if (existing) return existing
     const source = this.sourceForSymbol(symbol.symbol)
     if (!source) return null
-    const fill = this.createSymbolFill(symbol, this.barAtCursor(source), this.symbolFills.values().next().value)
+    const fill = this.createSymbolFill(symbol, this.barAtCursor(source, symbol.symbol), this.symbolFills.values().next().value)
     this.symbolFills.set(symbol.symbol, fill)
     return fill
   }
@@ -2469,10 +2565,12 @@ export class ReplayEngine {
     // Restoring the layout loads symbols and seeks, which reconciles server
     // drawings. Install the captured canonical document after that final seek.
     this.restoreDrawingDocuments(recoveryPoint)
-    if (recoveryPoint.owner.kind !== 'eval' && recoveryPoint.rewindFromTs !== undefined) {
-      this.rewindFromTs = Math.max(this.rewindFromTs ?? 0, recoveryPoint.rewindFromTs)
+    if (recoveryPoint.owner.kind !== 'home' || !this.homePreview) {
+      if (recoveryPoint.owner.kind !== 'eval' && recoveryPoint.rewindFromTs !== undefined) {
+        this.rewindFromTs = Math.max(this.rewindFromTs ?? 0, recoveryPoint.rewindFromTs)
+      }
+      this.symbolFills = new Map(Object.entries(structuredClone(recoveryPoint.fills)))
     }
-    this.symbolFills = new Map(Object.entries(structuredClone(recoveryPoint.fills)))
     const activeSymbol = this.tradingSymbol() ?? this.snapshot.symbol
     const fill = activeSymbol ? this.symbolFills.get(activeSymbol.symbol) ?? null : null
     this.retainedSessionTrades = []
@@ -2489,6 +2587,7 @@ export class ReplayEngine {
     const activeViewId = this.views.active()?.id ?? recoveryPoint.layout.activePaneId ?? null
     this.snapshot = {
       ...this.snapshot,
+      journalRestoreCount: (this.snapshot.journalRestoreCount ?? 0) + 1,
       fill,
       evalFill: isEvalActive() ? this.aggregateEvaluationFill() : null,
       stats: fill ? journalStats(fill.trades) : EMPTY_STATS,
@@ -2525,7 +2624,7 @@ export class ReplayEngine {
     if (!ownerMatches) return
     const symbol = view.symbol()
     if (symbol && recoveryPoint.drawings[symbol.symbol]) this.reloadDrawingDocumentForView(symbol.symbol, view.id)
-    const viewport = recoveryPoint.owner.kind === 'home' ? recoveryPoint.viewports[view.id] : undefined
+    const viewport = recoveryPoint.owner.kind === 'home' && !this.homePreview ? recoveryPoint.viewports[view.id] : undefined
     if (viewport) view.adapter.setViewportSync(viewport)
     else view.resetView()
   }
@@ -2619,7 +2718,7 @@ export class ReplayEngine {
         if (!source) continue
         const bars = fillSymbol === this.snapshot.symbol?.symbol
           ? [bar]
-          : this.sourceBarsBetween(source, currentFill.lastTs, bar.ts)
+          : this.sourceBarsBetween(source, currentFill.lastTs, this.feedThrough(fillSymbol, bar.ts))
         let nextFill = currentFill
         for (const symbolBar of bars) {
           const before = nextFill
@@ -2672,7 +2771,7 @@ export class ReplayEngine {
     const cursorTs = current?.ts ?? this.snapshot.cursorTs
     for (const [peerSymbol, peerSource] of this.peerSources) {
       if (peerSymbol === symbolCode) continue
-      const peerBars = this.sourceBarsBetween(peerSource, previousCursorTs, cursorTs)
+      const peerBars = this.sourceBarsBetween(peerSource, this.feedThrough(peerSymbol, previousCursorTs), this.feedThrough(peerSymbol, cursorTs))
       if (peerBars.length > 0) {
         this.views.pushRawBars(peerBars, peerSymbol)
         publishAlertBars(peerSymbol, peerBars)
@@ -2681,9 +2780,7 @@ export class ReplayEngine {
     const activeSymbol = this.tradingSymbol()
     const activeFill = activeSymbol ? this.symbolFills.get(activeSymbol.symbol) ?? null : null
     const activeSource = activeSymbol ? this.sourceForSymbol(activeSymbol.symbol) : null
-    const activeBar = activeSource && cursorTs >= activeSource.firstTs
-      ? activeSource.at(activeSource.findIndex(cursorTs)) ?? null
-      : current
+    const activeBar = activeSource && activeSymbol ? this.barAtCursor(activeSource, activeSymbol.symbol, cursorTs) : current
     this.snapshot = {
       ...this.snapshot,
       fill: activeFill,
@@ -2712,6 +2809,7 @@ export class ReplayEngine {
     this.sourcePrefetchController?.abort()
     this.sourcePrefetchController = null
     this.sourcePrefetchPromise = null
+    this.failedPrefetchSource = null
     this.resumeAfterSourcePrefetch = false
   }
 
@@ -2729,7 +2827,7 @@ export class ReplayEngine {
     const clockSymbol = this.snapshot.symbol?.symbol
     const lagging: string[] = []
     for (const [symbolCode, source] of this.peerSources) {
-      if (symbolCode !== clockSymbol && source.lastTs < targetTs) lagging.push(symbolCode)
+      if (symbolCode !== clockSymbol && source.lastTs < this.feedThrough(symbolCode, targetTs)) lagging.push(symbolCode)
     }
     return lagging
   }
@@ -2741,6 +2839,7 @@ export class ReplayEngine {
    */
   private waitForPeerData(symbols: string[]): void {
     this.waitingForPeerData = true
+    for (const symbol of symbols) this.peerPrefetchFailures.delete(symbol)
     const shouldResume = this.snapshot.playing
     this.prefetchPeerSources(this.snapshot.cursorTs)
     this.pause()
@@ -2756,10 +2855,11 @@ export class ReplayEngine {
     if (lagging.length > 0) {
       // A very large replay step can require more than one 10k-bar page.
       // Continue paging until every peer covers the next shared cursor bar.
-      if (lagging.some((symbol) => this.peerPrefetchFailures.has(symbol))) return
-      this.prefetchPeerSources(this.snapshot.cursorTs)
+      if (!lagging.some(symbol => this.peerPrefetchFailures.has(symbol))) this.prefetchPeerSources(this.snapshot.cursorTs)
       if (this.peerPrefetchPromises.size === 0) {
-        this.setSnapshot({ error: `Replay cannot continue because ${lagging.join(', ')} has no data for the next synchronized timestamp.` }, true)
+        this.waitingForPeerData = false
+        this.resumeAfterPeerPrefetch = false
+        this.setSnapshot({ status: 'ready', error: `Replay paused: no data for ${lagging.join(', ')} at the next synchronized timestamp. Retry playback or change the pane.` }, true)
       }
       return
     }
@@ -2778,7 +2878,7 @@ export class ReplayEngine {
    */
   private prefetchPeerSources(cursorTs: number): void {
     for (const [symbolCode, source] of this.peerSources) {
-      if (this.peerPrefetchPromises.has(symbolCode)) continue
+      if (this.peerPrefetchPromises.has(symbolCode) || this.peerPrefetchFailures.has(symbolCode)) continue
       const symbol = this.snapshot.symbols.find((item) => item.symbol === symbolCode)
       const baseTimeframe = symbol ? replayBaseTimeframe(symbol) : null
       const range = symbol && baseTimeframe ? symbol.ranges[baseTimeframe] : null
@@ -2787,7 +2887,6 @@ export class ReplayEngine {
       if (remaining > SOURCE_PREFETCH_REMAINING_BARS) continue
 
       const controller = new AbortController()
-      this.peerPrefetchFailures.delete(symbolCode)
       this.peerPrefetchControllers.set(symbolCode, controller)
       const promise = fetchBarsAt(
         symbolCode,
@@ -2802,13 +2901,18 @@ export class ReplayEngine {
         const earliest = clock?.frame.ts[Math.max(0, this.cursorIndex - MAX_FILL_SNAPSHOTS)] ?? this.snapshot.cursorTs
         const drop = Math.max(0, source.findIndex(earliest) - MAX_VIEWPORT_RAW_BARS)
         const merged = source.append(frame, drop)
-        if (merged === source) return
+        if (merged === source) {
+          this.peerPrefetchFailures.add(symbolCode)
+          return
+        }
         this.peerSources.set(symbolCode, merged)
-        // A peer may have reached its previous edge while this request was
-        // in flight. Rebuild at the current cursor to close that entire gap,
-        // rather than only pushing bars from the latest clock tick.
-        this.rebuildPeerCharts(this.snapshot.cursorTs, true)
-        void this.restoreDisplayHistory(this.peerViews(), this.snapshot.cursorTs, true)
+        // Hàng rào giữ cursor đứng trước phần chưa có. Không dựng lại các pane
+        // khác hoặc nạp lại lịch sử khi trang mới chỉ chứa dữ liệu tương lai.
+        if (this.feedThrough(symbolCode, this.snapshot.cursorTs) > source.lastTs) {
+          const raw = this.rawHistoryFromSource(merged, this.snapshot.cursorTs, symbol)
+          this.views.rebuildSymbol(raw, symbol, true)
+          void this.restoreDisplayHistory(this.peerViews().filter(view => view.symbol() === symbol), this.snapshot.cursorTs, true)
+        }
       }).catch((error: unknown) => {
         if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return
         this.peerPrefetchFailures.add(symbolCode)
@@ -2830,7 +2934,7 @@ export class ReplayEngine {
     const range = symbol?.ranges[baseTimeframe]
     if (!source || !symbol || !range || source.count === 0 || source.lastTs >= range.to) return Promise.resolve()
     const remaining = source.count - this.cursorIndex - 1
-    if (!force && remaining > SOURCE_PREFETCH_REMAINING_BARS) return Promise.resolve()
+    if (!force && (remaining > SOURCE_PREFETCH_REMAINING_BARS || this.failedPrefetchSource === source)) return Promise.resolve()
 
     const controller = new AbortController()
     this.sourcePrefetchController = controller
@@ -2848,6 +2952,7 @@ export class ReplayEngine {
       const drop = Math.max(0, this.cursorIndex - MAX_FILL_SNAPSHOTS - MAX_VIEWPORT_RAW_BARS)
       const merged = source.append(frame, drop)
       if (merged === source) {
+        this.failedPrefetchSource = source
         if (this.snapshot.status === 'buffering' && !this.waitingForPeerData) {
           this.resumeAfterSourcePrefetch = false
           this.setSnapshot({ status: 'ready', error: 'No further replay bars are available' }, true)
@@ -2861,6 +2966,7 @@ export class ReplayEngine {
         for (const [index, fills] of this.fillSnapshots) if (index >= drop) retained.set(index - drop, fills)
         this.fillSnapshots = retained
       }
+      this.failedPrefetchSource = null
       this.source = merged
       if (this.snapshot.status === 'buffering' && !this.waitingForPeerData) this.setSnapshot({ status: 'ready', error: null }, true)
       if (this.resumeAfterSourcePrefetch && !this.waitingForPeerData) {
@@ -2869,8 +2975,10 @@ export class ReplayEngine {
       }
     }).catch((error: unknown) => {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return
-      if (this.snapshot.status === 'buffering') {
-        this.setSnapshot({ error: error instanceof Error ? error.message : 'Could not load more replay data' }, true)
+      this.failedPrefetchSource = source
+      if (this.snapshot.status === 'buffering' && !this.waitingForPeerData) {
+        this.resumeAfterSourcePrefetch = false
+        this.setSnapshot({ status: 'ready', error: error instanceof Error ? error.message : 'Could not load more replay data' }, true)
       }
     }).finally(() => {
       if (this.sourcePrefetchController === controller) this.sourcePrefetchController = null
@@ -2885,23 +2993,29 @@ export class ReplayEngine {
     const symbol = this.snapshot.symbol
     if (!source || !symbol || this.views.size() === 0) return false
     this.abortViewportLoads()
-    this.views.rebuildSymbol(this.rawHistory(), symbol, true)
+    if (this.snapshot.status !== 'seeking') {
+      for (const controller of this.timeframeControllers.values()) controller.abort()
+      this.timeframeControllers.clear()
+    }
+    const seeking = this.snapshot.status === 'seeking'
     const last = source.at(this.cursorIndex)
     const cursorTs = last?.ts ?? this.snapshot.cursorTs
     for (const view of this.views.all()) {
       const previous = this.indicatorResultCursors.get(view.id)
-      if (previous && cursorTs < previous.cursorTs) this.clearIndicatorResults(view, true)
+      if (previous && (seeking || cursorTs < previous.cursorTs)) this.clearIndicatorResults(view, true)
     }
-    this.rebuildPeerCharts(cursorTs, true)
+    this.views.rebuildSymbol(this.rawHistory(), symbol, !seeking)
+    // Khi tua, phần dữ liệu cũ của mã phụ có thể cách đích nhiều năm.
+    if (!seeking) this.rebuildPeerCharts(cursorTs, true)
     const previous = this.snapshot.cursorTs
     const newExposure = this.snapshot.replayMode === 'active' && !isEvalActive()
       && cursorTs < previous && previous > (this.rewindFromTs ?? -1)
     if (newExposure) this.rewindFromTs = previous
-    this.snapshot = { ...this.snapshot, cursorTs, lastBar: last }
-    const targets = this.snapshot.status === 'seeking'
-      ? this.views.all().filter(view => view.symbol()?.symbol === symbol.symbol)
-      : this.views.all()
-    void this.restoreDisplayHistory(targets, cursorTs, true)
+    const activeSymbol = this.tradingSymbol()
+    const activeSource = activeSymbol && this.sourceForSymbol(activeSymbol.symbol)
+    const lastBar = activeSource && activeSymbol ? this.barAtCursor(activeSource, activeSymbol.symbol, cursorTs) : last
+    this.snapshot = { ...this.snapshot, cursorTs, lastBar }
+    if (this.snapshot.status !== 'seeking') void this.restoreDisplayHistory(this.views.all(), cursorTs, true)
     this.syncChartTradingState()
     return newExposure
   }
@@ -3154,7 +3268,8 @@ export class ReplayEngine {
     return this.viewportCache.values(cursorTs || Number.MAX_SAFE_INTEGER)
   }
 
-  private rawHistoryFromSource(source: BarSource, cursorTs: number): Bar1m[] {
+  private rawHistoryFromSource(source: BarSource, clockTs: number, symbol: SymbolMeta): Bar1m[] {
+    const cursorTs = this.feedThrough(symbol.symbol, clockTs)
     if (source.count === 0 || cursorTs < source.firstTs) return []
     const end = source.findIndex(cursorTs)
     const from = Math.max(0, end - MAX_VIEWPORT_RAW_BARS + 1)
@@ -3192,7 +3307,7 @@ export class ReplayEngine {
       const symbol = view.symbol()
       const source = symbol ? this.peerSources.get(symbol.symbol) : undefined
       if (!symbol || !source) continue
-      view.rebuild(this.rawHistoryFromSource(source, cursorTs), symbol, preserveViewport)
+      view.rebuild(this.rawHistoryFromSource(source, cursorTs, symbol), symbol, preserveViewport)
       view.syncEconomicEventMarkers(this.economicEventMarkers)
     }
   }
@@ -3204,7 +3319,7 @@ export class ReplayEngine {
     const source = this.sourceForSymbol(symbol.symbol)
     if (!source || session !== this.marketSession || view !== this.views.get(view.id) || view.symbol() !== symbol ||
       view.timeframe !== timeframe || this.snapshot.cursorTs < cursor || this.timeframeControllers.has(view.id)) return
-    const raw = this.rawHistoryFromSource(source, this.snapshot.cursorTs)
+    const raw = this.rawHistoryFromSource(source, this.snapshot.cursorTs, symbol)
     view.rebuild(raw, symbol, false, page)
     view.syncEconomicEventMarkers(this.economicEventMarkers)
     this.syncChartTradingState(true)
@@ -3224,37 +3339,33 @@ export class ReplayEngine {
       if (!source || (source.firstTs <= range.from && cursorTs <= source.lastTs && source.findIndex(cursorTs) < MAX_VIEWPORT_RAW_BARS)) return
       const page = await this.loadInitialDisplayHistory(view.id, timeframe, symbol, [], cursorTs)
       if (!page || this.views.get(view.id) !== view || view.symbol() !== symbol || view.timeframe !== timeframe || this.marketSession !== session || this.snapshot.cursorTs < cursorTs) return
-      const raw = this.snapshot.symbol?.symbol === symbol.symbol ? this.rawHistory() : this.rawHistoryFromSource(source, this.snapshot.cursorTs)
+      const raw = this.snapshot.symbol?.symbol === symbol.symbol ? this.rawHistory() : this.rawHistoryFromSource(source, this.snapshot.cursorTs, symbol)
       if (this.snapshot.cursorTs > cursorTs && raw.length && raw[0].ts > cursorTs) return
       view.rebuild(raw, symbol, preserveViewport, page)
     }))
   }
 
-  private async refreshPeerViewsAtCursor(cursorTs: number, signal?: AbortSignal): Promise<void> {
+  private peerSourceAt(symbol: SymbolMeta, cursorTs: number, signal: AbortSignal): Promise<BarSource> {
+    const cached = this.peerSources.get(symbol.symbol)
+    if (cached && cursorTs >= cached.firstTs && cursorTs <= cached.lastTs) return Promise.resolve(cached)
+    return this.peerPages.read(JSON.stringify([symbol.symbol, cursorTs]), signal, async shared =>
+      new BarSource(await fetchBarsAt(symbol.symbol, replayBaseTimeframe(symbol), cursorTs, 3000, initialAhead(symbol), shared)))
+  }
+
+  private async refreshPeerViewsAtCursor(cursorTs: number, signal: AbortSignal): Promise<void> {
     const views = this.peerViews()
     if (views.length === 0) return
-    const symbols = new Map<string, SymbolMeta>()
-    for (const view of views) {
-      const symbol = view.symbol()
-      if (symbol) symbols.set(symbol.symbol, symbol)
-    }
-    await Promise.all([...symbols.values()].map(async (symbol) => {
-      const source = this.peerSources.get(symbol.symbol)
-      if (source && cursorTs >= source.firstTs && cursorTs <= source.lastTs) return
-      const frame = await fetchBarsAt(symbol.symbol, replayBaseTimeframe(symbol), cursorTs, 3000, 10000, signal)
-      if (signal?.aborted) return
-      this.peerSources.set(symbol.symbol, new BarSource(frame))
-    }))
-    if (signal?.aborted) return
     await Promise.all(views.map(async (view) => {
       const symbol = view.symbol()
-      const source = symbol ? this.peerSources.get(symbol.symbol) : undefined
-      if (!symbol || !source) return
-      const raw = this.rawHistoryFromSource(source, cursorTs)
+      if (!symbol) return
       const timeframe = view.timeframe
+      const source = await this.peerSourceAt(symbol, cursorTs, signal)
+      if (signal.aborted || this.views.get(view.id) !== view || view.symbol() !== symbol) return
+      this.peerSources.set(symbol.symbol, source)
+      const raw = this.rawHistoryFromSource(source, cursorTs, symbol)
       const displayBars = await this.loadInitialDisplayHistory(view.id, timeframe, symbol, raw, cursorTs)
-      if (signal?.aborted || this.views.get(view.id) !== view || view.symbol() !== symbol || view.timeframe !== timeframe) return
-      view.rebuild(raw, symbol, true, displayBars)
+      if (signal.aborted || this.views.get(view.id) !== view || view.symbol() !== symbol || view.timeframe !== timeframe) return
+      view.rebuild(raw, symbol, false, displayBars)
       view.syncEconomicEventMarkers(this.economicEventMarkers)
     }))
   }
@@ -3266,13 +3377,16 @@ export class ReplayEngine {
   }
 
   private async fetchCursorHistory(timeframe: Timeframe, symbol: SymbolMeta, cursorTs: number, signal: AbortSignal, pageBars: number): Promise<CursorChartHistory> {
-    const throughTs = chartHistoryCutoff(timeframe, symbol, cursorTs)
-    const page = await this.viewportClient.load({
-      symbol: symbol.symbol, visibleTimeframe: timeframe, direction: 'before',
-      anchorTs: throughTs, pageBars, maxTs: throughTs,
-      tickSize: symbol.tickSize, marketSession: this.marketSession,
-    }, signal)
-    return { bars: page.bars.filter(bar => bar.time <= throughTs), throughTs }
+    const throughTs = chartHistoryCutoff(timeframe, symbol, this.feedThrough(symbol.symbol, cursorTs))
+    const key = JSON.stringify([symbol.symbol, timeframe, throughTs, pageBars, this.marketSession])
+    return this.cursorPages.read(key, signal, async shared => {
+      const page = await this.viewportClient.load({
+        symbol: symbol.symbol, visibleTimeframe: timeframe, direction: 'before',
+        anchorTs: throughTs, pageBars, maxTs: throughTs,
+        tickSize: symbol.tickSize, marketSession: this.marketSession,
+      }, shared)
+      return { bars: page.bars.filter(bar => bar.time <= throughTs), throughTs }
+    })
   }
 
   private async loadInitialDisplayHistory(
@@ -3341,7 +3455,7 @@ export class ReplayEngine {
       if (view.atReplayEdge(demand.anchorTs)) return
       // A weekly/monthly bucket can begin before the first actual trade.
       const source = this.sourceForSymbol(symbol.symbol)
-      const bar = source && source.firstTs <= this.snapshot.cursorTs ? source.at(source.findIndex(this.snapshot.cursorTs)) : null
+      const bar = source ? this.barAtCursor(source, symbol.symbol) : null
       const forming = bar && aggregateRange([bar], view.timeframe, symbol, symbol.tickSize, this.marketSession)[0]
       if (forming && demand.anchorTs >= forming.time) return
     }
@@ -3364,7 +3478,7 @@ export class ReplayEngine {
         direction: demand.direction,
         anchorTs: demand.anchorTs,
         pageBars,
-        maxTs: chartHistoryCutoff(view.timeframe, symbol, this.snapshot.cursorTs),
+        maxTs: chartHistoryCutoff(view.timeframe, symbol, this.feedThrough(symbol.symbol, this.snapshot.cursorTs)),
         tickSize: symbol.tickSize,
         marketSession: this.marketSession,
       }, controller.signal)
@@ -3378,13 +3492,14 @@ export class ReplayEngine {
         this.setSnapshot({ eagerState: 'ready' }, true)
         return
       }
-      const spoilerSafeBars = page.bars.filter((bar) => bar.time <= this.snapshot.cursorTs)
+      const through = this.feedThrough(symbol.symbol, this.snapshot.cursorTs)
+      const spoilerSafeBars = page.bars.filter((bar) => bar.time <= through)
       if (demand.direction === 'before' && !page.hasMore) view.markHistoryStart(spoilerSafeBars[0]?.time ?? demand.anchorTs)
       this.views.mergeViewportPage(viewId, spoilerSafeBars, demand.direction)
       this.reloadDrawingDocumentForView(symbol.symbol, viewId)
       this.setSnapshot({ eagerState: 'ready', viewportCachedBars: this.viewportCache.count }, true)
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return
       this.setSnapshot({ eagerState: 'error', error: error instanceof Error ? error.message : 'Could not load chart history' }, true)
     } finally {
       if (this.viewportRequests.get(viewId)?.controller === controller) this.viewportRequests.delete(viewId)
@@ -3658,6 +3773,7 @@ export class ReplayEngine {
   }
 
   private cancelPendingTimeframeSwitch(viewId: string): void {
+    this.requestedTimeframes.delete(viewId)
     const pending = this.pendingTimeframeSwitches.get(viewId)
     if (pending) {
       clearTimeout(pending)

@@ -1,13 +1,16 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { createPortal } from 'react-dom'
+import { useAppearance } from '../store/appearance'
 import { ResearchHistory } from './ResearchHistory'
 import { loadCatalog, saveRecord, phases, type Assignment, type Batch, type Catalog, type Experiment, type Phase } from './records'
 import { loadJournalBatches as loadBatches } from './journal-load'
 import { screen, type Row, type WindowStats } from './metrics'
 import { contextsFor, type MarketContext } from './workbench'
 import { useJournalRows, useJournalAnalysis } from './journal-hooks'
-import { Download, RefreshCw, Plus } from 'lucide-react'
+import { WorkspaceEmpty } from '../components/ui/WorkspaceEmpty'
+import { BookOpen, ChartCandlestick, ChartNoAxesCombined, Download, ListFilter, RefreshCw, Plus, PanelLeftClose, PanelLeftOpen, Search, ListChecks } from 'lucide-react'
 import { initialTool, ToolNavigation, Workbench, type Analysis } from './WorkbenchPanel'
-import { conditionLabel, featureLabel } from './research-format'
+import { conditionLabel, filterDescription } from './research-format'
 import { NewStudy, RuleSheet } from './StudyRules'
 import { Decisions, EvidenceTable, Filters, Journal, Summary, keyOf, type Criteria } from './ResearchTables'
 import { patchSession } from '../api/client'
@@ -30,7 +33,7 @@ const requestCatalog = () => loadCatalog().then(data => ({ data }), (error: unkn
 let initialCatalog: Promise<{ data: Catalog } | { error: unknown }> | undefined = requestCatalog()
 type Refresh = (id: string, phase?: Phase) => void
 interface PracticeScope { hideOutcomes: boolean; setHideOutcomes: (hidden: boolean) => void }
-interface Scope extends PracticeScope { tool: Analysis; catalog: Catalog; study?: Experiment; phase: Phase; selected: string; refresh: Refresh }
+interface Scope extends PracticeScope { journalBar: HTMLDivElement | null; tool: Analysis; catalog: Catalog; study?: Experiment; phase: Phase; selected: string; refresh: Refresh }
 
 function inspect(row: Row) {
   if (!row.rewoundAt) useUiStore.getState().openReview({id:row.sessionId,title:row.title,type:row.kind==='eval'?'evaluation':row.kind==='live'?'live':'session'},row.id)
@@ -44,7 +47,7 @@ function download(payload: unknown): void {
   setTimeout(() => URL.revokeObjectURL(link.href), 10000)
 }
 
-function Explorer({ hideOutcomes, setHideOutcomes, tool, batches, catalog, study, phase, overlap, pins, refresh }: Scope & { batches: Batch[]; pins: Assignment[]; overlap: boolean }): ReactElement {
+function Explorer({ journalBar, hideOutcomes, setHideOutcomes, tool, batches, catalog, study, phase, overlap, pins, refresh }: Scope & { batches: Batch[]; pins: Assignment[]; overlap: boolean }): ReactElement {
   const { query, journal, requested, targetTrade } = useLabRoute()
   const [criteria, setCriteria] = useState<Criteria>(() => {
     if (journal && requested === batches[0]?.session.id && query.has('ungraded')) return { grade: 'Ungraded' }
@@ -52,6 +55,7 @@ function Explorer({ hideOutcomes, setHideOutcomes, tool, batches, catalog, study
     if (journal && requested === batches[0]?.session.id && day && /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day))) return { from: day, through: day }
     return {} as Criteria
   })
+  const [panel, setPanel] = useState<'filters' | 'stats' | 'decisions' | null>(null)
   const [prior, setPrior] = useState(false)
   const [saved, setSaved] = useState<Catalog['records']>([])
   const runs = useMemo(() => {
@@ -118,34 +122,69 @@ function Explorer({ hideOutcomes, setHideOutcomes, tool, batches, catalog, study
   const ignored = ['Edge discovery', 'Strategy comparison', 'Opportunity analysis', 'Strategy attribution',
     'Similar setups', 'Screenshot timeline', 'Opportunity census', 'Parameter robustness', 'Portfolio backtest',
     'Edge decay', 'Experiment registry', 'Multiple testing'].includes(tool)
+  const rewind = batches.some(b => b.rewound.length) && <button aria-pressed={prior} onClick={() => setPrior(!prior)}>{prior ? 'Show active ledger' : 'Inspect rewound trades'}</button>
+  const filters = <Filters symbols={symbols} apply={apply} live={!study} criteria={criteria} />
   return <>
-    {!hideOutcomes && <>
+    {!hideOutcomes && journalBar && <>
+      {createPortal(<>
+        <button type="button" aria-pressed={panel === 'filters'} aria-expanded={panel === 'filters'} aria-controls="journal-filters"
+          data-filtered={filtered} onClick={() => setPanel(panel === 'filters' ? null : 'filters')}>
+          <ListFilter size={16} aria-hidden />Filters{filtered && <b>{Object.keys(criteria).length}</b>}
+        </button>
+        <button type="button" aria-pressed={panel === 'stats'} aria-expanded={panel === 'stats'} aria-controls="journal-stats"
+          onClick={() => setPanel(panel === 'stats' ? null : 'stats')}>
+          <ChartNoAxesCombined size={16} aria-hidden />Statistics
+        </button>
+        <button type="button" aria-pressed={panel === 'decisions'} aria-expanded={panel === 'decisions'} aria-controls="journal-decisions"
+          title="Decisions" aria-label="Decisions" onClick={() => setPanel(panel === 'decisions' ? null : 'decisions')}>
+          <ListChecks size={16} aria-hidden />
+        </button>
+        <button type="button" disabled={computing} title="Export dataset" onClick={exportData}><Download size={16} aria-hidden />Export</button>
+        {rewind}
+      </>, journalBar)}
+      {prior && <p className="lab-flag">Rewound trades only. These exits are not part of the active ledger.</p>}
+      <div id="journal-filters" hidden={panel !== 'filters'}>{filters}</div>
+      <div id="journal-stats" hidden={panel !== 'stats'}>
+        {!computing && <><Summary stats={result} stressed={!!criteria.stress} /><EvidenceTable samples={samples} /></>}
+      </div>
+      <div id="journal-decisions" hidden={panel !== 'decisions'}><Decisions plans={plans} expanded /></div>
+    </>}
+    {!hideOutcomes && !journalBar && <>
     <div className="lab-row lab-heading">
-      <h2>{journal ? 'Trade journal' : tool}</h2>
-      <small>{study ? phase : batches[0].session.symbol} · {batches.length} {batches.length === 1 ? 'session' : 'sessions'} · {selected.length} selected / {cohort.length} eligible rows</small>
+      {!journal && <h2>{tool}</h2>}
+      <small>{study ? phase : batches[0].session.kind === 'live' ? 'Live account' : batches[0].session.symbol} · {batches.length} {batches.length === 1 ? 'session' : 'sessions'} · {selected.length} / {cohort.length} selected</small>
       <div className="lab-row lab-actions">
-        {batches.some(b => b.rewound.length) && <button aria-pressed={prior} onClick={() => setPrior(!prior)}>{prior ? 'Show active ledger' : 'Inspect rewound trades'}</button>}
+        {rewind}
         <button disabled={computing} onClick={exportData}><Download size={16} aria-hidden="true" />Export dataset</button>
       </div>
     </div>
     {study?.condition && <p>Locked filter · {conditionLabel(study.condition)} · {cohort.length} / {rows.length} matches</p>}
     {prior && <p className="lab-flag">Rewound trades only. These exits are not part of the active ledger.</p>}
-    {!computing && !tools && <Summary stats={result} stressed={!!criteria.stress} />}
-    <div className="lab-sample">
+    {!computing && !tools && <Summary stats={result} stressed={!!criteria.stress} show={journal ? 'primary' : 'all'} />}
+    <div className={journal ? 'journal-controls' : 'lab-sample'}>
       {!computing && study && <p className="lab-flag">{screen(study, phase, batches, result, filtered || prior, overlap)}</p>}
-      <details className="lab-filters"><summary>Filters and cost stress{study && ' · ' + runs.length + ' recorded searches'}</summary>
-        <Filters symbols={symbols} apply={apply} live={!study} />
+      <details className="lab-filters" data-filtered={filtered}>
+        <summary>{journal && <ListFilter size={16} aria-hidden />}{journal ? 'Filters' : 'Filters and cost stress'}{study && ' · ' + runs.length + ' recorded searches'}</summary>
+        {filters}
         {study && <p>Searches are recorded across this version. Filtered intervals are exploratory, not adjusted for multiple testing.</p>}
       </details>
+      {journal && !computing && <>
+        <details>
+          <summary><ChartNoAxesCombined size={16} aria-hidden />Performance statistics</summary>
+          <Summary stats={result} show="secondary" />
+          <EvidenceTable samples={samples} />
+        </details>
+        <Decisions plans={plans} />
+      </>}
     </div>
     </>}
-    {!hideOutcomes && filtered && <p role="status">{Object.entries(criteria).map(([k,v]) => featureLabel(k) + ': ' + v).join(' · ')}
+    {!hideOutcomes && filtered && <p role="status" className="active-filters">{Object.entries(criteria).map(([key, value]) => filterDescription(key, value)).join(' · ')}
       {ignored ? ' · This tool uses the full source, not the journal filters.' : criteria.stress && ' · Stress adjusts selection statistics, not recorded trades.'}</p>}
     {!hideOutcomes && !journal && study && <ResearchHistory study={study} records={catalog.records} runs={runs} phase={phase} />}
     {computing ? <p role="status">Calculating journal statistics…</p> : tool === 'Overview' ? <>
-      {!hideOutcomes && <>
-      {journal ? <details><summary>Performance statistics</summary><EvidenceTable samples={samples} /></details> : <EvidenceTable samples={samples} />}
-      <Decisions plans={plans} />
+      {!hideOutcomes && !journal && <>
+        <EvidenceTable samples={samples} />
+        <Decisions plans={plans} />
       </>}
       <Journal batches={batches} rows={hideOutcomes ? cohort : selected} hideOutcomes={hideOutcomes} onHideOutcomesChange={setHideOutcomes} docs={docs} />
     </> : points ? <section aria-label={tool} className="lab-analysis">
@@ -237,10 +276,16 @@ function ScopeData(props: Scope): ReactElement {
         study={study} phase={phase} pins={pins} catalog={catalog} refresh={refresh} inspect={inspect} />
     </section>
   }
-  if (!sessions.length) return <>
+  if (!sessions.length) return <div className="lab-no-source">
     <h2>{journal ? 'Trade journal' : props.tool}</h2>
-    <p className="lab-empty">{study ? 'No sessions in this phase. Use Rules and enrollment to pin one.' : catalog.sessions.length ? 'Choose a saved session to inspect its decisions and trades.' : <>No saved sessions yet. <a href="/">Open the chart</a> to save a replay and record your first trade.</>}</p>
-  </>
+    {study || catalog.sessions.length
+      ? <p className="lab-empty">{study ? 'No sessions in this phase. Use Rules and enrollment to pin one.' : 'Choose a saved session to inspect its decisions and trades.'}</p>
+      : <WorkspaceEmpty icon={journal ? BookOpen : ChartCandlestick} title="No saved sessions yet."
+          detail="Save a replay to review your trades and decisions here.">
+          <a className="primary-button" href="/?newReplay=1"><Plus size={16} aria-hidden />New replay session</a>
+          <a className="secondary-button" href="/">Open the chart</a>
+        </WorkspaceEmpty>}
+  </div>
   const finish = props.tool !== 'Spaced practice' && study && phase !== 'Discovery' ? <FinishSample sessions={sessions} study={study} refresh={id => refresh(id, phase)} /> : null
   if (hidden) return <>{finish}<section><h2>Holdout sealed</h2><p>Lock all holdout sessions above, then reveal once in Strategy Lab. Only the aggregate report is sealed; manual replay still shows individual fills.</p>
     {study && <button onClick={reveal} disabled={sessions.some(s => s.status !== 'stopped')}>Reveal holdout</button>}</section></>
@@ -252,6 +297,9 @@ interface WorkspaceProps extends PracticeScope { catalog: Catalog; preferred: st
 
 function Workspace({ hideOutcomes, setHideOutcomes, catalog, preferred, heldPhase, refresh }: WorkspaceProps): ReactElement {
   const { query, journal, requested } = useLabRoute()
+  const compact = useAppearance().interfaceMode === 'minimal'
+  const [journalBar, setJournalBar] = useState<HTMLDivElement | null>(null)
+  const [collapsed, setCollapsed] = useState(false)
   const [active, setActive] = useState(journal ? '' : preferred || (requested ? '' : catalog.studies.find(s=>s.id===query.get('study'))?.id ?? catalog.studies.at(-1)?.id ?? ''))
   const [selected, setSelected] = useState(requested ?? catalog.sessions[0]?.id ?? '')
   const [phase, setPhase] = useState<Phase>(preferred ? heldPhase : phases.find(p=>p===query.get('phase')) ?? 'Discovery')
@@ -265,10 +313,38 @@ function Workspace({ hideOutcomes, setHideOutcomes, catalog, preferred, heldPhas
     setTool(name)
     page.current?.scrollTo(0, 0)
   }
-  return <div className={journal || hideOutcomes ? 'lab-workspace lab-journal' : 'lab-workspace'}>
+  function searchTools() {
+    setCollapsed(false)
+    requestAnimationFrame(() => {
+      const search = page.current?.parentElement?.querySelector<HTMLInputElement>('.lab-tool-controls input')
+      search?.focus()
+      search?.select()
+    })
+  }
+  useEffect(() => {
+    if (journal || hideOutcomes) return
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented ||
+        event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]') ||
+        document.querySelector('[aria-modal=true],dialog[open]') || window.innerWidth <= 760) return
+      event.preventDefault()
+      searchTools()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [journal, hideOutcomes])
+  return <div data-collapsed={collapsed} className={journal || hideOutcomes ? 'lab-workspace lab-journal' : 'lab-workspace'}>
     {!journal && !hideOutcomes && <ToolNavigation active={tool} choose={choose} />}
     <div ref={page} className="lab-scroll">
-      <div className="lab-row lab-scope">
+      {(!journal || catalog.sessions.length > 0) && <div className="lab-row lab-scope">
+        {!journal && !hideOutcomes && <div className="lab-tools-toggle">
+          <button type="button" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}
+            title={collapsed ? 'Show research tools' : 'Collapse research tools'}
+            aria-label={collapsed ? 'Show research tools' : 'Collapse research tools'}>
+            {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+          </button>
+          {collapsed && <button type="button" aria-label="Search research tools" aria-keyshortcuts="/" title="Search tools · /" onClick={searchTools}><Search size={16} /><kbd>/</kbd></button>}
+        </div>}
         {!journal && !hideOutcomes && <div className="lab-row lab-modes" role="group" aria-label="Research views">
           <button aria-pressed={!study && !creating} onClick={() => { setActive(''); choose('Overview') }}>Journal</button>
           <button aria-pressed={!!study && !creating} disabled={!catalog.studies.length} onClick={() => { setActive(active || catalog.studies.at(-1)!.id); choose('Overview') }}>Experiments</button>
@@ -280,12 +356,13 @@ function Workspace({ hideOutcomes, setHideOutcomes, catalog, preferred, heldPhas
           <div className="lab-row lab-phases" role="group" aria-label="Study phase">
             {phases.map(p => <button key={p} aria-pressed={phase === p} onClick={() => { setPhase(p); setCreating(undefined) }}>{p} · {catalog.assignments.filter(a => a.experimentId === active && a.phase === p).length}</button>)}
           </div>
-        </> : <label className="lab-source">Source<select value={selected} disabled={!catalog.sessions.length} onChange={e => setSelected(e.target.value)}>
-          {!catalog.sessions.some(s => s.id === selected) && <option value={selected} disabled>{catalog.sessions.length ? 'Choose a saved session' : 'No saved sessions'}</option>}
-          {catalog.sessions.map(s => <option key={s.id} value={s.id}>{s.kind} · {replaySessionDisplayName(s)} · {s.symbol}{s.sealed ? ' · Sealed' : ''}</option>)}
+        </> : catalog.sessions.length > 0 && <label className="lab-source">Source<select value={selected} disabled={!catalog.sessions.length} onChange={e => setSelected(e.target.value)}>
+          {!catalog.sessions.some(s => s.id === selected) && <option value={selected} disabled>Choose a saved session</option>}
+          {catalog.sessions.map(s => <option key={s.id} value={s.id}>{s.kind === 'live' ? 'Live account' : s.kind === 'eval' ? 'Evaluation' : 'Replay'} · {replaySessionDisplayName(s)}{s.kind !== 'live' && ' · ' + s.symbol}{s.sealed ? ' · Sealed' : ''}</option>)}
         </select></label>}
+        {journal && compact && <div ref={setJournalBar} className="journal-bar" />}
         {journal && !hideOutcomes && selected && <a className="lab-actions" href={'/research?session=' + encodeURIComponent(selected)}>Open in Strategy Lab</a>}
-      </div>
+      </div>}
       <div className="lab-content">
         {!journal && !hideOutcomes && !creating && <nav className="lab-trail" aria-label="Analysis path">
           <span>Strategy Lab</span> / {study ? <><span>{study.strategy} · {study.version}</span> / <span>{phase}</span></> : <span>Journal</span>} / <span aria-current="page">{tool}</span>
@@ -301,7 +378,7 @@ function Workspace({ hideOutcomes, setHideOutcomes, catalog, preferred, heldPhas
             </div>
           </div>}
           {tool === 'Data quality & backups' && !hideOutcomes ? <Suspense fallback={<p role="status">Opening data tools…</p>}><DataCenter /></Suspense> :
-            <ScopeData key={[active, phase, selected].join(':')} catalog={catalog} phase={phase} selected={selected} study={study} refresh={refresh} tool={hideOutcomes ? 'Overview' : tool} hideOutcomes={hideOutcomes} setHideOutcomes={setHideOutcomes} />}
+            <ScopeData journalBar={journalBar} key={[active, phase, selected].join(':')} catalog={catalog} phase={phase} selected={selected} study={study} refresh={refresh} tool={hideOutcomes ? 'Overview' : tool} hideOutcomes={hideOutcomes} setHideOutcomes={setHideOutcomes} />}
         </>}
       </div>
     </div>
@@ -340,7 +417,7 @@ export default function StrategyLab(): ReactElement {
   const title = utility ?? (journal ? 'Journal' : 'Strategy Lab')
   return <main className="lab">
     <header>
-      <h1>{title}</h1>
+      <h1>{journal && !utility && !!catalog?.sessions.length ? 'Trade journal' : title}</h1>
       <div className="lab-row">
         {utility && <a href="/research">Strategy Lab</a>}
         <button disabled={loading} onClick={reload}><RefreshCw size={16} aria-hidden="true" />{loading ? 'Refreshing…' : 'Refresh'}</button>

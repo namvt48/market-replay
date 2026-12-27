@@ -28,13 +28,13 @@ function Rate({ row, practice }: { row: Row; practice: Practice }): ReactElement
   const key = attempt(row)
   const choice = practice.choices.get(key)
   if (choice?.revealed) return <div className="lab-row">
-    <strong>Your rating: {choice.rating}</strong>
+    <strong>Your rating: {choice.rating === 'Take' ? 'Take' : 'Skip trade'}</strong>
     <button onClick={() => practice.choose(key, { ...choice, revealed: false })}>Hide result</button>
   </div>
   return <div className="lab-row journal-rating" role="group" aria-label="Rate this setup">
     <span>Would you take this trade?</span>
     {['Take', 'Pass'].map(rating => <button key={rating} aria-pressed={choice?.rating === rating}
-      onClick={() => practice.choose(key, { rating, revealed: false })}>{rating}</button>)}
+      onClick={() => practice.choose(key, { rating, revealed: false })}>{rating === 'Take' ? 'Take' : 'Skip trade'}</button>)}
     <button className="primary-button" disabled={!choice} onClick={() => choice && practice.choose(key, { ...choice, revealed: true })}>Reveal outcome</button>
   </div>
 }
@@ -95,7 +95,7 @@ function GalleryFilters({ rows, practice, filter, change }: FiltersProps): React
     </select></label>
     {!practice && <>
       <label><span className="sr-only">Execution grade</span><select value={filter.grade} onChange={e => change({ ...filter, grade: e.target.value })}>
-        <option value="">All grades</option>{['A', 'B', 'C', 'F', 'Ungraded'].map(g => <option key={g}>{g}</option>)}
+        <option value="">All grades</option>{['A', 'B', 'C', 'F', 'Ungraded'].map(g => <option key={g} value={g}>{g}</option>)}
       </select></label>
       <label><span className="sr-only">Trade outcome</span><select value={filter.result} onChange={e => change({ ...filter, result: e.target.value })}>
         <option value="">All outcomes</option><option>Win</option><option>Loss</option><option>Breakeven</option>

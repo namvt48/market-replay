@@ -51,6 +51,56 @@ async function harness(symbols: SymbolMeta[], reply: (q: URLSearchParams, raw: b
 afterEach(() => vi.unstubAllGlobals())
 
 describe('TrueVision replay history', () => {
+  it('provides the previous ETH close for trtrade EOD walls on an RTH chart without the next close', async () => {
+    const previous = bar(ts('2026-03-06T21:00:00Z'),123), future = bar(ts('2026-03-09T20:00:00Z'),999)
+    const meta = {...symbol('NQ',false),marketSource:'trtrade'}
+    const {runIndicator,packets} = await harness([meta],(_,raw)=>raw ? [previous,future] : [bar(monday,124)])
+    await runIndicator('NQ','1m','TV_IVWALL',monday,{},undefined,'rth')
+    expect(packets[0].context.supplemental.minuteBars).toEqual([previous])
+  })
+  it('releases trtrade M1 on a minute-only cursor, never early on a 5s master', async () => {
+    const meta = { ...symbol('ES', false), localFootprint: true, marketSource: 'trtrade' }
+    const { runIndicator, packets } = await harness([meta], () => [bar(monday, 100)])
+    await runIndicator('ES', '1m', 'TV_DELTA', monday, {})
+    expect(packets[0].context.supplemental).toMatchObject({ marketSource: 'trtrade', cursorTs: monday + 59 })
+    await runIndicator('ES', '1m', 'TV_DELTA', monday + 30, {}, undefined, 'eth', true)
+    expect(packets[1].context.supplemental).toMatchObject({ cursorTs: monday + 30 })
+  })
+  it('carries the Unified source to the worker on a fine replay clock', async () => {
+    const meta = { ...symbol('NQ', true), localFootprint: true, marketSource: 'unified' }
+    const { runIndicator, packets } = await harness([meta], () => [bar(monday, 100)])
+    await runIndicator('NQ', '1m', 'TV_DELTA', monday + 54, {}, undefined, 'eth', true)
+    expect(packets[0].context.supplemental).toMatchObject({ localFootprint: true, marketSource: 'unified', cursorTs: monday + 54 })
+  })
+  it('loads closed M1 warm-up for intraday flow only, without appending an unmatched 5s tail', async () => {
+    const meta = { ...symbol('NQ', true), localFootprint: true, marketSource: 'unified' }
+    const minutes = [bar(open, 99), bar(monday - 60, 101), bar(monday, 102)]
+    const { runIndicator, packets, requests } = await harness([meta], (q, raw) => {
+      const from = Number(q.get('from')), to = Number(q.get('to'))
+      if (raw) return minutes.filter(b => b.time >= from && b.time <= to)
+      if (q.get('tf') === '5s') return [bar(monday, 999)]
+      return [bar(monday - 1800, 101)]
+    })
+    await runIndicator('NQ', '1h', 'DC_STATS', monday + 54, {}, undefined, 'eth', true)
+    expect(packets[0].context.supplemental).toMatchObject({ localFootprint: true, minuteBars: minutes.slice(0, 2) })
+    expect(packets[0].context.bars).toEqual([bar(monday - 1800, 101)])
+    expect(requests.some(u => u.searchParams.get('tf') === '5s')).toBe(false)
+    await runIndicator('NQ', '5m', 'TV_DELTA', monday + 55, {}, undefined, 'eth', true)
+    expect(packets[1].context.supplemental.minuteBars).toEqual(minutes)
+    await runIndicator('NQ', '15m', 'TV_BIG', monday + 55, {})
+    expect(packets[2].context.supplemental.minuteBars).toEqual(minutes)
+    await runIndicator('NQ', '1h', 'DC_STATS', monday + 55, { useFootprint: false })
+    expect(packets[3].context.supplemental.minuteBars).toBeUndefined()
+    await runIndicator('NQ', '1d', 'TV_DELTA', monday + 55, {})
+    expect(packets[4].context.supplemental.minuteBars).toBeUndefined()
+  })
+  it('passes only the footprint capability to the worker, not a day of rows', async () => {
+    const meta = { ...symbol('ES', true), localFootprint: true }
+    const { runIndicator, packets, requests } = await harness([meta], () => [bar(monday, 100)])
+    await runIndicator('ES', '1m', 'TV_DELTA', monday + 55, {})
+    expect(packets[0].context.supplemental).toMatchObject({ localFootprint: true, cursorTs: monday + 55 })
+    expect(requests.map(u => u.pathname)).toEqual(['/api/v1/chart-bars/at'])
+  })
   it('batches closed days, keeps the moving minute separate and cuts history at the cursor on rewind', async () => {
     const day = 86400
     const dayStart = Math.floor(monday / day) * day

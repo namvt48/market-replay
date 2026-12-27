@@ -26,7 +26,7 @@ export function chartColors(chart: ChartAppearanceSettings, prefs: Appearance): 
 
 // Only the rendered projection gets grid opacity. Never bake it into user colors.
 export function displaySettings(settings: ChartPaneSettings, prefs: Appearance): ChartPaneSettings {
-  if (prefs.gridOpacity === 100 && prefs.candleUp === defaults.upColor && prefs.candleDown === defaults.downColor &&
+  if (prefs.interfaceMode === 'standard' && prefs.gridOpacity === 100 && prefs.candleUp === defaults.upColor && prefs.candleDown === defaults.downColor &&
     (prefs.chartTheme === 'auto' ? prefs.theme : prefs.chartTheme) === 'graphite') return settings
   const chart = chartColors(settings.appearance, prefs)
   return { ...settings, appearance: {

@@ -41,7 +41,7 @@ function Saved({ record, data, rows, inspect }: Pick<LabProps, 'rows' | 'inspect
   try { result = parseResult(record.payload) } catch { return <p role="alert">Invalid saved result · {record.id}</p> }
   if (record.experimentId !== result.experimentId) return <p role="alert">Mismatched saved experiment · {record.id}</p>
   if (result.phase !== data.phase) return <p>{result.phase} · Switch phase to view this result.</p>
-  const date = new Date(record.updatedAt).toLocaleString()
+  const date = new Date(record.updatedAt).toLocaleString('en-US')
   if (result.datasetHash !== data.datasetHash) return <p>{date} · Different sample · {result.datasetHash}</p>
   try { matchResult(record.payload, data) } catch { return <p role="alert">Saved result does not match these trades.</p> }
   return <details><summary>{date} · {result.validation.method}</summary><Report result={result} rows={rows} inspect={inspect} /></details>

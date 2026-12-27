@@ -1,14 +1,29 @@
 .station { display:grid;flex:1;position:relative;min-height:0;min-width:0;overflow:hidden;grid-template-columns:auto auto minmax(0,1fr) auto auto;grid-template-rows:minmax(0,1fr);grid-auto-rows:auto }
 .station > #chart-workspace { grid-area:chart; min-height:0 }
+.station[data-risk=true] > #chart-workspace { --reserve-chart-header: 1; }
 .rail { position:relative; min-height:0; min-width:0; background:var(--color-surface-1) }
-.rail-dock { grid-area:ticket; --ticket-size:min(var(--height),44dvh) }
+.rail-dock { grid-area:ticket; }
 .rail-sidebar { grid-area:ops }
 .rail-sidebar .workspace-sidebar { height:100%; width:100%; max-height:none }
-.rail-dock:not([data-edge=bottom]) { width:min(var(--width),36vw) }
+.rail-dock:not([data-edge=bottom]):has(#execution-body) { width:min(var(--width),36vw) }
+/* Collapsing either side returns the same trading strip below the chart.
+   The full risk summary stays in view and reopening restores the chosen edge. */
+.station .rail-dock:not([data-edge=bottom]):not(:has(#execution-body)) {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  width: auto;
+}
+.station:has(.rail-sidebar[data-edge=bottom]) .rail-dock:not([data-edge=bottom]):not(:has(#execution-body)) {
+  grid-row: 3;
+}
 .station[data-open=true] .rail-sidebar:not([data-edge=bottom]) { width:min(var(--sideWidth),36vw) }
 .station[data-open=true] .rail-sidebar[data-edge=bottom] { height:min(34dvh,var(--sideHeight)) }
-.rail-dock[data-edge=bottom] .trading-dock:has(#execution-body) { max-height:none }
-.station[data-open=false] .rail-sidebar[data-edge=bottom], .station[data-open=false] .rail-sidebar > :is(.rail-grip,.rail-size), .rail-dock[data-edge=bottom]:not(:has(#execution-body)) .rail-size { display:none }
+.rail-dock[data-edge=bottom] .trading-dock:has(#execution-body) {
+  height: var(--height, auto);
+  min-height: 160px;
+  max-height: min(var(--height, 18rem), 44dvh);
+}
+.station[data-open=false] .rail-sidebar[data-edge=bottom], .station[data-open=false] .rail-sidebar > :is(.rail-grip,.rail-size), .rail-dock:not(:has(#execution-body)) .rail-size { display:none }
 .rail-size { position:absolute; z-index:16; touch-action:none;cursor:ew-resize;inset:0 auto 0 -3px; width:6px }
 .rail[data-edge=left] .rail-size { left:auto;right:-3px }
 .rail[data-edge=bottom] .rail-size { inset:-3px 0 auto;width:auto;height:6px;cursor:ns-resize }
@@ -20,13 +35,14 @@
 .dock-zone { display:grid; place-items:center; position:absolute; z-index:110; color:var(--color-ink);background:color-mix(in srgb,var(--color-surface-2) 92%,transparent); border:1px dashed var(--color-focus);border-radius:var(--radius-panel);font-weight:600 }
 .dock-zone:hover { background:var(--color-surface-3) }
 .zone-left{ inset:1rem auto 30% 1rem;width:24% }.zone-right{ inset:1rem 1rem 30% auto;width:24% }.zone-bottom{ inset:74% 1rem 1rem }
-html[data-focus-mode] .station .rail-sidebar,.station[data-clean=true] .rail-sidebar,.station[data-clean=true] .rail-dock:not(:has(.text-caution-bright,[role=alert])) { display:none }
+html:is([data-focus-mode],[data-interface=minimal]) .station[data-open=false] .rail-sidebar,
+.station[data-clean=true][data-open=false] .rail-sidebar,.station[data-clean=true] .rail-dock:not(:has(#execution-body,.text-caution-bright,[role=alert])) { display:none }
 html[data-hide-navigation]:not([data-focus-mode]) .workspace-topbar:not(:hover,:focus-within) .desk-nav { position:absolute;transform:translateY(calc(2px - 100%));inset:0 0 auto;z-index:91 }
 html[data-hide-navigation]:not([data-focus-mode]) .workspace-topbar .desk-nav { position:absolute; inset:0 0 auto;z-index:91;transition:transform .12s }
 html[data-hide-navigation]:not([data-focus-mode]) .workspace-topbar:not(:focus-within) .desk-nav:not(:hover) { transform:translateY(calc(3px - 100%)) }
 .station[data-auto=true] .rail:not(:hover,:focus-within,:has([role=alert],[aria-modal=true],.text-caution-bright)) { overflow:clip }
 .station[data-auto=true] .rail-sidebar:not(:hover,:focus-within,:has([aria-modal=true])):not([data-edge=bottom]) { width:1.4rem }
-.station[data-auto=true] .rail-dock:not(:hover,:focus-within,:has(.text-caution-bright,[role=alert])):not([data-edge=bottom]) { width:1.4rem }
+.station[data-auto=true] .rail-dock:has(#execution-body):not(:hover,:focus-within,:has(.text-caution-bright,[role=alert])):not([data-edge=bottom]) { width:1.4rem }
 .station[data-auto=true] .rail[data-edge=bottom]:not(:hover,:focus-within,:has(.text-caution-bright,[role=alert])) { height:var(--ui-row) }
 .station-modal { position:fixed; inset:0; margin:auto; width:min(40rem,96vw); max-height:90dvh; color:var(--color-ink);background:var(--color-surface-1);border:1px solid var(--color-line-strong);border-radius:var(--radius-panel);font-size:var(--text-ui-table);overscroll-behavior:contain }
 .station-modal::backdrop { background:var(--ui-overlay) }
@@ -44,10 +60,55 @@ html[data-hide-navigation]:not([data-focus-mode]) .workspace-topbar:not(:focus-w
 .station-modal button:hover { background:var(--color-surface-3);color:var(--color-ink) }
 .station-notice { position:fixed;z-index:180;max-width:min(32rem,90vw);top:6rem;right:1rem;padding:.75rem;background:var(--color-surface-2);border:1px solid var(--color-line-strong);border-radius:var(--radius-control);color:var(--color-ink);pointer-events:none }
 @media(max-width:1050px) {
- .station[data-open=true] .rail-sidebar:not([data-edge=bottom]){position:absolute;grid-area:auto;inset:0 0 0 auto;width:min(24rem,95vw);z-index:45;box-shadow:var(--shadow-overlay)}
+ .station[data-open=true] .rail-sidebar:not([data-edge=bottom]){position:absolute;grid-area:auto;inset:0 0 0 auto;width:min(25rem,100%);z-index:85;box-shadow:var(--shadow-overlay)}
  .station[data-open=true] .rail-sidebar[data-edge=left]{right:auto;left:0}
- .rail .workspace-sidebar > div:first-child > button {display:grid}
- .workspace-topbar .chart-tools {overflow-x:auto;scrollbar-width:thin}
- .workspace-topbar .chart-tools>div:first-child{min-width:22rem}
 }
 @media(max-width:650px){.station-presets,.station-choices{grid-template-columns:1fr}.station .rail-dock:not([data-edge=bottom]){width:50vw}}
+
+/* A short landscape viewport has room for the order ticket beside the chart. */
+@media (max-height: 510px) and (min-width: 600px) {
+  .station:has(.rail-dock[data-edge=bottom] #execution-body) {
+    display: flex;
+  }
+  .station .rail-dock[data-edge=bottom]:has(#execution-body) {
+    --height: 100%;
+    width: clamp(18rem, 42vw, 28rem);
+    max-width: 50vw;
+    border-left: 1px solid var(--color-line-strong);
+  }
+  .station .rail-dock[data-edge=bottom] .trading-dock:has(#execution-body) { min-height: 0; max-height: none; }
+  .station .rail-dock[data-edge=bottom]:has(#execution-body) .rail-size { display: none; }
+  .station[data-open=true] .rail-sidebar[data-edge=bottom] {
+    position: absolute;
+    inset: auto 0 0;
+    height: 88%;
+    z-index: 85;
+    box-shadow: var(--shadow-overlay);
+  }
+}
+@media (max-width: 650px) {
+  .station[data-open=true] .rail-sidebar:not([data-edge=bottom]) { width: 100%; }
+  .station[data-open=true] .rail-sidebar:not([data-edge=bottom]) .rail-size { display: none; }
+}
+
+/* Reveal edge controls without resizing the canvas under the pointer. */
+html[data-focus-mode] #chart-workspace > .drawing-toolbar {
+  position: absolute;
+  inset: 0 auto 0 0;
+}
+html[data-focus-mode] #chart-workspace > .drawing-toolbar:not(:hover,:has(:focus-visible,[role=menu])) {
+  left: auto;
+  right: calc(100% - 5px);
+  opacity: 0;
+}
+html[data-focus-mode] .station[data-risk=false] > .rail-dock:not(:has(#execution-body,.text-caution-bright,[role=alert])) {
+  grid-area: auto;
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 60;
+}
+html[data-focus-mode] .station[data-risk=false] > .rail-dock:not(:hover,:has(#execution-body,.text-caution-bright,[role=alert],:focus-visible)) {
+  bottom: auto;
+  top: calc(100% - 5px);
+  opacity: 0;
+}

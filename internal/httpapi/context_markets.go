@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 
 	"market-replay/internal/bars"
@@ -44,7 +45,7 @@ func (s *Server) compareMarket(m *marketContext, primary []contextBar, other str
 		if feed == "5s" {
 			step = 5
 		}
-		err := s.Registry.WithDataset(other, feed, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
+		err := s.Registry.WithRange(context.Background(), other, feed, end-15*60, end-1, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
 			var scratch [15]contextBar
 			paired := contextMinutes(scratch[:0], f, step, end-15*60, end)
 			if !covers(paired, end-15*60, end) {
@@ -77,7 +78,7 @@ func (s *Server) contextVIX(m *marketContext, window []contextBar, end int64) er
 	if !covers(window[fromTime(window, start):fromTime(window, finish)], start, finish) {
 		return nil
 	}
-	err := s.Registry.WithDataset("VIX", "1m", func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
+	err := s.Registry.WithRange(context.Background(), "VIX", "1m", start, start, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
 		i := f.IndexAtOrBefore(start)
 		if i >= 0 && f.TsAt(i) == start {
 			setVIX(m, f, int64(f.CloseAt(i)))

@@ -30,6 +30,42 @@ web-build: web-install
 web-dev:
 	cd web && pnpm dev
 
+.PHONY: trtrade-install trtrade-run trtrade-build trtrade-stream trtrade-backfill trtrade-sync trtrade-open
+trtrade-stream:
+	python3 -m pipeline.trtrade --stream
+
+trtrade-backfill:
+	python3 -m pipeline.trtrade --backfill
+
+trtrade-sync:
+	python3 -m pipeline.market_sync push --kind trtrade
+
+trtrade-open:
+	python3 -m pipeline.market_sync run --trtrade --symbols "$${REPLAY_SYMBOLS:-NQ,ES,QQQ}" \
+	    --from "$${REPLAY_FROM:-$$(date -u -d "$$(date -u +%Y-%m-01) -1 month" +%Y-%m)}" --to "$${REPLAY_TO:-$$(date -u +%Y-%m)}"
+trtrade-install:
+	bash deploy/install-trtrade.sh
+
+trtrade-build:
+	$(MAKE) build BINARY=bin/replay-trtrade
+
+trtrade-run:
+	python3 -m pipeline.trtrade.player
+.PHONY: market-replay
+market-replay:
+	@case "$$REFRESH" in \
+	    1) exec ./market-replay --refresh ;; \
+	    ''|0) exec ./market-replay ;; \
+	    *) echo 'REFRESH must be 0 or 1' >&2; exit 2 ;; \
+	esac
+
+.PHONY: sync-build sync-run
+sync-build:
+	$(MAKE) build BINARY=bin/replay-synced
+
+sync-run:
+	python3 -m pipeline.market_sync run
+
 .PHONY: data-download
 data-download:
 	@bash deploy/download-data.sh

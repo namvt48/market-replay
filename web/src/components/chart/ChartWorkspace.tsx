@@ -13,16 +13,17 @@ import { ChartTile } from './ChartTile'
 import { DrawingToolbar } from './DrawingToolbar'
 import { ResizableChartLayout } from './ResizableChartLayout'
 import { ReplayBar } from '../replay-bar/ReplayBar'
+import { challengeRoute } from '../../research/challenge-guard'
+import { SavedLayoutBar } from './SavedLayoutBar'
 
 function useTabbedLayout(paneCount: number): boolean {
-  const query = (): boolean => window.innerWidth < 768 || (window.innerWidth < 1024 && paneCount > 2)
-  const [tabbed, setTabbed] = useState(query)
+  const [width, setWidth] = useState(() => window.innerWidth)
   useEffect(() => {
-    const update = (): void => setTabbed(window.innerWidth < 768 || (window.innerWidth < 1024 && paneCount > 2))
+    const update = () => setWidth(window.innerWidth)
     window.addEventListener('resize', update)
     return () => window.removeEventListener('resize', update)
-  }, [paneCount])
-  return tabbed
+  }, [])
+  return width < 768 || (width < 1024 && paneCount > 2)
 }
 
 interface DetachedPanePlaceholderProps {
@@ -149,11 +150,12 @@ export function ChartWorkspace(): ReactElement {
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {visibleMaximizedPaneId ? <div className="min-h-0 flex-1">{renderPane(visibleMaximizedPaneId)}</div> : tabbed ? (
             <div className="flex min-h-0 flex-1 flex-col">
-              <div className="flex h-9 shrink-0 overflow-x-auto border-b border-line bg-surface-1">{visibleIds.map((id) => <button key={id} type="button" onClick={() => activate(id)} aria-pressed={state.activePaneId === id} className="min-w-20 border-b-2 border-transparent px-3 text-ui-control font-medium text-muted aria-pressed:border-active aria-pressed:text-ink">{intervalLabel(state.panes[id].timeframe)}</button>)}</div>
+              {visibleIds.length > 1 && <div className="flex h-9 shrink-0 overflow-x-auto border-b border-line bg-surface-1">{visibleIds.map((id) => <button key={id} type="button" onClick={() => activate(id)} aria-pressed={state.activePaneId === id} className="min-w-20 border-b-2 border-transparent px-3 text-ui-control font-medium text-muted aria-pressed:border-active aria-pressed:text-ink">{intervalLabel(state.panes[id].timeframe)}</button>)}</div>}
               <div className="min-h-0 flex-1">{renderPane(activeMainPaneId)}</div>
             </div>
           ) : <div className="min-h-0 flex-1">{visibleRoot ? <ResizableChartLayout node={visibleRoot} renderPane={renderPane} onResize={(splitId, ratio, totalSize) => dispatch({ type: 'resize', splitId, ratio, totalSize })} /> : renderPane(state.activePaneId)}</div>}
         </div>
+        {!challengeRoute && <SavedLayoutBar />}
         <ReplayBar minimumTimeframe={minimumTimeframe} />
       </div>
       {Object.entries(popouts).map(([paneId, target]) => {

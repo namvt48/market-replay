@@ -33,6 +33,7 @@ interface ToastTrade {
 export function TradeCloseToast() {
   const replay = useReplaySelector((snapshot) => ({
     sessionId: snapshot.sessionId,
+    restoreCount: snapshot.journalRestoreCount,
     mode: snapshot.replayMode,
     metadata: snapshot.activeSymbol ?? snapshot.symbol,
     trades: snapshot.journal ?? snapshot.evalFill?.trades ?? snapshot.fill?.trades,
@@ -50,12 +51,13 @@ export function TradeCloseToast() {
   const [toast, setToast] = useState<ToastTrade | null>(null)
   const [hover, setHover] = useState(false)
   const [focus, setFocus] = useState(false)
-  const seen = useRef({ owner, trades: replay.trades })
+  const seen = useRef({ owner, trades: replay.trades, restoreCount: replay.restoreCount })
 
   useEffect(() => {
     const previous = seen.current
-    seen.current = { owner, trades: replay.trades }
-    if (!owner || owner !== previous.owner || !replay.trades || !previous.trades) return
+    seen.current = { owner, trades: replay.trades, restoreCount: replay.restoreCount }
+    if (!owner || owner !== previous.owner || previous.restoreCount !== replay.restoreCount) return
+    if (!replay.trades || !previous.trades) return
     if (replay.trades === previous.trades || replay.trades.length < previous.trades.length) return
     // A multi-pane journal can insert a close in the middle of a timestamp
     // tie. Never attach the active chart to a different symbol's trade.
@@ -69,7 +71,7 @@ export function TradeCloseToast() {
     }))
     const capturedAt = Date.now()
     const record = (dataUrl?: string) => {
-      if (seen.current.owner !== owner) return
+      if (seen.current.owner !== owner || seen.current.restoreCount !== replay.restoreCount) return
       for (const [index, trade] of snapshots.entries()) {
         const key = reviewDocumentKey(sourceType, sourceId, trade.id)
         const state = useReviewStore.getState()
@@ -81,7 +83,7 @@ export function TradeCloseToast() {
       }
     }
     void captureActiveChart().then(record, () => record())
-  }, [owner, replay.metadata, replay.trades, sourceId, sourceType])
+  }, [owner, replay.metadata, replay.trades, replay.restoreCount, sourceId, sourceType])
 
   useEffect(() => {
     if (toast && owner !== toast.tradeSnapshot.sourceType + ':' + toast.tradeSnapshot.sourceId) {
@@ -105,8 +107,8 @@ export function TradeCloseToast() {
     <div role="status" data-toast="trade" aria-label="Trade closed quick grade"
       onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
       onFocus={() => setFocus(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false) }}
-      className="fixed right-4 bottom-16 z-50 max-h-[calc(100dvh-5rem)] w-[min(22rem,calc(100vw-2rem))] space-y-3 overflow-y-auto rounded-panel border border-line-strong bg-surface-1 p-3 shadow-overlay">
-      <div className="flex items-center gap-2 border-b border-line pb-2">
+      className="fixed right-4 bottom-16 z-[80] max-h-[calc(100dvh-5rem)] w-[min(22rem,calc(100vw-2rem))] max-lg:top-2 max-lg:right-2 max-lg:bottom-auto max-lg:max-h-[42dvh] max-lg:w-[min(22rem,calc(100vw-1rem))] space-y-3 overflow-y-auto rounded-panel border border-line-strong bg-surface-1 p-3 shadow-overlay">
+      <div className="sticky top-0 flex items-center gap-2 border-b border-line bg-surface-1 pb-2">
         <span className="mr-auto text-ui-body font-medium text-ink">{toast.count > 1 ? <>{toast.count} · Closed together</> : 'Trade closed'}</span>
         <SaveStatus />
         <button type="button" onClick={() => { setToast(null); setHover(false); setFocus(false) }} aria-label="Dismiss quick grade" className="tool-button"><X size={16} /></button>

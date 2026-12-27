@@ -91,7 +91,7 @@ export function OrdersLedger({ symbol, fill, locked, onTicket }: LedgerProps): R
         <td data-label="Order">{roles[order.role]} · {symbol.symbol}</td><td data-label="Side">{orderSides[order.side]}</td><td data-label="Type">{orderTypes[order.type]}</td>
         <td data-label="Qty" className="font-mono">{order.qty}</td><td data-label="Price" className="font-mono">{order.priceTicks === null ? '—' : price(symbol, order.priceTicks)}</td>
         <td data-label="Status" className={order.active ? 'text-active-bright' : 'text-muted'}>{orderStatus(order, fill)}</td>
-        <td data-label="Actions">{cancel === order && !locked ? <>
+        <td className="ledger-actions" data-label="Actions">{cancel === order && !locked ? <>
           <button type="button" onClick={() => setCancel(null)}>Keep</button>
           <button type="button" className="text-loss-bright" onClick={event => { if (event.detail < 2) withdraw(order) }}>{order.role === 'entry' && fill.orders.some(item => item.parentId === order.id) ? 'Cancel bracket' : 'Confirm cancel'}</button>
         </> : <>
@@ -119,7 +119,7 @@ export function TradeLedger({ trades, symbol }: TradesProps): ReactElement {
     useUiStore.getState().openReview({ type: evaluation ? 'evaluation' : 'session', id: owner, title: symbol.symbol }, trade.id)
   }
   if (hideResults) return <p className="ledger-empty" role="status">{message}</p>
-  if (!trades.length) return <div className="ledger-empty">Closed {symbol.symbol} trades appear here after an exit fills.</div>
+  if (!trades.length) return <div className="ledger-empty">{symbol.symbol}{' · '}Closed trades appear here after an exit fills.</div>
   return <>
     <table className="execution-ledger" aria-label="Closed trades">
       <thead><tr><th>Exit time</th><th>Position</th><th>Entry</th><th>Exit</th><th>Reason</th><th>Net</th>{privacy === 'full' && <th>R</th>}{owner && <th>Journal</th>}</tr></thead>

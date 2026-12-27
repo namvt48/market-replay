@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { parseChartWorkspaceState } from './layout-storage'
 import type { ChartWorkspaceState } from './types'
 import { preferenceStorage } from '../store/preference-sync'
+import { chartIndicatorsSchema } from './chart-templates'
 
 const STORAGE_KEY = 'market-replay:saved-chart-layouts'
 const savedLayoutSchema = z.object({
@@ -9,6 +10,7 @@ const savedLayoutSchema = z.object({
   name: z.string().min(1).max(40),
   updatedAt: z.number().int().nonnegative(),
   state: z.unknown(),
+  indicatorsByView: z.record(z.string(), chartIndicatorsSchema).optional(),
 })
 const savedLayoutsSchema = z.array(savedLayoutSchema)
 
@@ -17,6 +19,7 @@ export interface SavedChartLayout {
   name: string
   updatedAt: number
   state: ChartWorkspaceState
+  indicatorsByView?: Record<string, z.infer<typeof chartIndicatorsSchema>>
 }
 
 interface LayoutStorage extends Pick<Storage, 'getItem' | 'setItem'> {}
@@ -31,7 +34,28 @@ export function loadSavedLayouts(storage: Pick<Storage, 'getItem'> = preferenceS
   }
 }
 
-export function saveNamedLayout(name: string, state: ChartWorkspaceState, storage: LayoutStorage = preferenceStorage): SavedChartLayout[] {
+const listeners = new Set<() => void>()
+
+export function subscribeSavedLayouts(listener: () => void) {
+  listeners.add(listener)
+  const changed = (event: StorageEvent) => { if (event.key === STORAGE_KEY || event.key === null) listener() }
+  window.addEventListener('storage', changed)
+  return () => {
+    listeners.delete(listener)
+    window.removeEventListener('storage', changed)
+  }
+}
+
+export const savedLayoutsSnapshot = () => preferenceStorage.getItem(STORAGE_KEY)
+
+function persistLayouts(storage: LayoutStorage, next: SavedChartLayout[]) {
+  storage.setItem(STORAGE_KEY, JSON.stringify(next))
+  if (storage === preferenceStorage) listeners.forEach(notify => notify())
+  return next
+}
+
+export function saveNamedLayout(name: string, state: ChartWorkspaceState, storage: LayoutStorage = preferenceStorage,
+  indicatorsByView?: SavedChartLayout['indicatorsByView']): SavedChartLayout[] {
   const normalizedName = name.trim()
   if (!normalizedName) throw new Error('Enter a layout name')
   if (normalizedName.length > 40) throw new Error('Layout name must be 40 characters or fewer')
@@ -42,14 +66,11 @@ export function saveNamedLayout(name: string, state: ChartWorkspaceState, storag
     name: normalizedName,
     updatedAt: Date.now(),
     state: structuredClone(state),
+    indicatorsByView,
   }
-  const next = [saved, ...current.filter((layout) => layout.id !== saved.id)]
-  storage.setItem(STORAGE_KEY, JSON.stringify(next))
-  return next
+  return persistLayouts(storage, [saved, ...current.filter((layout) => layout.id !== saved.id)])
 }
 
 export function deleteSavedLayout(id: string, storage: LayoutStorage = preferenceStorage): SavedChartLayout[] {
-  const next = loadSavedLayouts(storage).filter((layout) => layout.id !== id)
-  storage.setItem(STORAGE_KEY, JSON.stringify(next))
-  return next
+  return persistLayouts(storage, loadSavedLayouts(storage).filter((layout) => layout.id !== id))
 }

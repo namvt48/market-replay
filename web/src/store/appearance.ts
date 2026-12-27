@@ -5,13 +5,16 @@ import { normalizeHexColor } from '../replay/drawing-appearance'
 import { preferenceStorage } from './preference-sync'
 
 // Display preferences are device-local: monitor size and OS fonts vary.
-import { setLanguage } from '../locale/text'
-
 const key = 'market-replay:appearance:v1'
 export const themeNames = ['graphite', 'midnight', 'carbon', 'slate', 'light', 'paper', 'high-contrast', 'custom'] as const
+export const themeLabels: Record<(typeof themeNames)[number], string> = {
+  graphite: 'Graphite', midnight: 'Midnight', carbon: 'Carbon', slate: 'Slate', light: 'Light',
+  paper: 'Paper', 'high-contrast': 'High Contrast', custom: 'Custom',
+}
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i)
 const chartFont = z.enum(['inter', 'mono', 'system'])
 const schema = z.object({
+  interfaceMode: z.enum(['standard', 'minimal']).default('minimal'),
   theme: z.enum(themeNames).default('graphite'),
   chartTheme: z.enum(['auto', ...themeNames]).default('auto'),
   customSurface: hex.default('#19222c'),
@@ -32,7 +35,6 @@ const schema = z.object({
   scale: z.union([z.literal(90), z.literal(100), z.literal(110), z.literal(125)]).default(100),
   font: z.enum(['inter', 'system']).default('inter'),
   startup: z.enum(['home', 'replay', 'journal', 'analytics', 'research', 'practice', 'live']).default('replay'),
-  language: z.enum(['en', 'vi']).default('en'),
 })
 export type Appearance = z.infer<typeof schema>
 export const appearanceDefaults = schema.parse({})
@@ -73,6 +75,13 @@ export function chartPalette(prefs: Appearance) {
   const [backgroundColor, textColor, verticalGridColor, horizontalGridColor] = id === 'custom'
     ? [prefs.customBackground, foreground(prefs.customBackground), prefs.customGrid, prefs.customGrid]
     : palettes[id]
+  if (prefs.interfaceMode === 'minimal' && id !== 'high-contrast' && id !== 'custom') {
+    return {
+      backgroundColor, textColor,
+      verticalGridColor: mix(backgroundColor, verticalGridColor, 32),
+      horizontalGridColor: mix(backgroundColor, horizontalGridColor, 64),
+    }
+  }
   return { backgroundColor, textColor, verticalGridColor, horizontalGridColor }
 }
 
@@ -105,12 +114,17 @@ const fonts = {
 const textTokens = ['muted', 'dim', 'profit', 'profit-bright', 'loss', 'loss-bright', 'caution', 'caution-bright', 'evaluation']
 const overrides = ['active', 'active-bright', 'on-active', 'focus', 'ink', ...textTokens]
 
+export function interfaceScheme(theme: Appearance['theme'], customSurface: string) {
+  const light = theme === 'light' || theme === 'paper' || (theme === 'custom' && foreground(customSurface) === '#000000')
+  return light ? 'light' : 'dark'
+}
+
 function paintColors(root: HTMLElement) {
   const { theme, customSurface, accent } = current
   const style = root.style
   const custom = theme === 'custom'
-  const light = theme === 'paper' || theme === 'light' || (custom && foreground(customSurface) === '#000000')
-  root.dataset.scheme = light ? 'light' : 'dark'
+  root.dataset.scheme = interfaceScheme(theme, customSurface)
+  const light = root.dataset.scheme === 'light'
   style.setProperty('--custom-surface', customSurface)
   const palette = chartPalette(current)
   style.setProperty('--color-chart', palette.backgroundColor)
@@ -119,14 +133,24 @@ function paintColors(root: HTMLElement) {
   style.setProperty('--color-chart-grid-y', mix(palette.backgroundColor, palette.horizontalGridColor, current.gridOpacity))
   for (const token of overrides) style.removeProperty('--color-' + token)
   style.removeProperty('--ui-pressed')
+  style.removeProperty('--ui-selection')
   if (custom || accent !== 'auto') {
     const computed = getComputedStyle(root)
     const token = (name: string, fallback: string) => normalizeHexColor(computed.getPropertyValue('--color-' + name).trim(), fallback)
-    const surface = custom ? customSurface : token('surface-2', light ? '#edf0f5' : '#1b1f25')
-    const active = accent === 'auto' ? token('active', light ? '#2354cf' : '#285bd7') : accent
-    const bright = readable(active, surface)
+    const surface = custom ? customSurface : token('surface-1', light ? '#ffffff' : '#191e26')
+    const active = accent === 'auto' ? token('active', light ? '#2155cc' : '#295edc') : accent
+    const ink = foreground(surface)
+    const tint = mix(surface, active, 19)
+    // A mid-tone panel and its highlighted rows must support the same text color.
+    const selection = foreground(tint) === ink ? tint : mix(surface, light ? '#ffffff' : '#000000', 12)
+    style.setProperty('--ui-selection', selection)
+    const field = custom ? surface : token('surface-3', surface)
+    // Check against the less contrasting background for the chosen ink.
+    const selectionLuminance = luminance(selection)
+    const fieldLuminance = luminance(field)
+    const useSelection = light ? selectionLuminance < fieldLuminance : selectionLuminance > fieldLuminance
+    const bright = readable(active, useSelection ? selection : field)
     if (custom) {
-      const ink = foreground(surface)
       const colors = textTokens.map(name => readable(token(name, ink), surface))
       style.setProperty('--color-ink', ink)
       textTokens.forEach((name, i) => style.setProperty('--color-' + name, colors[i]))
@@ -152,10 +176,9 @@ function load(): Appearance {
 let current = { ...load(), update }
 const subscribers = new Set<() => void>()
 export function paintAppearance(root: HTMLElement): void {
-  root.lang = current.language
-  setLanguage(current.language)
+  root.lang = 'en'
   const { theme, density, scale, font, weight, borderContrast, chartFont, priceFont, crosshairStyle, crosshairWidth } = current
-  Object.assign(root.dataset, { theme, density, scale, font, weight, borderContrast })
+  Object.assign(root.dataset, { theme, density, scale, font, weight, borderContrast, interface: current.interfaceMode })
   root.style.setProperty('--chart-font-family', fonts[chartFont])
   root.style.setProperty('--price-font-family', fonts[priceFont])
   root.style.setProperty('--chart-crosshair-style', crosshairStyle)

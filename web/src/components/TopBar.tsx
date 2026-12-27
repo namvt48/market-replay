@@ -1,7 +1,8 @@
-import { SlidersHorizontal, CandlestickChart, Keyboard, PanelRightClose, PanelRightOpen, Rewind, Settings } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState, type ReactElement } from 'react'
+import { SlidersHorizontal, ChevronDown, Ellipsis, Keyboard, NotebookPen, PanelRightClose, PanelRightOpen, Rewind, Save, Settings } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactElement } from 'react'
+import { useDismissableLayer } from '../hooks/use-dismissable-layer'
 import { replayEngine } from '../replay/replay-engine'
-import { Navigation, FocusControl } from './Navigation'
+import { Navigation, InterfaceModes } from './Navigation'
 import { ChartWorkspaceControls } from './chart/ChartWorkspaceControls'
 import { useReplaySelector } from '../replay/use-replay'
 import { useUiStore } from '../store/ui-store'
@@ -60,6 +61,21 @@ export function TopBar({ layoutMenuRequest = 0, indicatorMenuRequest = 0, onOpen
   const showSearch = useUiStore(state => state.setCommandPaletteOpen)
   const [symbolBrowserOpen, setSymbolBrowserOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(() => new URLSearchParams(location.search).has('settings'))
+  const [expanded, setExpanded] = useState(false)
+  const more = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  function closeMenu() {
+    setExpanded(false)
+    trigger.current?.focus()
+  }
+  useDismissableLayer({
+    open: expanded,
+    layerRef: more,
+    onDismiss: reason => {
+      if (reason === 'escape') closeMenu()
+      else setExpanded(false)
+    },
+  })
   const [toolsOpen, setToolsOpen] = useState(false)
   useEffect(()=>{
     const open=()=>setToolsOpen(true)
@@ -86,58 +102,71 @@ export function TopBar({ layoutMenuRequest = 0, indicatorMenuRequest = 0, onOpen
     <header className="workspace-topbar relative shrink-0 border-b border-line bg-surface-1" aria-label="Workspace controls">
       <Navigation maskReports={replay.replayMode === 'active' && !allowJournal} session={replay.sessionId} onSearch={() => showSearch(true)}>
         <button type="button" onClick={() => setSettingsOpen(true)} className="tool-button" aria-label="Workspace settings" title="Workspace settings"><Settings size={16} strokeWidth={1.7} /></button>
-        <button type="button" onClick={onOpenShortcuts} className="tool-button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts · ?"><Keyboard size={16} strokeWidth={1.7} /></button>
       </Navigation>
       <div className="chart-tools">
-      <div className="flex min-w-0 flex-1 items-center gap-2 px-3">
-        <button type="button" onClick={() => setSymbolBrowserOpen(true)} aria-label={`Change symbol, current ${activeSymbol}`} aria-haspopup="dialog" className="topbar-control flex h-8 shrink-0 items-center gap-2 rounded-control bg-surface-2 px-2.5 text-left text-ink transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-active">
-          <CandlestickChart size={15} strokeWidth={1.8} className="shrink-0 text-ink" aria-hidden="true" />
-          <strong className="min-w-0 flex-1 truncate text-ui-title font-semibold">{activeSymbol || '—'}</strong>
+        <button type="button" onClick={() => setSymbolBrowserOpen(true)} aria-label={`Change symbol, current ${activeSymbol}`}
+          aria-haspopup="dialog" className="topbar-control instrument-picker" title={activeSymbol}>
+          <strong className="truncate">{activeSymbol || '—'}</strong>
+          <ChevronDown size={13} aria-hidden="true" />
         </button>
-
         <IntervalStrip active={activeTf} onSelect={setActiveTf} hasSecondsData={hasSecondsData} />
-        {replay.replayMode === 'inactive' && <ChartWorkspaceControls />}
-        {evalLocked ? null : (
-          <>
-            <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-line" />
-            <button
-              type="button"
-              disabled={replay.status !== 'ready' && replay.status !== 'buffering'}
-              onClick={() => replayEngine.beginReplaySelection()}
-              aria-label={replay.replayMode === 'inactive' ? 'Start bar replay' : 'Replay mode: select start bar'}
-              aria-pressed={replay.replayMode !== 'inactive'}
-              className="topbar-control flex h-8 shrink-0 items-center gap-1.5 rounded-control border border-line px-2.5 text-ui-control font-medium text-muted transition-colors hover:bg-surface-3 hover:text-ink disabled:cursor-wait disabled:opacity-40 aria-pressed:border-active/50 aria-pressed:bg-active/15 aria-pressed:text-active-bright"
-            >
-              <Rewind size={14} strokeWidth={1.9} />Replay
-            </button>
-          </>
-        )}
-        {activeSourceName ? (
-          <div className="hidden min-w-0 flex-1 items-center gap-2 overflow-hidden min-[1140px]:flex min-[1140px]:justify-center" aria-label={`Active ${evaluationRunning ? 'evaluation' : 'replay session'}`}>
-            <span title={activeSourceName} className="truncate text-ui-body font-semibold text-ink">{activeSourceName}</span>
-            <span className="hidden min-[1400px]:inline shrink-0 border-l border-line pl-2 text-ui-meta text-muted">{evaluationRunning ? 'Eval' : 'Session'}</span>
+        {!evalLocked && <button type="button"
+          disabled={replay.status !== 'ready' && replay.status !== 'buffering'}
+          onClick={() => replayEngine.beginReplaySelection()}
+          aria-label={replay.replayMode === 'inactive' ? 'Start bar replay' : 'Replay mode: select start bar'}
+          aria-pressed={replay.replayMode !== 'inactive'}
+          className="topbar-control start-replay text-ui-control">
+          <Rewind size={15} aria-hidden="true" /><span>Replay</span>
+        </button>}
+        {activeSourceName && (
+          <div className="chart-source" aria-label={`Active ${evaluationRunning ? 'evaluation' : 'replay session'}`}>
+            <span className="truncate" title={activeSourceName}>{activeSourceName}</span>
+            <span>{evaluationRunning ? 'Eval' : 'Session'}</span>
           </div>
-        ) : null}
-      </div>
-
-      <div className="flex shrink-0 items-center gap-1 px-2 text-ui-body text-muted">
-        {!evalLocked && replay.replayMode === 'active' && replay.sessionId === null ? <button type="button" onClick={() => { setSaveAt(replayEngine.getSnapshot().cursorTs); setSaveSessionOpen(true) }} className="topbar-control flex h-8 shrink-0 items-center gap-1.5 rounded-control border border-line-strong px-2.5 text-ui-control font-medium text-muted transition-colors hover:bg-surface-2 hover:text-ink" aria-label="Save temporary replay as session">Save session</button> : null}
-        {!evalLocked && replay.sessionId && replay.replayMode === 'active' && <button type="button" className="secondary-button h-8" onClick={() => { replayEngine.pause(); setDeciding(true) }}>Log decision</button>}
-        <button type="button" className="tool-button" aria-label="Replay tools" title="Replay tools" aria-haspopup="dialog" onClick={()=>setToolsOpen(true)}><SlidersHorizontal size={16}/></button>
-        {toolsOpen && <Suspense fallback={null}><ReplayTools close={()=>setToolsOpen(false)}/></Suspense>}
-        <StationMenu />
-        <LayoutMenu openRequest={layoutMenuRequest} />
-        <IndicatorMenu openRequest={indicatorMenuRequest} />
-        <FocusControl />
-        <button
-          type="button"
-          onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="topbar-control grid size-8 place-items-center rounded-control text-muted transition-colors hover:bg-surface-3 hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-active"
-          aria-label={sidebarOpen ? 'Hide operations panel' : 'Show operations panel'}
-        >
-          {sidebarOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
+        )}
+        {!evalLocked && replay.replayMode === 'active' && replay.sessionId === null && (
+          <button type="button" onClick={() => { setSaveAt(replayEngine.getSnapshot().cursorTs); setSaveSessionOpen(true) }}
+            className="topbar-control session-action" title="Save session" aria-label="Save temporary replay as session">
+            <Save size={16} aria-hidden="true" /><span>Save session</span>
+          </button>
+        )}
+        {!evalLocked && replay.sessionId && replay.replayMode === 'active' && (
+          <button type="button" className="topbar-control session-action" title="Log decision" aria-label="Log decision"
+            onClick={() => { replayEngine.pause(); setDeciding(true) }}>
+            <NotebookPen size={16} aria-hidden="true" /><span>Log decision</span>
+          </button>
+        )}
+        <div className="chart-utilities">
+          <IndicatorMenu openRequest={indicatorMenuRequest} />
+          <LayoutMenu openRequest={layoutMenuRequest} />
+          <div className="chart-more" ref={more}>
+            <button type="button" ref={trigger} aria-label="More chart tools" title="More chart tools"
+              aria-expanded={expanded} aria-controls="chart-utilities" className="tool-button" onClick={() => setExpanded(!expanded)}>
+              <Ellipsis size={19} />
+            </button>
+            <div id="chart-utilities" className="desk-popover" hidden={!expanded}
+              onClick={event => {
+                if (event.target instanceof Element && event.target.closest('button')) closeMenu()
+              }}>
+              <InterfaceModes />
+              {replay.replayMode === 'inactive' && <ChartWorkspaceControls />}
+              <button type="button" aria-label="Replay tools" aria-haspopup="dialog" onClick={() => setToolsOpen(true)}>
+                <SlidersHorizontal size={16}/>Replay tools
+              </button>
+              <StationMenu />
+              <button type="button" onClick={onOpenShortcuts} aria-label="Keyboard shortcuts">
+                <Keyboard size={16}/>Keyboard shortcuts<kbd>?</kbd>
+              </button>
+            </div>
+          </div>
+        </div>
+        {toolsOpen && <Suspense fallback={null}><ReplayTools close={() => setToolsOpen(false)}/></Suspense>}
+        <button type="button" onClick={() => setSidebarOpen(!sidebarOpen)}
+          className="tool-button sidebar-trigger" aria-expanded={sidebarOpen}
+          title={sidebarOpen ? 'Hide operations panel' : 'Show operations panel'}
+          aria-label={sidebarOpen ? 'Hide operations panel' : 'Show operations panel'}>
+          {sidebarOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
         </button>
-      </div>
       </div>
       {symbolBrowserOpen ? <Suspense fallback={null}><SymbolBrowserDialog symbols={replay.symbols} activeSymbol={activeSymbol} onClose={() => setSymbolBrowserOpen(false)} onSelect={(meta) => {
         if (!targetPaneId) return

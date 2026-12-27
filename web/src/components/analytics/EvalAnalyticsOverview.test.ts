@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AnalyticsPerformance } from '../../api/analytics'
+import { equityCurve } from './report-model'
 import { groupEvalEquityCurve } from './eval-analytics-period'
 
 const points: AnalyticsPerformance['equityCurve'] = [
@@ -12,6 +13,13 @@ const points: AnalyticsPerformance['equityCurve'] = [
 ]
 
 describe('groupEvalEquityCurve', () => {
+  it('keeps an intraday drawdown in the headline even after a same-day recovery', () => {
+    const daily = equityCurve(points, 50_000, 'day', 'UTC')
+    expect(daily.balances).toEqual([50_000, 50_250, 50_300])
+    expect(daily.drawdown).toEqual([0, 0, 0])
+    expect(daily.maxDrawdown).toBe(-50)
+  })
+
   it('keeps the last equity point in each selected evaluation period', () => {
     expect(groupEvalEquityCurve(points, 'all', 'UTC')).toHaveLength(6)
     expect(groupEvalEquityCurve(points, 'day', 'UTC').map((point) => point.tradeId)).toEqual([null, 't4', 't5'])

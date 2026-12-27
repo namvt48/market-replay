@@ -61,6 +61,7 @@ function WorkspaceShell({ active }: { active: boolean }) {
   const sessionActive = useReplaySelector((snapshot) => snapshot.sessionId !== null && snapshot.sessionStatus === 'active')
   const evaluationActive = useEvalStore((state) => state.phase === 'running')
   const setSidebarOpen = useUiStore((state) => state.setSidebarOpen)
+  const selecting = useReplaySelector((snapshot) => snapshot.replayMode === 'selecting')
   const sessions = active && new URLSearchParams(location.search).has('sessions')
   useEffect(() => {
     if (sessions) {
@@ -68,6 +69,9 @@ function WorkspaceShell({ active }: { active: boolean }) {
       setSidebarOpen(true)
     } else if (sessionActive || evaluationActive) setSidebarOpen(false)
   }, [evaluationActive, sessionActive, sessions, setSidebarOpen])
+  useEffect(() => {
+    if (selecting && window.innerWidth <= 1050) setSidebarOpen(false, false)
+  }, [selecting, setSidebarOpen])
   return (
     <div style={active ? undefined : { display: 'none' }} className="workspace-shell flex h-full min-h-0 flex-col overflow-hidden bg-surface-0 text-ink">
       {active && !challengeRoute && <EconomicCalendarChartSync />}

@@ -1,7 +1,7 @@
 package httpapi
 
 import (
-	"errors"
+	"context"
 	"math"
 
 	"market-replay/internal/analytics"
@@ -19,18 +19,35 @@ type barsMarketData struct {
 
 // Use the same raw feed as replay. A 1m candle is not a substitute for an
 // elapsed 5s bar: its high and low may still be in the future.
-func (m *barsMarketData) withDataset(symbol, timeframe string, fn func(f *bars.BarFile, cal *bars.Calendar, tag string) error) error {
-	if m.session.Kind != model.SessionKindLive {
-		err := m.registry.WithDataset(symbol, "5s", fn)
-		if !errors.Is(err, bars.ErrUnknownSymbolTF) {
-			return err
+func (m *barsMarketData) feed(symbol, timeframe string) string {
+	for _, meta := range m.registry.Symbols() {
+		if meta.Symbol == symbol {
+			if _, ok := meta.Ranges["5s"]; ok && m.session.Kind != model.SessionKindLive {
+				return "5s"
+			}
+			if _, ok := meta.Ranges["1m"]; ok {
+				return "1m"
+			}
 		}
 	}
-	err := m.registry.WithDataset(symbol, "1m", fn)
-	if !errors.Is(err, bars.ErrUnknownSymbolTF) || timeframe == "1m" {
-		return err
+	return timeframe
+}
+func (m *barsMarketData) withDataset(symbol, timeframe string, windows []analytics.TimeWindow, fn func(*bars.BarFile, *bars.Calendar, string) error) error {
+	if len(windows) == 0 {
+		return nil
 	}
-	return m.registry.WithDataset(symbol, timeframe, fn)
+	lo, hi := windows[0].FromTs, windows[0].ToTs
+	for _, w := range windows[1:] {
+		lo = min(lo, w.FromTs)
+		hi = max(hi, w.ToTs)
+	}
+	if m.session.Kind == model.SessionKindReplay || m.session.Kind == model.SessionKindEval {
+		hi = min(hi, m.session.CursorTs)
+	}
+	if hi < lo {
+		return nil
+	}
+	return m.registry.WithRange(context.Background(), symbol, m.feed(symbol, timeframe), lo, hi, fn)
 }
 
 func (m *barsMarketData) window(f *bars.BarFile, w analytics.TimeWindow) bars.Window {
@@ -60,7 +77,7 @@ func (m *barsMarketData) TickValueCents(symbol string) (float64, bool) {
 // bars leaves the corresponding entry at its Found:false zero value.
 func (m *barsMarketData) ForwardExtremesBatch(symbol, timeframe string, windows []analytics.TimeWindow) []analytics.ForwardExtreme {
 	out := make([]analytics.ForwardExtreme, len(windows))
-	_ = m.withDataset(symbol, timeframe, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
+	_ = m.withDataset(symbol, timeframe, windows, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
 		for i, w := range windows {
 			win := m.window(f, w)
 			if win.Len() == 0 {
@@ -90,7 +107,7 @@ func (m *barsMarketData) ForwardExtremesBatch(symbol, timeframe string, windows 
 // scenario). An unknown dataset or an empty window leaves Found:false.
 func (m *barsMarketData) PriceBarsBatch(symbol, timeframe string, windows []analytics.TimeWindow) []analytics.PriceWindow {
 	out := make([]analytics.PriceWindow, len(windows))
-	_ = m.withDataset(symbol, timeframe, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
+	_ = m.withDataset(symbol, timeframe, windows, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
 		for i, w := range windows {
 			win := m.window(f, w)
 			if win.Len() == 0 {

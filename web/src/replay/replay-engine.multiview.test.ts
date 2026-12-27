@@ -177,6 +177,56 @@ describe('ReplayEngine multi-view invariant', () => {
     engine.destroy()
   })
 
+  it('updates a background-only study at each paused cursor, including rewind', async () => {
+    const engine = new ReplayEngine()
+    const second = adapter()
+    await engine.registerChartView('clock', document.createElement('div'), adapter().value, '1m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+    await engine.registerChartView('study', document.createElement('div'), second.value, '5m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+    await engine.seek(120)
+    engineMocks.runIndicator.mockImplementation(async (_s, _tf, _id, at) => ({ draws: [], plots: [], legend: String(at) }))
+    engine.addIndicator({ id: 'background', name: 'Background', version: 1, inputs: [], meta: { onMainPanel: true } }, 'study')
+    const legend = () => second.setIndicators.mock.lastCall?.[0]?.[0]?.legend
+    await vi.waitFor(() => expect(legend()).toBe('120'))
+    expect(engine.getSnapshot().indicators).toEqual([])
+    engine.stepForward()
+    await vi.waitFor(() => expect(legend()).toBe('180'))
+    engine.stepBack()
+    await vi.waitFor(() => expect(legend()).toBe('120'))
+    await engine.seek(60)
+    await vi.waitFor(() => expect(legend()).toBe('60'))
+    engine.destroy()
+  })
+
+  it('shares warmup pages and aborts obsolete cursor history even when a seek reuses raw bars', async () => {
+    const symbol = { ...apiData.symbol, ranges: { '1m': { from: 0, to: 2_000_000_000 } } }
+    engineMocks.fetchSymbols.mockResolvedValue([symbol])
+    engineMocks.fetchBarsAt.mockResolvedValue({ ...apiData.frame, ts: new Uint32Array([600, 660, 720, 780, 840]) })
+    const load = vi.fn<ViewportDataClient['load']>().mockResolvedValue({ bars: [], hasMore: false })
+    const engine = new ReplayEngine({ load })
+    const panes = [adapter(), adapter()]
+    for (const [id, pane] of panes.entries()) {
+      await engine.registerChartView(String(id), document.createElement('div'), pane.value, '1h', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+    }
+    load.mockClear()
+    const stale: AbortSignal[] = []
+    const prefix = { ...displayBars[0], time: 0, volume: 1000 }
+    load.mockImplementation(async ({ maxTs }, signal) => {
+      if (maxTs === 660) {
+        stale.push(signal)
+        await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+      }
+      return { bars: [{ ...prefix, volume: maxTs }], hasMore: false }
+    })
+    const old = engine.seek(660)
+    await vi.waitFor(() => expect(stale.length).toBeGreaterThan(0))
+    await engine.seek(780)
+    expect(stale.every(s => s.aborted)).toBe(true)
+    await old
+    await vi.waitFor(() => expect(panes.map(p => p.setHistory.mock.lastCall?.[0]?.at(-1)?.volume)).toEqual([780, 780]))
+    expect(load.mock.calls.map(([q]) => q.maxTs)).toEqual([660, 780])
+    engine.destroy()
+  })
+
   it('isolates added and removed indicators per chart view', async () => {
     const engine = new ReplayEngine()
     const first = adapter()
@@ -521,7 +571,7 @@ describe('ReplayEngine multi-view invariant', () => {
     view.fireReplayBarSelect(0)
     await vi.waitFor(() => expect(engine.getSnapshot().replayMode).toBe('active'))
 
-    expect(engineMocks.fetchBarsAt).toHaveBeenCalledWith('NQ', '5s', expect.any(Number), 3000, 10000)
+    expect(engineMocks.fetchBarsAt).toHaveBeenCalledWith('NQ', '5s', expect.any(Number), 3000, 10000, expect.any(AbortSignal))
     engine.setStepTimeframe('15s')
     engine.stepForward()
     expect(engine.getSnapshot()).toMatchObject({ stepTimeframe: '15s', cursorTs: 15 })
@@ -1048,6 +1098,53 @@ describe('ReplayEngine multi-view invariant', () => {
       unregister()
     }
   })
+  it('restores replay and studies when the saved Home timeframe finishes after pane registration', async () => {
+    const layout = createLayoutPreset('single')
+    const unregister = registerChartWorkspaceSnapshotBridge({ capture: () => layout, restore: vi.fn() })
+    const first = new ReplayEngine()
+    const reopened = new ReplayEngine()
+    try {
+      const pane = adapter()
+      await first.registerChartView('pane-1', document.createElement('div'), pane.value, '1m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+      first.beginReplaySelection()
+      pane.fireReplayBarSelect(120)
+      await vi.waitFor(() => expect(first.getSnapshot().replayMode).toBe('active'))
+      first.addIndicator({ id: 'trend', name: 'Trend', version: 1, meta: { onMainPanel: true }, inputs: [] })
+      first.destroy()
+      await reopened.registerChartView('pane-1', document.createElement('div'), adapter().value, '1h', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+      await reopened.setChartViewTimeframe('pane-1', '1m')
+      expect(reopened.getSnapshot()).toMatchObject({ replayMode: 'active', cursorTs: 120, indicators: [{ scriptId: 'trend' }] })
+    } finally {
+      reopened.destroy()
+      unregister()
+    }
+  })
+
+  it('keeps Home intact when the selected data window cannot restore its cursor', async () => {
+    const workspace = createLayoutPreset('single')
+    const unregister = registerChartWorkspaceSnapshotBridge({ capture: () => workspace, restore: vi.fn() })
+    const first = new ReplayEngine()
+    const reopened = new ReplayEngine()
+    try {
+      await first.registerChartView('pane-1', document.createElement('div'), adapter().value, '1m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+      first.addIndicator({ id: 'trend', name: 'Trend', version: 1, meta: { onMainPanel: true }, inputs: [] })
+      first.destroy()
+      const home = loadSessionWorkspaceSnapshot({ kind: 'home', id: 'home' })
+      expect(home?.cursorTs).toBe(0)
+      engineMocks.fetchSymbols.mockResolvedValue([{ ...apiData.symbol, marketSource: 'unified', ranges: { '1m': { from: 120, to: 240 } } }])
+      engineMocks.putWorkspaceSnapshot.mockClear()
+      await reopened.registerChartView('pane-1', document.createElement('div'), adapter().value, '1m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+      expect(reopened.getSnapshot().indicators[0]?.scriptId).toBe('trend')
+      window.dispatchEvent(new Event('pagehide'))
+      expect(loadSessionWorkspaceSnapshot({ kind: 'home', id: 'home' })).toEqual(home)
+      expect(engineMocks.putWorkspaceSnapshot).not.toHaveBeenCalled()
+      expect(reopened.getSnapshot().error).toContain('outside')
+    } finally {
+      reopened.destroy()
+      unregister()
+    }
+  })
+
   it('restores the latest Home workspace without creating a named session', async () => {
     const workspace = createLayoutPreset('single')
     const restoreLayout = vi.fn()
@@ -1088,9 +1185,11 @@ describe('ReplayEngine multi-view invariant', () => {
 
       engine = new ReplayEngine()
       const restoredView = adapter()
+      engineMocks.fetchBarsAt.mockClear()
       await engine.registerChartView('pane-1', document.createElement('div'), restoredView.value, '1m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
       await engine.restoreHomeWorkspace()
 
+      expect(engineMocks.fetchBarsAt.mock.calls.map(([, , at]) => at)).toEqual([180])
       expect(engineMocks.createSession).not.toHaveBeenCalled()
       expect(engine.getSnapshot()).toMatchObject({ replayMode: 'active', replayStartTs: 60, cursorTs: 180, qty: 3, sessionId: null })
       expect(engine.getSnapshot().indicators).toEqual([expect.objectContaining({ scriptId: 'line-study', inputs: { show_lines: false } })])
@@ -1436,6 +1535,27 @@ describe('ReplayEngine multi-view invariant', () => {
     engine.destroy()
   })
 
+  it('does not resume a journal or evaluation at the window edge instead of its saved cursor', async () => {
+    const engine = new ReplayEngine()
+    try {
+      await engine.registerChartView('pane-a', document.createElement('div'), adapter().value, '1m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+      await engine.resumeSession({
+        id: 'outside', name: '', symbol: 'NQ', tf: '1m', startTs: 60, cursorTs: 360,
+        equityCents: 1_000_000, status: 'paused', kind: 'replay', config: {}, createdAt: 60, updatedAt: 360,
+      })
+      expect(engine.getSnapshot()).toMatchObject({ sessionId: null, cursorTs: 0, error: expect.stringContaining('Session cursor') })
+      expect(engineMocks.patchSession).not.toHaveBeenCalled()
+      getEvalState().createEvaluation(EVAL_PRESETS[0], 'NQ', '1970-01-01', 360, 'America/New_York')
+      getEvalState().activateEvaluation()
+      await engine.syncEvaluationSession()
+      expect(engine.getSnapshot()).toMatchObject({ sessionId: null, cursorTs: 0, error: expect.stringContaining('Evaluation cursor') })
+      expect(engineMocks.createSession).not.toHaveBeenCalled()
+    } finally {
+      getEvalState().abandon()
+      engine.destroy()
+    }
+  })
+
   it('opens a journal without trades on the nearest timestamp in the data calendar', async () => {
     const engine = new ReplayEngine()
     const view = adapter()
@@ -1454,6 +1574,17 @@ describe('ReplayEngine multi-view invariant', () => {
     expect(engine.getSnapshot()).toMatchObject({ cursorTs: 240, sessionId: session.id, sessionStatus: 'active' })
     expect(view.focusTime).toHaveBeenCalledWith(240)
     expect(engineMocks.fetchCalendar).toHaveBeenCalledWith('NQ', '1m', 0, 300)
+    engine.destroy()
+  })
+
+  it('resolves a saved cursor without loading the entire multi-year calendar', async () => {
+    const engine = new ReplayEngine()
+    engineMocks.fetchSymbols.mockResolvedValue([{ ...apiData.symbol, ranges: { '1m': { from: 0, to: 2_000_000_000 } } }])
+    await engine.registerChartView('clock', document.createElement('div'), adapter().value, '1m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+    await engine.resumeSession({ id: 'bounded', name: '', symbol: 'NQ', tf: '1m', startTs: 60, cursorTs: 180,
+      equityCents: 1_000_000, status: 'paused', kind: 'replay', config: {}, createdAt: 60, updatedAt: 180 })
+    expect(engine.getSnapshot()).toMatchObject({ cursorTs: 180, sessionId: 'bounded' })
+    expect(engineMocks.fetchCalendar.mock.calls[0][3]).toBeLessThan(31 * 86400)
     engine.destroy()
   })
 
@@ -1721,6 +1852,49 @@ describe('ReplayEngine multi-view invariant', () => {
     }
   })
 
+  it('resets each pane to the selected cursor on forward and backward jumps without retaining stale studies', async () => {
+    const engine = new ReplayEngine()
+    const main = adapter(), peer = adapter()
+    try {
+      engineMocks.fetchSymbols.mockResolvedValue([apiData.symbol, { ...apiData.symbol, symbol: 'ES' }])
+      await engine.registerChartView('main', document.createElement('div'), main.value, '1m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+      await engine.registerChartView('peer', document.createElement('div'), peer.value, '1m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore(), 'ES')
+      await engine.seek(60)
+      engine.addIndicator({ id: 'cursor-study', name: 'Cursor', version: 1, meta: { onMainPanel: true }, inputs: [] }, 'main')
+      await vi.waitFor(() => expect(main.setIndicators.mock.lastCall?.[0]).toMatchObject([{ indicatorId: 'cursor-study' }]))
+      main.setIndicators.mockClear()
+      for (const at of [240, 120]) {
+        await engine.seek(at)
+        for (const pane of [main, peer]) {
+          const [bars, options] = pane.setHistory.mock.lastCall!
+          expect(bars.at(-1).time).toBe(at)
+          expect(options).toMatchObject({ preserveViewport: false, resetView: true })
+        }
+        expect(main.setIndicators).toHaveBeenCalledWith([])
+      }
+    } finally { engine.destroy() }
+  })
+
+  it('drops a pan page still in flight on manual reset without moving the replay clock', async () => {
+    const load = vi.fn<ViewportDataClient['load']>().mockResolvedValue({ bars: displayBars, hasMore: false })
+    const engine = new ReplayEngine({ load })
+    const pane = adapter()
+    try {
+      await engine.registerChartView('main', document.createElement('div'), pane.value, '1m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+      await engine.seek(180)
+      let finish!: () => void
+      load.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ bars: displayBars, hasMore: true }) }))
+      pane.setHistory.mockClear()
+      pane.fireViewportDemand({ direction: 'before', anchorTs: 60 })
+      engine.resetChartView('main')
+      finish()
+      await Promise.resolve()
+      expect(pane.setHistory).not.toHaveBeenCalled()
+      expect(pane.resetView).toHaveBeenCalled()
+      expect(engine.getSnapshot()).toMatchObject({ cursorTs: 180, eagerState: 'ready' })
+    } finally { engine.destroy() }
+  })
+
   it('preserves the manual chart viewport when replay is stepped backward', async () => {
     const engine = new ReplayEngine()
     const view = adapter()
@@ -1757,6 +1931,36 @@ describe('ReplayEngine multi-view invariant', () => {
     await vi.waitFor(() => expect(engine.getSnapshot().replayMode).toBe('active'))
     expect(engine.getSnapshot()).toMatchObject({ cursorTs: 1_020, replayStartTs: 1_020 })
     expect(engineMocks.createSession).toHaveBeenLastCalledWith('NQ', '1d', 1_020, { kind: 'replay', initialBalanceCents: 1_000_000 })
+    engine.destroy()
+  })
+
+  it('withholds a minute-only peer from chart, active quote and fills until the 5s clock closes its minute', async () => {
+    const master = { ...apiData.symbol, ranges: { '5s': { from: 60, to: 120 }, '1m': { from: 60, to: 120 } } }
+    const peer = { ...apiData.symbol, symbol: 'ES', ranges: { '1m': { from: 0, to: 240 } } }
+    engineMocks.fetchSymbols.mockResolvedValue([master, peer])
+    engineMocks.fetchBarsAt.mockImplementation(async symbol => symbol === 'ES' ? apiData.frame :
+      { ...apiData.frame, ts: new Uint32Array([60, 65, 110, 115, 120]) })
+    const load = vi.fn<ViewportDataClient['load']>().mockImplementation(async ({ maxTs }) => ({
+      bars: displayBars.filter(b => b.time <= maxTs), hasMore: false,
+    }))
+    const engine = new ReplayEngine({ load })
+    const pane = adapter()
+    await engine.registerChartView('master', document.createElement('div'), adapter().value, '5s', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+    await engine.registerChartView('peer', document.createElement('div'), pane.value, '1m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore(), 'ES')
+    engine.activateChartView('peer')
+    await engine.seek(110)
+    expect(pane.setHistory.mock.lastCall?.[0].map((bar: { time: number }) => bar.time)).toEqual([0])
+    expect(engine.getSnapshot()).toMatchObject({ cursorTs: 110, lastBar: { ts: 0 }, fill: { lastTs: 0 } })
+    engine.setStepTimeframe('5s')
+    engine.stepForward()
+    expect(engine.getSnapshot()).toMatchObject({ cursorTs: 115, lastBar: { ts: 60 }, fill: { lastTs: 60 } })
+    expect(pane.pushBars.mock.lastCall?.[0]).toEqual([displayBars[1]])
+    engine.stepForward()
+    expect(engine.getSnapshot()).toMatchObject({ cursorTs: 120, lastBar: { ts: 60 }, fill: { lastTs: 60 } })
+    engine.stepBack()
+    engine.stepBack()
+    expect(pane.setHistory.mock.lastCall?.[0].map((bar: { time: number }) => bar.time)).toEqual([0])
+    expect(engine.getSnapshot().lastBar?.ts).toBe(0)
     engine.destroy()
   })
 
@@ -1953,6 +2157,27 @@ describe('ReplayEngine multi-view invariant', () => {
     expect(engine.getSnapshot().timeframe).toBe('15m')
     expect(view.setHistory).toHaveBeenCalledTimes(1)
     engine.destroy()
+  })
+
+  it('keeps the requested H1 candle and study interval when a seek cancels its first page', async () => {
+    const load = vi.fn<ViewportDataClient['load']>().mockResolvedValue({ bars: [], hasMore: false })
+    const engine = new ReplayEngine({ load })
+    const view = adapter()
+    try {
+      await engine.registerChartView('pane-a', document.createElement('div'), view.value, '1m', DEFAULT_CHART_PANE_SETTINGS, new HoverBarStore())
+      engine.addIndicator({ id: 'cursor-study', name: 'Cursor', version: 1, meta: { onMainPanel: true }, inputs: [] })
+      load.mockImplementationOnce((_, signal) => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      }))
+      const change = engine.setChartViewTimeframe('pane-a', '1h')
+      await engine.seek(180)
+      await change
+      expect(view.setHistory.mock.lastCall?.[1].timeframe).toBe('1h')
+      expect(view.setHistory.mock.lastCall?.[0]).toHaveLength(1)
+      await vi.waitFor(() => expect(engineMocks.runIndicator.mock.lastCall?.slice(0, 4)).toEqual(['NQ', '1h', 'cursor-study', 180]))
+    } finally {
+      engine.destroy()
+    }
   })
 
   it('steps the fill engine once per raw bar while broadcasting to four panes', async () => {
@@ -2456,6 +2681,38 @@ describe('ReplayEngine indicator playback cadence', () => {
     expect(engine.getSnapshot()).toMatchObject({ cursorTs: 60, status: 'ready' })
     engine.stepForward()
     expect(engine.getSnapshot().cursorTs).toBe(120)
+    engine.destroy()
+  })
+
+  it('keeps a staged cursor when prefetch appends to the same stream during a slow study', async () => {
+    const { engine } = await playableEngineWithIndicator()
+    let releasePage!: (frame: BarFrame) => void
+    let releaseStudy!: (result: IndicatorRunResult) => void
+    engineMocks.fetchBarsAt.mockImplementationOnce(() => new Promise<BarFrame>(resolve => { releasePage = resolve }))
+    engineMocks.runIndicator.mockImplementationOnce(() => new Promise<IndicatorRunResult>(resolve => { releaseStudy = resolve }))
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+    engine.setSpeed(4)
+    const frames = startPlaybackFrames(engine)
+    await frames(1)
+    releasePage({ ...apiData.frame, ts: new Uint32Array([300, 360, 420, 480, 540]) })
+    await vi.advanceTimersByTimeAsync(0)
+    releaseStudy({ plots: [], draws: [], legend: 'cursor 180' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(engine.getSnapshot()).toMatchObject({ status: 'ready', playing: true, cursorTs: 180 })
+    engine.destroy()
+  })
+
+  it('does not request an empty page on every tick or stay in buffering after a failed edge read', async () => {
+    const { engine } = await playableEngineWithIndicator()
+    engineMocks.fetchBarsAt.mockClear()
+    engineMocks.fetchBarsAt.mockResolvedValueOnce({ ...apiData.frame, count: 0 }).mockRejectedValueOnce(new Error('offline'))
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+    engine.setSpeed(4)
+    const frames = startPlaybackFrames(engine)
+    await frames(2)
+    expect(engineMocks.fetchBarsAt).toHaveBeenCalledOnce()
+    await frames(1)
+    expect(engine.getSnapshot()).toMatchObject({ cursorTs: 240, status: 'ready', playing: false, error: 'offline' })
     engine.destroy()
   })
 

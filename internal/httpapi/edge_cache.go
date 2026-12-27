@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"market-replay/internal/analytics"
-	"market-replay/internal/bars"
 	"market-replay/internal/model"
 	"sync"
 )
@@ -52,8 +51,8 @@ func (s *Server) edgeKey(sess model.Session, trades []model.Trade, seed, it int6
 		}
 		seen[trade.Symbol] = true
 		tick, _ := md.TickValueCents(trade.Symbol)
-		err := md.withDataset(trade.Symbol, sess.Tf, func(_ *bars.BarFile, _ *bars.Calendar, tag string) error { return encode([]any{tag, tick}) })
-		if err != nil {
+		tag, err := s.Registry.Version(trade.Symbol, md.feed(trade.Symbol, sess.Tf))
+		if err != nil || encode([]any{tag, tick}) != nil {
 			return [32]byte{}
 		}
 	}

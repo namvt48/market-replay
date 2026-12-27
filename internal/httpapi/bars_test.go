@@ -45,6 +45,9 @@ func TestHandleChartBarsAt_AggregatesRequestedDisplayTimeframe(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
+	if control := rec.Header().Get("Cache-Control"); control != "private, no-cache" {
+		t.Fatalf("chart must revalidate when switching datasets, got %q", control)
+	}
 	var got []chartBarResponse
 	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
 		t.Fatal(err)

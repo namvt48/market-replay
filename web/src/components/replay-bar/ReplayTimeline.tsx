@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type SubmitEvent } from 'react'
 import { z } from 'zod'
 import { fetchEconWeek } from '../../api/client'
-import { uiText } from '../../locale/text'
 import { replayEngine } from '../../replay/replay-engine'
 import { sessionDateValue } from '../../replay/session-date'
 import { useReplaySelector } from '../../replay/use-replay'
@@ -111,7 +110,7 @@ export function ReplayTimeline() {
 function History(point: Point) {
   const { history, refresh } = useHistory(point)
   if (point.session && !history) return <p role="status">Loading replay history…</p>
-  if (history?.blocked) return <p role="alert">{uiText(history.warning ?? 'This replay is unavailable or sealed.')}
+  if (history?.blocked) return <p role="alert">{history.warning ?? 'This replay is unavailable or sealed.'}
     <button type="button" className="secondary-button" onClick={refresh}>Refresh</button></p>
   return <Navigator {...point} history={history} refresh={refresh} />
 }
@@ -156,7 +155,7 @@ function Navigator({ session, start, cursor, symbol, history, refresh }: Navigat
     <div className="rt-tools"><label>New York date <input type="date" className="field-input" value={day}
       min={sessionDateValue(start, zone)} max={sessionDateValue(cursor, zone)} onChange={e => changeDay(e.target.value)} /></label>
       <select aria-label="Filter events" className="field-input" value={filter} onChange={e => { setFilter(e.target.value); select({ at: selection.at }) }}>
-        <option value="">All events</option>{kinds.map(k => <option key={k} value={k}>{uiText(k)}</option>)}
+        <option value="">All events</option>{kinds.map(k => <option key={k} value={k}>{k}</option>)}
       </select>
       <button type="button" className="secondary-button" onClick={() => changeDay(sessionDateValue(cursor, zone))}>Current bar</button>
     </div>
@@ -166,7 +165,7 @@ function Navigator({ session, start, cursor, symbol, history, refresh }: Navigat
         if (event && marks && update(marks.filter(m => m.id !== event.id))) select({ at: event.at })
       }} />
     <p>Inspecting history does not rewind the ledger. NY open and close use regular weekday hours. Only released news is shown.</p>
-    {[history?.warning, news?.warning, error].map(w => w && <p key={w} role="alert">{uiText(w)}</p>)}
+    {[history?.warning, news?.warning, error].map(w => w && <p key={w} role="alert">{w}</p>)}
   </div>
 }
 
@@ -188,13 +187,13 @@ function Inspector({ items, event, at, symbol, session, risk, loading, select, a
     <div className="rt-list" role="group" aria-label="Timeline events">
       {!items.length && <p>{loading ? 'Loading news…' : 'No matching events through this bar.'}</p>}
       {items.map(i => <button type="button" key={i.id} onClick={() => select(i)} aria-pressed={event === i}>
-        <time>{time(i.at)}</time><span data-kind={i.kind}>{uiText(i.kind)}</span><span>{i.symbol} {uiText(i.label)} {i.detail}</span>
+        <time>{time(i.at)}</time><span data-kind={i.kind}>{i.kind}</span><span>{i.symbol} {i.label} {i.detail}</span>
       </button>)}
     </div>
     <section><div className="rt-tools"><strong>{time(at)} ET · {symbol}</strong>
       <button type="button" className="secondary-button" disabled={risk} title="Center the nearest loaded candle without changing replay time" onClick={() => focus(session, at)}>Focus chart</button></div>
       {risk && <p>Close positions and cancel working orders or tickets to move the chart.</p>}
-      {event && <p>{uiText(event.label)} {event.detail}</p>}
+      {event && <p>{event.label} {event.detail}</p>}
       <TimelinePreview key={at + ':' + symbol} at={at} symbol={symbol} image={event?.image} />
       {add && <form className="rt-tools" onSubmit={add}><input name="note" className="field-input" required maxLength={120} aria-label="Bookmark note" placeholder="Bookmark note" />
         <button className="secondary-button" type="submit">Add bookmark</button>
@@ -225,7 +224,7 @@ function Track({ from, to, cursor, items, chosen, select }: TrackProps) {
     <div className="rt-track">
       <input type="range" min={start} max={to} step="1" disabled={to === start} aria-label="Inspect replay time" value={chosen.at}
         aria-valuetext={time(chosen.at) + ' ET'} onChange={e => select({ at: e.target.valueAsNumber })} />
-      <div className="rt-pins">{items.map(i => <button key={i.id} type="button" tabIndex={-1} title={time(i.at) + ' · ' + uiText(i.label)}
+      <div className="rt-pins">{items.map(i => <button key={i.id} type="button" tabIndex={-1} title={time(i.at) + ' · ' + i.label}
         aria-pressed={chosen.id === i.id} data-kind={i.kind} style={{ left: offset(i.at) }} onClick={() => select(i)} />)}
         <span className="rt-needle" style={{ left: offset(chosen.at) }} />
       </div>

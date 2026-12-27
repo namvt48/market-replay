@@ -69,5 +69,6 @@
 
 .tv-interval-menu { display: flex; flex-direction: column; }
 .tv-interval-row[data-unit=Seconds] { order: -1; }
-.tv-interval-chip .tv-interval-star { opacity: .5; }
-.tv-interval-chip:hover .tv-interval-star, .tv-interval-star:focus-visible, .tv-interval-star[aria-pressed=true] { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .tv-interval-chip:not(:hover,:focus-within) .tv-interval-star[aria-pressed=false] { opacity: 0; }
+}

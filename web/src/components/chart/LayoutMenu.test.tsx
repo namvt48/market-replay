@@ -6,8 +6,13 @@ import { useChartWorkspace } from '../../chart-workspace/use-chart-workspace'
 import { paneIds } from '../../chart-workspace/layout-presets'
 import { useUiStore } from '../../store/ui-store'
 import { LayoutMenu } from './LayoutMenu'
+import { SavedLayoutBar } from './SavedLayoutBar'
+import type { ActiveIndicator } from '../../api/types'
 
-const engineMocks = vi.hoisted(() => ({ activateChartView: vi.fn(), setMarketSession: vi.fn(), setSyncFlags: vi.fn(), workspaceChanged: vi.fn() }))
+const engineMocks = vi.hoisted(() => ({
+  activateChartView: vi.fn(), setMarketSession: vi.fn(), setSyncFlags: vi.fn(), workspaceChanged: vi.fn(),
+  pause: vi.fn(), chartIndicators: vi.fn((): ActiveIndicator[] => []), applyChartIndicators: vi.fn(),
+}))
 vi.mock('../../replay/replay-engine', () => ({ replayEngine: engineMocks }))
 
 function LayoutCount() {
@@ -42,6 +47,27 @@ describe('LayoutMenu', () => {
     expect(screen.getByRole('status', { name: 'Chart count' })).toHaveTextContent('4')
   })
 
+  it('restores hidden studies separately from an empty pane via the bottom bar', async () => {
+    const user = userEvent.setup()
+    const hidden = { id: 'TV_SSMT', scriptId: 'TV_SSMT', name: 'SSMT', visible: false, inputs: { history: 25 } }
+    engineMocks.chartIndicators.mockReturnValueOnce([hidden]).mockReturnValueOnce([])
+    render(<ChartWorkspaceProvider><LayoutMenu /><SavedLayoutBar /><LayoutCount /></ChartWorkspaceProvider>)
+    const menu = screen.getByRole('button', { name: 'Chart layouts' })
+    await user.click(menu)
+    await user.click(screen.getByRole('button', { name: '2 charts vertical' }))
+    await user.click(menu)
+    await user.type(screen.getByLabelText('Layout name'), 'London')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: '1 chart' }))
+    const bar = screen.getByRole('navigation', { name: 'Saved chart layouts' })
+    await user.click(within(bar).getByRole('button', { name: 'London' }))
+    expect(screen.getByRole('status', { name: 'Chart count' })).toHaveTextContent('2')
+    expect(engineMocks.applyChartIndicators).toHaveBeenCalledWith('pane-1', [hidden])
+    expect(engineMocks.applyChartIndicators).toHaveBeenCalledWith('pane-2', [])
+    await user.click(menu)
+    await user.click(screen.getByRole('button', { name: 'Delete London' }))
+    expect(bar).not.toBeInTheDocument()
+  })
   it('adds charts past the old four-chart cap and removes back down without blocking', async () => {
     const user = userEvent.setup()
     render(<ChartWorkspaceProvider><LayoutMenu /><LayoutCount /></ChartWorkspaceProvider>)

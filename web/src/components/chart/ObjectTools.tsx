@@ -14,7 +14,6 @@ import {
 import { replayEngine } from '../../replay/replay-engine'
 import { normalizeTimeframe } from '../../replay/timeframe'
 import { useReplaySelector } from '../../replay/use-replay'
-import { uiText } from '../../locale/text'
 
 const field = 'h-8 min-w-0 rounded-control border border-line-strong bg-surface-1 px-2 text-ui-control text-ink'
 const button = 'h-8 rounded-control border border-line-strong bg-surface-2 px-2 text-ui-control hover:bg-surface-3 disabled:opacity-40'
@@ -30,7 +29,7 @@ function MagnetControls() {
   function update(patch: Partial<MagnetSettings>) {
     try { magnetSettings.update(patch); setError(false) } catch { setError(true) }
   }
-  return <fieldset className="grid gap-2 text-ui-control">
+  return <fieldset className="grid min-w-0 grid-cols-1 gap-2 text-ui-control">
     <legend className="mb-2 font-semibold">Drawing magnet</legend>
     <label className="flex items-center gap-2">
       <input type="checkbox" checked={settings.enabled} onChange={event => update({ enabled: event.target.checked })} />
@@ -42,7 +41,7 @@ function MagnetControls() {
     </label>
     {sources.map(([key, label]) => <label key={key} className="flex items-baseline gap-2">
       <input type="checkbox" checked={settings[key]} disabled={settings[key] && sources.filter(([k]) => settings[k]).length === 1}
-        onChange={event => update({ [key]: event.target.checked })} />{uiText(label)}
+        onChange={event => update({ [key]: event.target.checked })} />{label}
     </label>)}
     <p className="text-ui-meta text-muted">Uses loaded bars through the anchor only. Session levels use available history.</p>
     {error && <p role="alert">Could not save magnet settings</p>}
@@ -89,12 +88,12 @@ function ChartTemplates() {
     catch { setError('Could not delete chart template.') }
   }
   const overwrite = templates?.some(t => t.name.toLowerCase() === name.trim().toLowerCase())
-  return <section className="grid min-w-0 gap-2">
+  return <section className="grid min-w-0 grid-cols-1 gap-2">
     <h3 className="font-semibold">Chart templates</h3>
     <p className="text-ui-meta text-muted">Replace the active chart’s timeframe, indicators, appearance and styles for new drawings. Timezone applies to all charts.</p>
     <p className="text-ui-meta text-muted">Save the selected or topmost style per tool. No drawing text or anchors are copied.</p>
-    <form className="flex gap-2" onSubmit={event => { event.preventDefault(); save() }}>
-      <input className={field + ' flex-1'} aria-label="Chart template name" placeholder="Template name" maxLength={64} value={name} onChange={event => setName(event.target.value)} />
+    <form className="flex min-w-0 flex-wrap gap-2" onSubmit={event => { event.preventDefault(); save() }}>
+      <input className={field + ' flex-[1_1_9rem] max-w-full'} aria-label="Chart template name" placeholder="Template name" maxLength={64} value={name} onChange={event => setName(event.target.value)} />
       <button type="submit" className={button} disabled={!name.trim() || !templates}>{overwrite ? 'Replace' : 'Save template'}</button>
     </form>
     {!templates && <p role="alert">Could not read saved chart templates.</p>}
@@ -102,9 +101,9 @@ function ChartTemplates() {
       <div className="min-w-0 flex-1"><div className="truncate" title={item.name}>{item.name}</div>
         <p className="text-ui-meta text-muted">{item.timeframe} · {item.indicators.length} studies · {Object.keys(item.drawingStyles).length} styles</p></div>
       <button type="button" className={button} onClick={() => apply(item)}>Apply</button>
-      <button type="button" className={icon} aria-label={uiText('Delete template') + ': ' + item.name} onClick={() => remove(item)}><Trash2 size={15} /></button>
+      <button type="button" className={icon} aria-label={'Delete template: ' + item.name} onClick={() => remove(item)}><Trash2 size={15} /></button>
     </div>)}
-    {error ? <p role="alert">{uiText(error)}</p> : applied && <p role="status" className="text-ui-meta text-muted">Applied: {applied}</p>}
+    {error ? <p role="alert">{error}</p> : applied && <p role="status" className="text-ui-meta text-muted">Applied: {applied}</p>}
   </section>
 }
 
@@ -133,7 +132,7 @@ function ObjectManager({ timeframe }: ManagerProps) {
   return <section className="min-w-0 text-ui-control">
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-semibold">Chart object manager <span className="pl-1 font-normal tabular-nums text-muted">{drawings.length}</span></h3>
-      <input className={field + ' w-44'} type="search" aria-label="Filter drawings" placeholder="Tool, name or group" value={filter} onChange={event => setFilter(event.target.value)} />
+      <input className={field + ' w-full max-w-72'} type="search" aria-label="Filter drawings" placeholder="Tool, name or group" value={filter} onChange={event => setFilter(event.target.value)} />
     </div>
     {!drawings.length ? <p className="border-t border-line py-4 text-muted">No drawings on this chart. Add a drawing from the toolbar to manage it here.</p> : <>
       <div className="flex flex-wrap items-center gap-2 border-y border-line py-2">
@@ -149,18 +148,18 @@ function ObjectManager({ timeframe }: ManagerProps) {
       <div className="max-h-[40dvh] overflow-auto">
         {rows.slice(0, limit).map(({ drawing, layer, options }) => {
           const hidden = options.workbench?.objectHidden === true
-          const name = options.objectName || uiText(drawing.type.replaceAll('-', ' '))
+          const name = options.objectName || drawing.type.replaceAll('-', ' ')
           return <div key={drawing.id} className="flex min-w-0 items-center gap-1 border-b border-line py-1 hover:bg-surface-2">
             <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1">
               <input type="checkbox" checked={ids.has(drawing.id)} onChange={() => toggle(drawing.id)} />
               <span className="w-6 shrink-0 text-right font-mono text-ui-meta text-muted">{layer}</span>
               <span className="min-w-0"><span className="block truncate" title={name}>{name}</span>
-                <span className="block truncate text-ui-meta text-muted">{options.objectGroup || 'Ungrouped'} · {uiText(visibilityLabel(drawing))}{!visibleInFrame(drawing, timeframe) && ' · Off interval'}</span>
+                <span className="block truncate text-ui-meta text-muted">{options.objectGroup || 'Ungrouped'} · {visibilityLabel(drawing)}{!visibleInFrame(drawing, timeframe) && ' · Off interval'}</span>
               </span>
             </label>
-            <button type="button" className={icon} aria-label={uiText(hidden ? 'Show drawing' : 'Hide drawing') + ': ' + name}
+            <button type="button" className={icon} aria-label={(hidden ? 'Show drawing' : 'Hide drawing') + ': ' + name}
               onClick={() => update(drawing.id, { workbench: { objectHidden: !hidden } })}>{hidden ? <EyeOff size={16} /> : <Eye size={16} />}</button>
-            <button type="button" className={icon} aria-label={uiText(options.locked ? 'Unlock drawing' : 'Lock drawing') + ': ' + name}
+            <button type="button" className={icon} aria-label={(options.locked ? 'Unlock drawing' : 'Lock drawing') + ': ' + name}
               onClick={() => update(drawing.id, { locked: !options.locked })}>{options.locked ? <Lock size={15} /> : <LockOpen size={15} />}</button>
           </div>
         })}
@@ -217,7 +216,7 @@ export function ObjectTools() {
       {active.locked && <p role="status">All drawings are locked on the toolbar.</p>}
       <ObjectManager key={[active.session, active.viewId, active.symbol, active.timeframe].join(':')} timeframe={active.timeframe} />
     </div>
-    <div className="grid min-w-0 gap-4 divide-y divide-line text-ui-control [&>*:not(:last-child)]:pb-4">
+    <div className="grid min-w-0 grid-cols-1 gap-4 divide-y divide-line text-ui-control [&>*:not(:last-child)]:pb-4">
       <ChartTemplates />
       <MagnetControls />
       <ChartSyncControls />

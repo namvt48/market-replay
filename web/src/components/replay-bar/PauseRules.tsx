@@ -3,7 +3,6 @@ import { conditions, initialRule, keys, type Condition, type RuleSet } from '../
 import { applyPauseRule, pauseStore, seeded } from '../../replay/pause-rules'
 import { useReplaySelector } from '../../replay/use-replay'
 import { loadCatalog, type Playbook } from '../../research/records'
-import { uiText } from '../../locale/text'
 import { useDisclosure } from '../trading/disclosure'
 import { challengeRoute } from '../../research/challenge-guard'
 
@@ -52,9 +51,9 @@ function RuleForm() {
       <span>{symbol?.symbol} · {symbol?.ranges['5s'] ? '5s' : '1m'} native</span>
       {rule && <button type="button" className="secondary-button" disabled={playing} onClick={disable}>Disable rules</button>}
     </div>
-    {rule && <p>{[...rule.terms.map(k => uiText(conditions[k])), rule.book?.name].filter(Boolean).join(' ' + rule.mode + ' ')}</p>}
+    {rule && <p>{[...rule.terms.map(k => conditions[k]), rule.book?.name].filter(Boolean).join(' ' + rule.mode + ' ')}</p>}
     {notice && rule && symbol && seeded(symbol.symbol, id, cursor) && notice.bar.ts === cursor &&
-      <p>Last pause: {notice.reasons.map(k => k === 'book' ? rule.book?.name : uiText(conditions[k])).join(' + ')}</p>}
+      <p>Last pause: {notice.reasons.map(k => k === 'book' ? rule.book?.name : conditions[k]).join(' + ')}</p>}
     {warning && <p role="alert">{warning}</p>}
     <div className="station-choices">
       <label>Check on<select value={draft.timeframe} onChange={e => change({ timeframe: e.target.value === '1m' ? '1m' : 'native' })}>
@@ -64,7 +63,7 @@ function RuleForm() {
     </div>
     <fieldset className="station-choices"><legend className="mb-2 font-medium">Market conditions</legend>
       {keys.map(k => <label key={k}><input className="accent-active" type="checkbox" checked={draft.terms.includes(k)}
-        onChange={e => change({ terms: e.target.checked ? [...draft.terms, k] : draft.terms.filter(t => t !== k) })} />{uiText(conditions[k])}</label>)}
+        onChange={e => change({ terms: e.target.checked ? [...draft.terms, k] : draft.terms.filter(t => t !== k) })} />{conditions[k]}</label>)}
     </fieldset>
     <label>Playbook setup<select className="ml-2 max-w-full bg-surface-2 p-2" value={draft.book?.id ?? ''} onChange={e => selectBook(e.target.value)}>
       <option value="">No playbook</option>
@@ -81,7 +80,7 @@ function RuleForm() {
           setMapped(mapped.map((v,j) => i === j ? e.target.value as Condition : v))
         }}>
           <option value="">Choose a condition</option>
-          {keys.map(k => <option key={k} value={k}>{uiText(conditions[k])}</option>)}
+          {keys.map(k => <option key={k} value={k}>{conditions[k]}</option>)}
         </select></label>)}</div></>}
     <div className="station-choices">
       {volume && <label>Volume above<input type="number" className="w-28 bg-surface-2 p-2" required min={0} max={1e11} value={Number.isNaN(draft.volume) ? '' : draft.volume} onChange={e => change({ volume: e.target.valueAsNumber })} /></label>}
@@ -90,7 +89,7 @@ function RuleForm() {
         <option value="long">Long</option><option value="short">Short</option></select></label>
     </div>
     <div className="flex flex-wrap items-center gap-3"><button className="primary-button" disabled={playing || !draft.terms.length && !draft.book || !!draft.book && !book}>Apply pause rules</button>
-      {playing && <span>Pause replay to apply changes.</span>}{saved && <span role="status">{uiText(saved)}</span>}</div>
+      {playing && <span>Pause replay to apply changes.</span>}{saved && <span role="status">{saved}</span>}</div>
     <p>Checks run on each complete clock bar during playback, even at high speed. Resume to continue. Manual steps and jumps do not trigger rules.</p>
     <details><summary className="cursor-pointer text-active-bright">How conditions work</summary>
       <p>PDH and PDL use the last complete weekday 09:30–16:00 New York range, rolling at 18:00. An incomplete prior session disables its levels. VWAP uses volume-weighted HLC3 since 18:00 or 09:30 with no missing bars. Return means reaching or crossing from the previous close’s side.</p>

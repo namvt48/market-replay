@@ -1,6 +1,5 @@
 import { createElement, useEffect, useState, useSyncExternalStore } from 'react'
 import { useDisclosure } from '../components/trading/disclosure'
-import { uiText } from '../locale/text'
 import { challengeRoute } from '../research/challenge-guard'
 import { conditions, historySize, type DetectorState } from './pause-detectors'
 import { pauseStore, resetPausedFeed, seeded, seedPause, type PauseSettings } from './pause-rules'
@@ -42,11 +41,11 @@ function ActiveWarmup({ rule, notice, revision }: PauseSettings) {
   const hit = enabled && !playing && symbol && seeded(symbol.symbol, id, cursor) && notice?.bar.ts === cursor ? notice : undefined
   useEffect(() => {
     if (!hit || !rule) { setMessage(''); return }
-    const reasons = hit.reasons.map(k => k === 'book' ? rule.book?.name : uiText(conditions[k]))
-    setMessage(uiText('Auto-paused') + ' · ' + reasons.join(' + '))
+    const reasons = hit.reasons.map(k => k === 'book' ? rule.book?.name : conditions[k])
+    setMessage('Auto-paused · ' + reasons.join(' + '))
     const timer = setTimeout(() => setMessage(''), 6000)
     return () => clearTimeout(timer)
   }, [hit, rule])
   if (!enabled || !(status || hit && message)) return null
-  return createElement('span', { className: 'station-notice break-words', role: 'status' }, status ? uiText(status) : message)
+  return createElement('span', { className: 'station-notice break-words', role: 'status' }, status ? status : message)
 }

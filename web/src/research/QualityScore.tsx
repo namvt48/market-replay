@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { uiText } from '../locale/text'
 import { cash, keyOf } from './ResearchTables'
 import { TradeLinks } from './Similar'
 import { stamp } from './journal-data'
@@ -10,7 +9,7 @@ import type { LabProps } from './workbench'
 
 export function QualityScore(lab: LabProps) {
   const report = usePositionReview(lab)
-  if (!('entries' in report)) return <p>{uiText(report.error)}</p>
+  if (!('entries' in report)) return <p>{report.error}</p>
   return <>
     <p>{report.entries.length} complete positions · {report.omitted} exits omitted. Scale-outs count once. Net includes recorded costs.</p>
     <Matrix entries={report.entries} lab={lab} />
@@ -40,10 +39,10 @@ function Matrix({ entries, lab }: { entries: Entry[]; lab: LabProps }) {
       : 'Only the pre-entry checklist counts. All checks must pass. Missing or mismatched checklists are unknown.'}</p>
     {mistakes > 0 && <p className="lab-flag"><button onClick={() => setFocus('Bad win')}>Review bad wins</button> {mistakes} of {wins} profitable positions broke rules. Profit does not validate the process.</p>}
     <div className="lab-table"><table aria-label="Process by net outcome"><thead><tr><th>Process</th><th>Win</th><th>Loss</th><th>Flat</th></tr></thead><tbody>
-      {['Good','Bad','Unknown'].map(process => <tr key={process}><th scope="row">{uiText(process)}</th>
+      {['Good','Bad','Unknown'].map(process => <tr key={process}><th scope="row">{process}</th>
         {['win','loss','flat'].map(outcome => {
           const key = process + ' ' + outcome, n = matrix.get(key)?.length ?? 0
-          return <td key={key}><button disabled={!n} aria-pressed={selected === key} onClick={() => setFocus(key)}>{uiText(key)} · {n}</button></td>
+          return <td key={key}><button disabled={!n} aria-pressed={selected === key} onClick={() => setFocus(key)}>{key} · {n}</button></td>
         })}</tr>)}
     </tbody></table></div>
     <Audit key={selected} label={selected} entries={matrix.get(selected)!} inspect={lab.inspect} source={source} />
@@ -54,7 +53,7 @@ interface AuditProps { label: string; entries: Entry[]; inspect: LabProps['inspe
 function Audit({ label, entries, inspect, source }: AuditProps) {
   const [limit, more] = useState(25)
   return <>
-    <h3>{uiText(label)} · {entries.length}</h3>
+    <h3>{label} · {entries.length}</h3>
     <p>Links to earlier plans are inferred, not proof of intent. Log a playbook and a fixed policy before entry to fill gaps.</p>
     <div className="lab-table"><table aria-label="Process evidence"><thead><tr>
       <th>Entry · UTC</th><th>Setup</th><th>Recorded checks</th><th>Net</th><th>Inspect fills</th>
@@ -62,8 +61,8 @@ function Audit({ label, entries, inspect, source }: AuditProps) {
       <td>{stamp(e.row.entryTs)}</td><td className="lab-wrap">{e.row.plan?.setup ?? '—'}</td>
       <td className="lab-wrap"><details><summary>{source === 'Playbook checks' ? e.checklist == null ? 'Unknown' : (e.checklist*100).toFixed(0)+'%' : e.process}</summary>
         {[...e.rules].filter(([k]) => source === 'Full process' || k === 'Checklist' || k.includes(' · ')).map(([k,pass]) =>
-          <p key={k}>{uiText(k)} · {pass == null ? 'Unknown' : pass ? 'Pass' : 'Fail'}</p>)}
-      </details>{e.failed.filter(k => source === 'Full process' || k.includes(' · ')).map(rule => <p key={rule}>{uiText(rule)}</p>)}</td>
+          <p key={k}>{k} · {pass == null ? 'Unknown' : pass ? 'Pass' : 'Fail'}</p>)}
+      </details>{e.failed.filter(k => source === 'Full process' || k.includes(' · ')).map(rule => <p key={rule}>{rule}</p>)}</td>
       <td>{cash(e.row.realizedCents)}</td><td><TradeLinks rows={e.fills} inspect={inspect} /></td>
     </tr>)}</tbody></table></div>
     {entries.length > limit && <button onClick={() => more(limit+25)}>More positions</button>}

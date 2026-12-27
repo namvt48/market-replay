@@ -1,5 +1,19 @@
+/* Scope the same surfaces to the desktop and each interface preview. */
+:root, .theme-mini {
+  --ui-canvas: #101318;
+  --ui-panel-bg: #191e26;
+  --ui-control-bg: #242c38;
+  --ui-hover: #303c4e;
+  --ui-divider: #2e3744;
+  --ui-outline: #475469;
+  --ui-ink: #edf2f9;
+  --theme-accent: #295edc;
+  --ui-field: color-mix(in srgb, var(--ui-canvas) 80%, var(--ui-panel-bg));
+  --ui-hover-line: color-mix(in srgb, var(--ui-outline) 64%, var(--ui-ink));
+}
 :root {
   color-scheme: dark;
+  --color-active: var(--theme-accent);
   --ui-button: 2.125rem;
   --ui-input: 2.25rem;
   --ui-icon: 2rem;
@@ -7,44 +21,45 @@
   --ui-panel: 3rem;
   --ui-toolbar: 3rem;
   --ui-gutter: 1rem;
-  --ui-selection: color-mix(in srgb, var(--color-active) 16%, var(--color-surface-1));
+  --ui-row-hover: color-mix(in srgb, var(--color-surface-2) 72%, var(--color-surface-1));
+  --ui-selection: color-mix(in srgb, var(--color-active) 19%, var(--color-surface-1));
   --ui-pressed: color-mix(in srgb, var(--color-active) 88%, black);
   --ui-overlay: rgb(0 0 0 / .58);
 }
-:root[data-theme=midnight] {
+:is(:root, .theme-mini)[data-theme=midnight] {
   --color-desk: #10141d;
-  --color-surface-0: #131722;
-  --color-surface-1: #1e222d;
-  --color-surface-2: #252934;
-  --color-surface-3: #2a2e39;
-  --color-line: #303644;
-  --color-line-strong: #485063;
-  --color-ink: #e0e5ee;
+  --ui-canvas: #101524;
+  --ui-panel-bg: #192139;
+  --ui-control-bg: #23304d;
+  --ui-hover: #2e3e61;
+  --ui-divider: #2b3956;
+  --ui-outline: #475a7c;
+  --ui-ink: #e0e5ee;
   --color-dim: #a0abbd;
   --color-active-bright: #93b6ff;
   --color-loss-bright: #ff919b;
 }
-:root[data-theme=carbon] {
+:is(:root, .theme-mini)[data-theme=carbon] {
   --color-desk: #060708;
-  --color-surface-0: #090a0c;
-  --color-surface-1: #0e1013;
-  --color-surface-2: #15171a;
-  --color-surface-3: #202226;
-  --color-ink: #dfe2e7;
+  --ui-canvas: #090a0c;
+  --ui-panel-bg: #121316;
+  --ui-control-bg: #1d1e22;
+  --ui-hover: #292a2f;
+  --ui-ink: #dfe2e7;
   --color-muted: #b1b7c0;
   --color-dim: #999fa8;
-  --color-line: #222529;
-  --color-line-strong: #3c3e43;
+  --ui-divider: #222529;
+  --ui-outline: #454852;
 }
-:root[data-theme=slate] {
+:is(:root, .theme-mini)[data-theme=slate] {
   --color-desk: #222d39;
-  --color-surface-0: #273441;
-  --color-surface-1: #2e3b48;
-  --color-surface-2: #354352;
-  --color-surface-3: #3e4e5e;
-  --color-line: #455566;
-  --color-line-strong: #667b90;
-  --color-ink: #f2f6fa;
+  --ui-canvas: #273441;
+  --ui-panel-bg: #2e3b48;
+  --ui-control-bg: #354352;
+  --ui-hover: #3e4e5e;
+  --ui-divider: #455566;
+  --ui-outline: #667b90;
+  --ui-ink: #f2f6fa;
   --color-muted: #d2dbe5;
   --color-dim: #bdcad9;
   --color-active-bright: #b6d6ff;
@@ -57,15 +72,15 @@
   --color-caution-bright: #ffdeae;
   --color-evaluation: #e5ceff;
 }
-:root[data-theme=high-contrast] {
+:is(:root, .theme-mini)[data-theme=high-contrast] {
   --color-desk: #000000;
-  --color-surface-0: #000000;
-  --color-surface-1: #080808;
-  --color-surface-2: #151515;
-  --color-surface-3: #242424;
-  --color-line: #707070;
-  --color-line-strong: #bcbcbc;
-  --color-ink: #ffffff;
+  --ui-canvas: #000000;
+  --ui-panel-bg: #080808;
+  --ui-control-bg: #151515;
+  --ui-hover: #242424;
+  --ui-divider: #707070;
+  --ui-outline: #bcbcbc;
+  --ui-ink: #ffffff;
   --color-muted: #eeeeee;
   --color-dim: #dadada;
   --color-active-bright: #a1d9ff;
@@ -77,19 +92,20 @@
   --color-caution: #ffda66;
   --color-caution-bright: #ffed99;
 }
-:root[data-scheme=light] {
+:is(:root, .theme-mini)[data-scheme=light] {
   color-scheme: light;
   --color-desk: #f6f8fb;
-  --color-surface-0: #fff;
-  --color-surface-1: #f6f8fb;
-  --color-surface-2: #edf0f5;
-  --color-surface-3: #e3e8f0;
-  --color-line: #d4dae3;
-  --color-line-strong: #a8b3c2;
-  --color-ink: #161d29;
+  --ui-canvas: #f1f4f9;
+  --ui-panel-bg: #ffffff;
+  --ui-field: #ffffff;
+  --ui-control-bg: #f4f6fa;
+  --ui-hover: #e6ecf5;
+  --ui-divider: #d4dae3;
+  --ui-outline: #b5c0d1;
+  --ui-ink: #161d29;
   --color-muted: #384455;
   --color-dim: #505d70;
-  --color-active: #2354cf;
+  --theme-accent: #2155cc;
   --color-active-bright: #123fae;
   --color-focus: #215acf;
   --color-profit: #02745d;
@@ -102,36 +118,39 @@
   --shadow-overlay: 0 10px 28px rgb(18 35 61 / 15%);
   --ui-overlay: rgb(21 29 43 / .35);
 }
-:root[data-theme=paper] {
+:is(:root, .theme-mini)[data-theme=paper] {
   --color-desk: #f5f1e7;
-  --color-surface-0: #fffdf6;
-  --color-surface-1: #faf7ef;
-  --color-surface-2: #f2eee4;
-  --color-surface-3: #eae4d8;
-  --color-line: #ded8ca;
-  --color-line-strong: #b5ac9a;
-  --color-ink: #2c2925;
+  --ui-canvas: #f4f0e6;
+  --ui-panel-bg: #fffdf6;
+  --ui-field: #fffefb;
+  --ui-control-bg: #f7f3ea;
+  --ui-hover: #eae4d8;
+  --ui-divider: #ded8ca;
+  --ui-outline: #b5ac9a;
+  --ui-ink: #2c2925;
   --color-muted: #534e45;
   --color-dim: #635e55;
 }
-:root[data-theme=custom] {
+:is(:root, .theme-mini)[data-theme=custom] {
   --color-desk: var(--custom-surface);
   --custom-tint: black;
-  --color-surface-0: color-mix(in srgb, var(--custom-surface), var(--custom-tint) 6%);
-  --color-surface-1: var(--custom-surface);
-  --color-surface-2: color-mix(in srgb, var(--custom-surface), var(--custom-tint) 12%);
-  --color-surface-3: color-mix(in srgb, var(--custom-surface), var(--custom-tint) 18%);
-  --color-line: color-mix(in srgb, var(--custom-surface), var(--color-ink) 14%);
-  --color-line-strong: color-mix(in srgb, var(--custom-surface), var(--color-ink) 30%);
+  --ui-ink: #fff;
+  --ui-canvas: color-mix(in srgb, var(--custom-surface), var(--custom-tint) 32%);
+  --ui-panel-bg: var(--custom-surface);
+  --ui-field: var(--ui-canvas);
+  --ui-control-bg: color-mix(in srgb, var(--custom-surface), var(--custom-tint) 14%);
+  --ui-hover: color-mix(in srgb, var(--custom-surface), var(--custom-tint) 48%);
+  --ui-divider: color-mix(in srgb, var(--custom-surface), var(--ui-ink) 14%);
+  --ui-outline: color-mix(in srgb, var(--custom-surface), var(--ui-ink) 30%);
 }
-:root[data-theme=custom][data-scheme=light] { --custom-tint: white; }
-:root[data-border-contrast=strong] {
-  --color-line: color-mix(in srgb, var(--color-surface-1), var(--color-ink) 42%);
-  --color-line-strong: color-mix(in srgb, var(--color-surface-1), var(--color-ink) 66%);
+:is(:root, .theme-mini)[data-theme=custom][data-scheme=light] { --custom-tint: white; --ui-ink: #000; }
+:is(:root, .theme-mini)[data-border-contrast=strong] {
+  --ui-divider: color-mix(in srgb, var(--ui-panel-bg), var(--ui-ink) 42%);
+  --ui-outline: color-mix(in srgb, var(--ui-panel-bg), var(--ui-ink) 66%);
 }
-:root[data-border-contrast=soft] {
-  --color-line: color-mix(in srgb, var(--color-surface-1), var(--color-ink) 7%);
-  --color-line-strong: color-mix(in srgb, var(--color-surface-1), var(--color-ink) 17%);
+:is(:root, .theme-mini)[data-border-contrast=soft] {
+  --ui-divider: color-mix(in srgb, var(--ui-panel-bg), var(--ui-ink) 7%);
+  --ui-outline: color-mix(in srgb, var(--ui-panel-bg), var(--ui-ink) 21%);
 }
 :root[data-weight=medium] { --weight-ui: 500; --font-weight-medium: 550; --font-weight-semibold: 650; }
 :root[data-weight=semibold] { --weight-ui: 600; --font-weight-medium: 625; --font-weight-semibold: 700; }
@@ -141,10 +160,6 @@
 :root .chart-tile > .bg-chart\/90,
 :root .chart-tile > .bg-chart\/95,
 :root #chart-workspace > section.bg-chart { color: var(--color-chart-text); --color-muted: var(--color-chart-text); --color-ink: var(--color-chart-text); }
-@media (min-height: 36rem) and (min-width: 42rem) {
-  .theme-studio .theme-preview { position: sticky; top: 0; z-index: 2; }
-  .theme-studio :is(input, select, button) { scroll-margin-top: 11rem; }
-}
 :root[data-font=system] { --font-sans: system-ui, sans-serif; }
 :root[data-scale="90"] { font-size: 90% }
 :root[data-scale="110"] { font-size: 110% }
@@ -172,12 +187,89 @@
   th { font-size: var(--text-ui-meta); font-weight: 550; color: var(--color-muted); }
   /* Chart internals also use table cells to position canvas panes. */
   td:not(:where([data-chart-host] *)) { height: var(--ui-row); }
-  tbody tr:hover:not(:where([data-chart-host] *)) { background: color-mix(in srgb, var(--color-muted) 6%, transparent); }
+  tbody tr:hover:not(:where([data-chart-host] *)) { background: var(--ui-row-hover); }
   [role=tab][aria-selected=true] { box-shadow: inset 0 -2px var(--color-focus); }
   button:disabled { cursor: not-allowed; }
   :where(select, option) { color: var(--color-ink); background: var(--color-surface-1); }
   :where(summary, [role=button]) { cursor: pointer; }
 }
+/* Form controls also appear in the research views without utility classes. */
+:is(.field, .field-input, .hex-control),
+.lab :where(input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file]), select, textarea) {
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  color: var(--color-ink);
+  background-color: var(--ui-field);
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out, background-color 120ms ease-out;
+
+  &:hover:not(:disabled, :focus-within, [readonly]) { border-color: var(--ui-hover-line); }
+  &:focus-within {
+    border-color: var(--color-focus);
+    outline: 2px solid color-mix(in srgb, var(--color-focus) 35%, transparent);
+    outline-offset: 0;
+  }
+  &:is([aria-invalid=true], :has([aria-invalid=true])) {
+    border-color: var(--color-loss-bright);
+    outline-color: color-mix(in srgb, var(--color-loss-bright) 35%, transparent);
+  }
+  &:is(:disabled, [readonly]) {
+    background-color: var(--color-surface-0);
+    color: var(--color-muted);
+  }
+  &::placeholder { color: var(--color-dim); opacity: 1; }
+}
+.hex-control input:focus-visible { outline: none; }
+:is(select.field-input, select.field, .lab select):not(.appearance-none, [multiple], [size]) {
+  appearance: none;
+  padding-right: 1.875rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--color-muted) 50%),
+    linear-gradient(135deg, var(--color-muted) 50%, transparent 50%);
+  background-position: right 1rem center, right .75rem center;
+  background-size: .25rem .25rem;
+  background-repeat: no-repeat;
+}
+select:enabled { cursor: pointer; }
+
+@media (forced-colors: none) {
+  :where(input:is([type=checkbox], [type=radio])) {
+    display: inline-grid;
+    place-content: center;
+    flex: none;
+    vertical-align: -.17em;
+    appearance: none;
+    background-color: var(--ui-field);
+    border: 1px solid var(--ui-hover-line);
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  :where(input:is([type=checkbox], [type=radio]))::before {
+    content: '';
+    width: .625rem;
+    height: .625rem;
+    background: var(--color-on-active);
+    transform: scale(0);
+  }
+  :where(input[type=checkbox])::before {
+    clip-path: polygon(0 49%, 14% 35%, 39% 60%, 85% 12%, 100% 27%, 39% 89%);
+  }
+  :where(input[type=radio]), :where(input[type=radio])::before { border-radius: 50%; }
+  :where(input[type=radio])::before { width: .375rem; height: .375rem; }
+  :where(input:is([type=checkbox], [type=radio])):enabled:hover { border-color: var(--color-focus); }
+  :where(input:is([type=checkbox], [type=radio])):checked, :where(input[type=checkbox]):indeterminate {
+    background-color: var(--color-active);
+    border-color: color-mix(in srgb, var(--color-active-bright) 58%, var(--color-active));
+  }
+  :where(input:is([type=checkbox], [type=radio])):checked::before { transform: none; }
+  :where(input[type=checkbox]):indeterminate::before { clip-path: none; transform: scale(1, .2); }
+}
+@media (forced-colors: active) {
+  :is(select.field-input, select.field, .lab select):not(.appearance-none, [multiple], [size]) {
+    appearance: auto;
+    background-image: none;
+  }
+  :is(.field, .field-input, .hex-control, .lab :is(input, select, textarea)):focus-within { outline-color: Highlight; }
+}
+
 :where([role=menuitem],[role=option],summary,[tabindex]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 :where(.text-ui-kpi,.text-ui-page,.text-ui-section,.text-ui-title) { letter-spacing: -.02em; font-weight: 600; }
 .text-ui-kpi { font-variant-numeric: tabular-nums; letter-spacing: -.035em; }

@@ -36,12 +36,12 @@ export function ActiveChartSettings() {
     workspace.dispatch({ type: 'set-pane-settings', paneId: pane.id, settings: { ...pane.settings, appearance } })
     setMessage('Applied to the active chart')
   }
-  return <SettingsPage title="Active chart" description={'Changes apply immediately to the ' + intervalLabel(pane.timeframe) + ' chart. Other charts keep their own colors.'}>
-    <SettingRow label="Price scale" detail="Toggle a mode again to return to the normal scale. These actions affect the current view only.">
+  return <SettingsPage title="Active chart" description={'Changes apply immediately to this ' + intervalLabel(pane.timeframe) + ' chart only.'}>
+    <SettingRow label="Price scale" detail="Select a mode again to return to the normal scale.">
       <div className="flex flex-wrap gap-2">
         <button type="button" className="secondary-button" onClick={() => replayEngine.toggleInvertScale()}>Invert</button>
-        <button type="button" className="secondary-button" onClick={() => replayEngine.togglePriceScaleMode('logarithmic')}>Toggle log</button>
-        <button type="button" className="secondary-button" onClick={() => replayEngine.togglePriceScaleMode('percentage')}>Toggle %</button>
+        <button type="button" className="secondary-button" onClick={() => replayEngine.togglePriceScaleMode('logarithmic')}>Logarithmic</button>
+        <button type="button" className="secondary-button" onClick={() => replayEngine.togglePriceScaleMode('percentage')}>Percentage</button>
       </div>
     </SettingRow>
     <ChartAppearance value={pane.settings.appearance} change={change} />

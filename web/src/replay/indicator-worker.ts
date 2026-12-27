@@ -3,10 +3,12 @@ import { incrementalStudy } from './incremental-indicators'
 import type { WorkerTiming } from './performance-monitor'
 import { trueVisionDescriptors } from './truevision/registry'
 import { runCaptured } from './truevision/run-captured'
+import { warmFlowDay } from './truevision/feed-flow/fxr'
 
 const trueVision = new Map(trueVisionDescriptors.map((study) => [study.id, study]))
 
 type WorkerMessage = { id: number; type: 'list' } | { id: number; type: 'run'; payload: LocalIndicatorRun }
+  | { type: 'warm-flow'; symbol: string; tick: number; minute: number }
 
 // Reject the entire run rather than trimming its output: a future input can
 // already have changed a historical level, alert, or screen-space drawing.
@@ -43,6 +45,10 @@ async function runStudy(payload: LocalIndicatorRun) {
 }
 
 self.addEventListener('message', async ({ data }: MessageEvent<WorkerMessage>) => {
+  if (data.type === 'warm-flow') {
+    warmFlowDay(data.symbol, data.tick, data.minute)
+    return
+  }
   const { id } = data
   try {
     if (data.type === 'list') self.postMessage({ id, value: trueVisionDescriptors })

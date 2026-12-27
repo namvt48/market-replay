@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { appearance } from '../../store/appearance'
+import { station, viewSchema } from '../../store/workstation'
 import { useEvalStore } from '../../store/eval-store'
 import { ReplayBar } from './ReplayBar'
 
@@ -45,6 +47,8 @@ vi.mock('../../replay/replay-engine', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks()
+  appearance().update({ interfaceMode: 'standard' })
+  station().update({ controller: 'standard' })
   replayMocks.snapshot.replayMode = 'active'
   replayMocks.snapshot.playing = false
   replayMocks.snapshot.speed = 5
@@ -53,6 +57,17 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('ReplayBar', () => {
+  it('keeps time and stepping available in the default compact controller', async () => {
+    station().update(viewSchema.parse({}))
+    const user = userEvent.setup()
+    render(<ReplayBar />)
+    expect(document.querySelector('.rc-clock time')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Replay interval' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Replay controller options' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: /Replay interval/ }), '5m')
+    expect(replayMocks.setStepTimeframe).toHaveBeenCalledWith('5m')
+  })
+
   it('stays out of the chart layout until Replay is activated', () => {
     replayMocks.snapshot.replayMode = 'inactive'
     const { container } = render(<ReplayBar />)
@@ -86,6 +101,17 @@ describe('ReplayBar', () => {
     expect(replayMocks.beginReplaySelection).toHaveBeenCalledOnce()
     expect(replayMocks.stepBack).toHaveBeenCalledOnce()
     expect(replayMocks.stepForward).toHaveBeenCalledOnce()
+  })
+
+  it('shows every replay speed in the Minimal menu and returns focus after choosing', async () => {
+    appearance().update({ interfaceMode: 'minimal' })
+    render(<ReplayBar />)
+    const trigger = screen.getByRole('button', { name: 'Replay speed' })
+    await userEvent.click(trigger)
+    expect(screen.getByRole('button', { name: '5×', pressed: true })).toHaveFocus()
+    await userEvent.click(screen.getByRole('button', { name: '16×' }))
+    expect(replayMocks.setSpeed).toHaveBeenCalledWith(16)
+    expect(trigger).toHaveFocus()
   })
 
   it('uses a 1x–16x speed slider and the requested replay intervals', async () => {
@@ -158,14 +184,14 @@ describe('ReplayBar', () => {
   it('keeps play and pause as the only filled transport control', () => {
     const { rerender } = render(<ReplayBar />)
 
-    expect(screen.getByRole('button', { name: 'Play replay (Space)' })).toHaveClass('bg-active', 'text-white')
+    expect(screen.getByRole('button', { name: 'Play replay (Space)' })).toHaveClass('bg-active', 'text-on-active')
     expect(screen.getByRole('slider', { name: 'Replay speed' })).toHaveClass('accent-active')
     expect(screen.getByRole('button', { name: 'Replay interval' })).toHaveClass('border-transparent')
     expect(screen.getByRole('button', { name: 'Select replay start bar' })).not.toHaveClass('bg-active')
 
     replayMocks.snapshot.playing = true
     rerender(<ReplayBar />)
-    expect(screen.getByRole('button', { name: 'Pause replay (Space)' })).toHaveClass('bg-active', 'text-white')
+    expect(screen.getByRole('button', { name: 'Pause replay (Space)' })).toHaveClass('bg-active', 'text-on-active')
   })
 
   it('locks backward transport and hides date changes while keeping evaluation playback available', async () => {

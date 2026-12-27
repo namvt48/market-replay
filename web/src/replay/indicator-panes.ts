@@ -137,7 +137,7 @@ export class IndicatorPanes {
   layout(chart: IChartApi, totalHeight: number, resized = false): void {
     if ((!this.layoutDirty && !resized) || totalHeight <= 0) return
     const panes = chart.panes()
-    if (!this.layoutDirty && !this.scales.size && !this.preferred.has(panes[1])) return
+    if (panes.length < 2 || (!this.layoutDirty && !this.scales.size && !this.preferred.has(panes[1]) && totalHeight >= 350)) return
     const available = totalHeight - chart.timeScale().height() - (panes.length - 1)
     if (available < panes.length * 2) return
     const heights = panes.map(pane => {
@@ -154,7 +154,10 @@ export class IndicatorPanes {
     let subHeight = 0
     for (let i = 1; i < heights.length; i++) subHeight += Math.max(2, heights[i])
     const hasManualSize = panes.some(pane => this.manualHeights.has(pane))
-    const reservedPrice = hasManualSize ? Math.min(80, available / 2) : available * 0.6
+    // When a ticket or a split leaves little height, keep enough of the
+    // price pane for the order lines. Restore preferred heights on expansion.
+    const priceSpace = Math.max(available * 0.6, Math.min(available * 0.8, 220))
+    const reservedPrice = hasManualSize ? Math.min(80, available / 2) : priceSpace
     const ratio = Math.min(1, (available - reservedPrice) / subHeight)
     for (let i = 1; i < panes.length; i++) {
       const pixels = Math.max(2, heights[i]), stretch = pixels * ratio

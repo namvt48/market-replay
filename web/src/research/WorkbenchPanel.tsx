@@ -1,11 +1,11 @@
-import { lazy, Suspense, useState, type ComponentType, type ReactElement, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, Search, Star } from 'lucide-react'
+import { lazy, Suspense, useId, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from 'react'
+import { useDismissableLayer } from '../hooks/use-dismissable-layer'
+import { ChevronDown, ChevronRight, PanelsTopLeft, Search, Star } from 'lucide-react'
 import { z } from 'zod'
 import { preferenceStorage } from '../store/preference-sync'
 import { useAdvanced } from './lab-view'
 import { ToolSummary } from './ToolSummary'
 import './workbench.css'
-import { uiText } from '../locale/text'
 import type { LabProps } from './workbench'
 
 const tools = {
@@ -63,7 +63,7 @@ const storageKey = 'market-replay:lab-tools:v1'
 const savedTools = z.object({ favorites: z.array(z.string()), recent: z.array(z.string()), collapsed: z.array(z.string()) })
 interface Preferences { favorites: Analysis[]; recent: Analysis[]; collapsed: string[] }
 
-function readTools(): Preferences {
+function readTools(active: Analysis): Preferences {
   const valid = (names: string[]) => [...new Set(names)].filter((name): name is Analysis => allTools.some(t => t === name))
   try {
     const raw = preferenceStorage.getItem(storageKey)
@@ -72,7 +72,8 @@ function readTools(): Preferences {
       return { favorites: valid(saved.favorites), recent: valid(saved.recent).slice(0, 4), collapsed: saved.collapsed }
     }
   } catch (error) { console.warn('Could not restore research tools', error) }
-  return { favorites: [], recent: [], collapsed: [] }
+  const collapsed = groups.filter(([, tools]) => !tools.includes(active)).map(([name]) => name)
+  return { favorites: [], recent: [], collapsed }
 }
 
 function toggle<T>(items: T[], value: T): T[] {
@@ -90,7 +91,7 @@ interface GroupProps {
 
 function ToolGroup({ title, names, expanded, toggleGroup, select, children }: GroupProps): ReactElement {
   return <div className="lab-tool-group">
-    <h2><button type="button" aria-label={'Toggle ' + title + ' tools'} aria-expanded={expanded} onClick={toggleGroup}>
+    <h2><button type="button" aria-label={title} aria-expanded={expanded} onClick={toggleGroup}>
       {expanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}{title}
     </button></h2>
     {expanded && <>{names.map(select)}{children}</>}
@@ -119,11 +120,27 @@ function ToolItem({ name, shortcut, active, choose, favorite, onFavorite }: Tool
 
 export function ToolNavigation({ active, choose }: NavigationProps): ReactElement {
   const [query, setQuery] = useState('')
-  const [prefs, setPrefs] = useState(readTools)
+  const [expanded, setExpanded] = useState(false)
+  const navigation = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const toolsId = useId()
+  function collapse() {
+    setExpanded(false)
+    trigger.current?.focus()
+  }
+  useDismissableLayer({
+    open: expanded,
+    layerRef: navigation,
+    onDismiss: reason => {
+      if (reason === 'escape') collapse()
+      else setExpanded(false)
+    },
+  })
+  const [prefs, setPrefs] = useState(() => readTools(active))
   const [unsaved, setUnsaved] = useState(false)
   const [advanced, setAdvanced] = useAdvanced()
   const term = query.trim().toLowerCase()
-  const matches = (label: string) => (label+' '+uiText(label)).toLowerCase().includes(term)
+  const matches = (label: string) => label.toLowerCase().includes(term)
   const filtered = term ? allTools.filter(name => matches(name) || groups.some(([group, names]) => matches(group) && names.includes(name))) : []
   function update(next: Preferences) {
     setPrefs(next)
@@ -131,8 +148,13 @@ export function ToolNavigation({ active, choose }: NavigationProps): ReactElemen
     catch { setUnsaved(true) }
   }
   function open(name: Analysis) {
-    if (name !== prefs.recent[0]) update({ ...prefs, recent: [name, ...prefs.recent.filter(t => t !== name)].slice(0, 4) })
+    const group = groups.find(([, tools]) => tools.includes(name))
+    if (name !== prefs.recent[0] || (group && prefs.collapsed.includes(group[0]))) {
+      update({ ...prefs, recent: [name, ...prefs.recent.filter(t => t !== name)].slice(0, 4),
+        collapsed: prefs.collapsed.filter(title => title !== group?.[0]) })
+    }
     choose(name)
+    if (expanded) collapse()
   }
   const item = (name: Analysis, shortcut?: string) =>
     <ToolItem key={name} name={name} active={active} choose={open} favorite={prefs.favorites.includes(name)} shortcut={shortcut}
@@ -142,7 +164,15 @@ export function ToolNavigation({ active, choose }: NavigationProps): ReactElemen
       toggleGroup={() => update({ ...prefs, collapsed: toggle(prefs.collapsed, title) })} select={name => item(name, shortcut)}>{children}</ToolGroup>
   const links = <>{matches('Playbooks') && <a href="/research?playbooks=1">Playbooks</a>}
     {matches('Challenges') && <a href="/research?challenge=1">Challenges</a>}</>
-  return <nav aria-label="Research tools" className="lab-tools lab-browser">
+  return <div ref={navigation} className="lab-navigation" data-expanded={expanded}>
+    <button ref={trigger} type="button" className="lab-choose-tool" aria-controls={toolsId}
+      aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      <PanelsTopLeft size={16} aria-hidden />
+      <span>Research tools</span>
+      <strong>{active}</strong>
+      <ChevronDown size={16} aria-hidden />
+    </button>
+    <nav id={toolsId} aria-label="Research tools" className="lab-tools lab-browser">
     <div className="lab-tool-controls">
       <label><Search size={16} aria-hidden /><input type="search" placeholder="Search tools" aria-label="Search research tools" value={query}
         onChange={e => setQuery(e.target.value)} onKeyDown={e => {
@@ -164,7 +194,8 @@ export function ToolNavigation({ active, choose }: NavigationProps): ReactElemen
       {group('Strategy', ['Overview'], links)}
       {groups.map(([title, names]) => group(title, names))}
     </>}
-  </nav>
+    </nav>
+  </div>
 }
 
 export function Workbench({ name, ...lab }: LabProps & { name: keyof typeof tools }): ReactElement {

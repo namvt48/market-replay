@@ -1,7 +1,5 @@
-// Command server runs the market-replay HTTP API and static frontend: a
-// single process, reading pre-compiled bar data via mmap and persisting
-// sessions/trades/watchlist/drawings to SQLite (docs §4.2 — zero other
-// runtime dependency, zero calls out to any market data API).
+// Command server serves the player and local SQLite journal. Market data
+// comes from either a mounted snapshot or the private streaming service.
 package main
 
 import (
@@ -23,6 +21,7 @@ import (
 	"market-replay/internal/econ"
 	"market-replay/internal/httpapi"
 	"market-replay/internal/storage/sqlite"
+	"market-replay/internal/stream"
 	"market-replay/web"
 )
 
@@ -63,28 +62,46 @@ func main() {
 		phase = now
 	}
 
-	reg, err := bars.NewRegistry(cfg.DataDir)
-	if err != nil {
-		log.Fatalf("bars: %v", err)
+	// DBPath đã được giải quyết từ cấu hình local trước khi đổi nguồn market data.
+	if window := os.Getenv("MARKET_REPLAY_UNIFIED_DIR"); window != "" {
+		cfg.DataDir = window
 	}
-	defer reg.Close()
-	took("bars registry")
-	// Non-fatal data problems: a stale advertised range, or an .idx no session
-	// index could be built from. Both serve correct bars, so they must not stop
-	// the server — but neither may they stay invisible, since one sends the
-	// client seeking outside the data and the other silently costs 20x on
-	// daily/weekly/monthly aggregation.
-	for _, warning := range reg.Warnings() {
-		log.Printf("bars: %s", warning)
+	var reg *bars.Registry
+	var calendar *econ.Store
+	var client *stream.Client
+	if os.Getenv("MARKET_REPLAY_STREAM") == "1" {
+		client, err = stream.Open()
+		if err != nil {
+			log.Fatalf("market stream: %v", err)
+		}
+		defer client.Close()
+		cfg.DataDir = "private-stream"
+	} else {
+		reg, err = bars.NewRegistry(cfg.DataDir)
+		if err != nil {
+			log.Fatalf("bars: %v", err)
+		}
+		defer reg.Close()
+		for _, warning := range reg.Warnings() {
+			log.Printf("bars: %s", warning)
+		}
+		took("bars registry")
+		calendar, err = econ.Open(cfg.DataDir)
+		if err != nil {
+			log.Fatalf("econ: %v", err)
+		}
+		took("economic calendar")
 	}
 
-	// Optional dataset: Open only fails on malformed content, never on a
-	// missing directory, so an install without a calendar starts normally.
-	calendar, err := econ.Open(cfg.DataDir)
-	if err != nil {
-		log.Fatalf("econ: %v", err)
+	// Giành cổng trước khi mở hoặc migrate journal chung của hai chế độ.
+	address := cfg.HTTPAddr
+	if os.Getenv("MARKET_REPLAY_DESKTOP") == "1" {
+		address = "127.0.0.1:0"
 	}
-	took("economic calendar")
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		log.Fatalf("http listen: %v", err)
+	}
 
 	store, err := sqlite.Open(cfg.DBPath)
 	if err != nil {
@@ -96,22 +113,21 @@ func main() {
 	}
 	took("sqlite open+migrate")
 
-	srv := &httpapi.Server{Registry: reg, Store: store, Econ: calendar, DBPath: cfg.DBPath, WebFS: web.DistFS}
+	srv := &httpapi.Server{
+		Registry: reg, Store: store, Econ: calendar, DataDir: cfg.DataDir, DBPath: cfg.DBPath, WebFS: web.DistFS,
+	}
+	var handler http.Handler
+	if client != nil {
+		handler = streamingHandler(srv, client)
+	} else {
+		handler = srv.Handler()
+	}
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           srv.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	var listener net.Listener
-	if os.Getenv("MARKET_REPLAY_DESKTOP") == "1" {
-		listener, err = net.Listen("tcp", "127.0.0.1:0")
-	} else {
-		listener, err = net.Listen("tcp", cfg.HTTPAddr)
-	}
-	if err != nil {
-		log.Fatalf("http listen: %v", err)
-	}
 	backupCtx, stopBackups := context.WithCancel(context.Background())
 	backupDone := make(chan struct{})
 	go func() {
@@ -141,6 +157,10 @@ func main() {
 	signal.Notify(hup, syscall.SIGHUP)
 	go func() {
 		for range hup {
+			if client != nil {
+				log.Print("restart to change the pinned remote snapshot")
+				continue
+			}
 			errs := reg.Reload()
 			// The calendar reloads on the same signal: the pipeline appends
 			// next week's releases alongside new bars, and a failure here

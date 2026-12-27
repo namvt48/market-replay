@@ -1,7 +1,6 @@
 import { EvidenceButton, type TradeGroup } from './TradeEvidence'
 import { Check, CircleAlert, FlaskConical, Scale, ShieldCheck, TrendingUp } from 'lucide-react'
 import type { AnalyticsEdge } from '../../api/analytics'
-import { uiText } from '../../locale/text'
 import { ConfidenceBand, StabilityChart } from './DecisionIntelligenceCharts'
 import { DecisionMetric, DecisionPanel, DecisionSectionTitle, SignalBadge } from './DecisionIntelligenceUi'
 
@@ -77,7 +76,7 @@ function decisionCopy(report: AnalyticsEdge) {
   }
   const description = decision.status === 'candidate'
     ? 'The historical screen passed. Freeze the setup and test it on new, unseen data before acting on it.'
-    : decision.reasons.map((reason) => uiText(reasons[reason])).join(' ')
+    : decision.reasons.map((reason) => reasons[reason]).join(' ')
   return { ...verdictCopy[decision.status], description }
 }
 

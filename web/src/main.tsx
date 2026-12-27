@@ -1,5 +1,4 @@
-import { loadDictionary, localeVersion } from './locale/text'
-import { StrictMode, useSyncExternalStore, type ComponentType } from 'react'
+import { StrictMode, type ComponentType } from 'react'
 import { installNavigation } from './workspace-route'
 import { useUiStore } from './store/ui-store'
 import { Feedback } from './components/ui/Feedback'
@@ -47,22 +46,13 @@ let Replay: typeof import('./App').default | undefined
 let beforeLeave: (() => Promise<boolean>) | undefined
 let current = new URL(location.href)
 let screen = await loadDuringHydration(
-  () => Promise.all([hydratePreferences(), hydrateDrawingTemplates(), appearance().language === 'vi' ? loadDictionary() : undefined]).then(() => undefined),
+  () => Promise.all([hydratePreferences(), hydrateDrawingTemplates()]).then(() => undefined),
   () => loadScreen(current),
 )
 await useReviewStore.persist.rehydrate()
 
-function subscribeLanguage(notify: () => void) {
-  window.addEventListener('mr:appearance',notify)
-  window.addEventListener('mr:locale-ready',notify)
-  return () => {
-    window.removeEventListener('mr:appearance',notify)
-    window.removeEventListener('mr:locale-ready',notify)
-  }
-}
 let revision = 0
-function LocalizedWorkspace() {
-  useSyncExternalStore(subscribeLanguage, localeVersion)
+function Workspace() {
   const Page = screen
   return <>
     {Replay && <Replay active={Page === Replay} />}
@@ -71,7 +61,7 @@ function LocalizedWorkspace() {
 }
 const root = createRoot(document.getElementById('root')!)
 function render() {
-  root.render(<StrictMode><Feedback /><TableTools /><LocalizedWorkspace /></StrictMode>)
+  root.render(<StrictMode><Feedback /><TableTools /><Workspace /></StrictMode>)
 }
 
 let request = 0

@@ -266,6 +266,34 @@ beforeEach(() => {
   })
 })
 
+function viewportFrames() {
+  const frames = new Map<number, FrameRequestCallback>()
+  let id = 0
+  const request = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+    frames.set(++id, callback)
+    return id
+  })
+  const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(index => { frames.delete(index) })
+  let range = { from: 0, to: 99 }
+  chartMocks.getVisibleLogicalRange.mockImplementation(() => range)
+  chartMocks.setVisibleLogicalRange.mockImplementation(next => { range = next })
+  return {
+    paint() {
+      for (const [index, callback] of [...frames]) {
+        frames.delete(index)
+        callback(16)
+      }
+      return range
+    },
+    restore() {
+      chartMocks.getVisibleLogicalRange.mockReset()
+      chartMocks.setVisibleLogicalRange.mockReset()
+      request.mockRestore()
+      cancel.mockRestore()
+    },
+  }
+}
+
 describe('LwcAdapter lifecycle', () => {
   it('applies cross, dot, arrow, and demonstration cursor visuals', async () => {
     const container = document.createElement('div')
@@ -1105,6 +1133,29 @@ describe('LwcAdapter drawing preview', () => {
     click.mockRestore()
   })
 
+  it('lets only plot double clicks reach the workspace gesture handler', async () => {
+    const tile = document.createElement('section')
+    const host = document.createElement('div')
+    tile.append(host)
+    host.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400)
+    const adapter = new LwcAdapter()
+    await adapter.init(host, symbol, '1m')
+    const gesture = vi.fn()
+    tile.addEventListener('dblclick', gesture)
+    for (const cursor of ['ns-resize', 'ew-resize']) {
+      const axis = document.createElement('div')
+      axis.style.cursor = cursor
+      host.append(axis)
+      const reset = new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 300, clientY: 100 })
+      axis.dispatchEvent(reset)
+      expect(reset.defaultPrevented).toBe(false)
+    }
+    expect(gesture).not.toHaveBeenCalled()
+    host.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 300, clientY: 100 }))
+    expect(gesture).toHaveBeenCalledOnce()
+    adapter.destroy()
+  })
+
   it('creates Path with every clicked point and finishes on double click', async () => {
     const container = document.createElement('div')
     container.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 400, width: 600, height: 400, toJSON: () => ({}) })
@@ -1368,6 +1419,11 @@ describe('LwcAdapter drawing preview', () => {
     expect(chartMocks.priceScaleSetVisibleRange).toHaveBeenLastCalledWith({ from: 100, to: 300 })
     expect(adapter.areaZoomState()).toEqual({ selecting: false, zoomed: true })
     expect(zoomChanged).toHaveBeenLastCalledWith({ selecting: false, zoomed: true })
+    adapter.setHistory([{ time: 86400, open: 201, high: 211, low: 200, close: 208, volume: 24 }], { resetView: true })
+    expect(adapter.areaZoomState()).toEqual({ selecting: false, zoomed: false })
+    chartMocks.priceScaleSetVisibleRange.mockClear()
+    adapter.resetAreaZoom()
+    expect(chartMocks.priceScaleSetVisibleRange).not.toHaveBeenCalled()
     container.remove()
   })
 
@@ -1673,6 +1729,20 @@ describe('LwcAdapter drawing preview', () => {
     expect(selected).toHaveBeenLastCalledWith(60)
   })
 
+  it('applies a pane camera and hollow candles without leaking them into the next layout', async () => {
+    const container = document.createElement('div')
+    const adapter = new LwcAdapter()
+    await adapter.init(container, symbol, '1m')
+    adapter.applyAppearance({ ...DEFAULT_CHART_APPEARANCE, hollow: true, borderVisible: true,
+      showPriceLine: false, marginTop: 0.14, marginBottom: 0.15, barSpacing: 5, rightGap: 120 })
+    adapter.setHistory(Array.from({ length: 300 }, (_, i) => ({ time: i * 60, open: 100, high: 102, low: 99, close: 101, volume: 10 })), { resetView: true })
+    expect(chartMocks.candleApplyOptions).toHaveBeenCalledWith(expect.objectContaining({ upColor: 'transparent', downColor: 'transparent', priceLineVisible: false }))
+    expect(chartMocks.timeScaleApplyOptions).toHaveBeenLastCalledWith(expect.objectContaining({ barSpacing: 5 }))
+    expect(chartMocks.chartApplyOptions).toHaveBeenCalledWith(expect.objectContaining({ rightPriceScale: { scaleMargins: { top: 0.14, bottom: 0.15 } } }))
+    adapter.applyAppearance(DEFAULT_CHART_APPEARANCE)
+    expect(chartMocks.candleApplyOptions).toHaveBeenCalledWith(expect.objectContaining({ upColor: DEFAULT_CHART_APPEARANCE.upColor, priceLineVisible: true }))
+    adapter.destroy()
+  })
   it('resets to a standard candle density instead of fitting the entire history', async () => {
     const container = document.createElement('div')
     container.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 400, width: 600, height: 400, toJSON: () => ({}) })
@@ -1689,6 +1759,96 @@ describe('LwcAdapter drawing preview', () => {
     expect(range.to - range.from + 1).toBeGreaterThanOrEqual(60)
     expect(range.to - range.from + 1).toBeLessThanOrEqual(160)
     expect(chartMocks.fitContent).not.toHaveBeenCalled()
+  })
+
+  it.each([['1h', 1], ['1m', 10]] as const)('keeps candle spacing and right gap through sparse %s reset and paging', async (timeframe, count) => {
+    const container = document.createElement('div')
+    const adapter = new LwcAdapter()
+    await adapter.init(container, symbol, '1m')
+    const frames = viewportFrames()
+    try {
+      const demand = vi.fn()
+      adapter.onViewportDemand(demand)
+      adapter.applyAppearance({ ...DEFAULT_CHART_APPEARANCE, barSpacing: 5, rightGap: 120 })
+      const step = timeframe === '1h' ? 3600 : 60
+      const bars = Array.from({ length: 150 + count }, (_, i) => ({ time: i * step, open: 1, high: 2, low: 0, close: 1, volume: 1 }))
+      adapter.setHistory(bars.slice(150), { resetView: true, timeframe })
+      const sparse = frames.paint()
+      expect(sparse.to - sparse.from + 1).toBe(120)
+      expect(sparse.to - (count - 1)).toBe(24)
+      expect(chartMocks.createChartOptions).toMatchObject({ timeScale: { fixLeftEdge: false } })
+      expect(demand).toHaveBeenCalledWith({ direction: 'before', anchorTs: 150 * step })
+
+      adapter.setHistory(bars, { preserveViewport: true })
+      expect(frames.paint()).toEqual({ from: sparse.from + 150, to: sparse.to + 150 })
+    } finally {
+      adapter.destroy()
+      frames.restore()
+    }
+  })
+
+  it('keeps a locked zoom at the history boundary and follows the cursor out of a sparse seek', async () => {
+    const container = document.createElement('div')
+    const adapter = new LwcAdapter()
+    await adapter.init(container, symbol, '1m')
+    const frames = viewportFrames()
+    try {
+      const bars = Array.from({ length: 300 }, (_, i) => ({ time: i * 60, open: 1, high: 2, low: 0, close: 1, volume: 1 }))
+      adapter.setHistory(bars.slice(150))
+      adapter.setViewportSync({ time: { from: 60, to: 120 }, logicalSpan: 99 })
+      frames.paint()
+      container.dataset.historyStart = '0'
+      adapter.setHistory(bars.slice(0, 10), { preserveViewport: true })
+      const sparse = frames.paint()
+      expect(sparse.to - sparse.from).toBe(99)
+      expect(sparse.from).toBeLessThan(0)
+      expect(sparse.to).toBeGreaterThan(9)
+      expect(container.dataset.boundary).toBe('Start of available history')
+
+      adapter.setHistory(bars, { preserveViewport: true })
+      expect(frames.paint()).toEqual({ from: sparse.from + 290, to: sparse.to + 290 })
+      expect(container.dataset.boundary).toBeUndefined()
+    } finally {
+      adapter.destroy()
+      frames.restore()
+    }
+  })
+
+  it('keeps a synced manual gutter on a one-candle pane without shrinking the source zoom', async () => {
+    const adapter = new LwcAdapter()
+    await adapter.init(document.createElement('div'), symbol, '1h')
+    const frames = viewportFrames()
+    try {
+      adapter.setHistory([{ time: 0, open: 1, high: 2, low: 0, close: 1, volume: 1 }])
+      adapter.setViewportSync({ time: { from: 0, to: 1 }, logicalSpan: 100 })
+      expect(frames.paint()).toEqual({ from: -50, to: 50 })
+    } finally {
+      adapter.destroy()
+      frames.restore()
+    }
+  })
+
+  it('limits manual pan to half the sparse pane without changing the zoom or the price scale', async () => {
+    const container = document.createElement('div')
+    const adapter = new LwcAdapter()
+    await adapter.init(container, symbol, '1h')
+    const frames = viewportFrames()
+    try {
+      adapter.setHistory([{ time: 0, open: 1, high: 2, low: 0, close: 1, volume: 1 }])
+      frames.paint()
+      await Promise.resolve()
+      chartMocks.priceScaleState.autoScale = false
+      container.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', pointerId: 2, clientX: 250, clientY: 40 }))
+      chartMocks.logicalRangeHandler?.({ from: -20, to: 80 })
+      expect(frames.paint()).toEqual({ from: -50, to: 50 })
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2 }))
+      chartMocks.logicalRangeHandler?.({ from: -50, to: 50 })
+      expect(frames.paint()).toEqual({ from: -50, to: 50 })
+      expect(chartMocks.priceScaleState.autoScale).toBe(false)
+    } finally {
+      adapter.destroy()
+      frames.restore()
+    }
   })
 
   it('requests an older page once near the left edge and preserves viewport after prepend', async () => {

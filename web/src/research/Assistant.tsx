@@ -20,7 +20,7 @@ export function Assistant({rows,contexts,inspect}:LabProps){
     }catch(err){return String(err)}
   },[question,rows,contexts,docs])
   if(!rows.length||rows.some(r=>r.rewoundAt))return <p>Choose active closed trades to ask a question.</p>
-  return <><p>Local analysis in English or Vietnamese. Uses selected trades at recorded costs. No cloud requests or trading actions.</p>
+  return <><p>Ask about the selected trades. Analysis runs locally using recorded costs.</p>
     <details><summary>Methodology</summary><p>A Naive Bayes classifier picks one analysis, then journal calculations or BM25 note search supply the answer. Use journal filters to narrow dates and symbols.</p></details>
     <form className="lab-row" onSubmit={e=>{e.preventDefault();setQuestion(draft.trim())}}>
       <label style={{flex:'1 1 280px'}}>Ask about this selection<input value={draft} required maxLength={280} onChange={e=>setDraft(e.target.value)} placeholder="Which session performed best?"/></label><button className="primary-button">Ask</button>

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Columns3, RotateCcw, X } from 'lucide-react'
 import { installNumericKeys } from './numeric-keys'
 import {
-  columnStyles, customized, defaults, maxWidth, minWidth, move, resize, restore, store, watchSheets,
+  columnStyles, customized, isDefaultLayout, defaults, maxWidth, minWidth, move, resize, restore, store, watchSheets,
   type Layout, type Sheet,
 } from './table-layout'
 import './table-tools.css'
@@ -41,7 +41,7 @@ function ColumnDialog({ sheet, layout, apply, close, error }: Controls & { close
     </div>
     {error && <p className="px-4 py-2 text-ui-table text-caution-bright" role="alert">Could not save columns on this device.</p>}
     <footer className="flex items-center justify-between gap-2 border-t border-line px-4 py-3">
-      <button type="button" className="secondary-button" disabled={!customized(layout)} onClick={() => apply(defaults(sheet))}>
+      <button type="button" className="secondary-button" disabled={isDefaultLayout(sheet, layout)} onClick={() => apply(defaults(sheet))}>
         <RotateCcw size={14} />Reset columns
       </button>
       <button type="button" className="primary-button" onClick={close}>Done</button>
@@ -187,7 +187,7 @@ function ManagedTable({ sheet }: { sheet: Sheet }) {
   useLayoutEffect(() => bindHeaders({ sheet, layout, apply }, setPreview), [sheet, layout, apply])
   return <>
     {createPortal(<style>{columnStyles('table[data-columns="' + scope + '"]', sheet, current)}</style>, document.head)}
-    {sheet.headers.map((cell, i) => <Header key={i} cell={cell} first={i === first} open={() => setOpen(true)} changed={customized(layout)} />)}
+    {sheet.headers.map((cell, i) => <Header key={i} cell={cell} first={i === first} open={() => setOpen(true)} changed={!isDefaultLayout(sheet, layout)} />)}
     {open && <ColumnDialog sheet={sheet} layout={layout} apply={apply} close={() => setOpen(false)} error={error} />}
   </>
 }

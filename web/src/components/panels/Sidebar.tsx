@@ -1,4 +1,4 @@
-import { Activity, CalendarDays, FolderClock, PanelRightClose, PanelRightOpen } from 'lucide-react'
+import { Activity, CalendarDays, FolderClock } from 'lucide-react'
 import { useEffect, useRef, type KeyboardEvent } from 'react'
 import { useEvalStore } from '../../store/eval-store'
 import { useUiStore } from '../../store/ui-store'
@@ -85,22 +85,13 @@ export function Sidebar() {
 
   if (!open) {
     return (
-      <aside className="hidden shrink-0 flex-col items-center gap-1 border-l border-line bg-surface-1 py-2 xl:flex xl:w-10" aria-label="Collapsed workspace rail">
-        <button
-          type="button"
-          onClick={() => setOpen(true, true)}
-          title="Expand sidebar"
-          aria-label="Expand sidebar"
-          className="grid size-8 place-items-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
-        >
-          <PanelRightOpen size={15} strokeWidth={1.75} />
-        </button>
-        <div className="my-1 h-px w-5 bg-line" aria-hidden="true" />
+      <aside className="workspace-rail hidden shrink-0 flex-col items-center gap-1 border-l border-line bg-surface-1 py-2 xl:flex xl:w-10" aria-label="Collapsed workspace rail">
         {tabs.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => { setTab(id); setOpen(true, true) }}
+            data-selected={tab === id}
             title={`Open ${label}`}
             aria-label={`Open ${label}`}
             className={`relative grid size-8 place-items-center rounded-control transition-colors ${tab === id ? 'bg-surface-2 text-ink' : 'text-muted hover:bg-surface-2 hover:text-ink'}`}
@@ -120,15 +111,6 @@ export function Sidebar() {
             {tabs.map(({ id, label, icon: Icon }) => <button key={id} type="button" role="tab" aria-controls={tab === id ? 'sidebar-panel-' + id : undefined} id={`sidebar-tab-${id}`} data-tab-id={id} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)} aria-label={id === 'evaluation' ? evalPhase === 'running' ? 'Evaluation accounts, live' : 'Evaluation accounts' : undefined} className="relative flex min-w-0 items-center justify-center gap-1 px-1 text-ui-meta font-medium text-muted hover:bg-surface-2 hover:text-ink aria-selected:text-ink"><Icon size={13} strokeWidth={1.75} /><span className="truncate">{label}</span>{id === 'evaluation' && evalPhase === 'running' ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-active" /> : null}{tab === id ? <span aria-hidden="true" className="absolute inset-x-1 bottom-0 h-0.5 bg-active" /> : null}</button>)}
           </div>
         </nav>
-        <button
-          type="button"
-          onClick={() => setOpen(false, true)}
-          title="Collapse sidebar to icon rail"
-          aria-label="Collapse sidebar"
-          className="mr-1 hidden size-8 shrink-0 place-items-center rounded-control text-dim transition-colors hover:bg-surface-2 hover:text-ink xl:grid"
-        >
-          <PanelRightClose size={14} strokeWidth={1.75} />
-        </button>
       </div>
       <div role="tabpanel" id={`sidebar-panel-${tab}`} aria-labelledby={`sidebar-tab-${tab}`} className="min-h-0 flex-1">{panel}</div>
     </aside>

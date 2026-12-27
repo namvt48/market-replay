@@ -52,7 +52,7 @@ const lvColor = k => /^(cw|gc|pos|cwa|oic|hlg)$/.test(k) ? COL.up : /^(pw|gp|neg
 const tvNow = () => S.tv;
 function tvLevels() {
   const tv = tvNow();
-  if (!tv?.qo1 || !S.ohlc?.length) return [];
+  if (!(tv?.qo1 || tv?.estimated) || !S.ohlc?.length) return [];
   const at = tv.at, bar = S.ohlc[lowerBound(S.ohlc, Math.floor(at) + 1) - 1];
   return bar ? projectLevels(tv, bar[4]) : [];
 }
@@ -87,10 +87,12 @@ TV_LEVELS: ({ ctx, bounding, yAxis, xAxis, kLineDataList, barSpace }) => {
       const end = o.style === "text" || (afterBar && canvas.latestX !== undefined) ? lx - 8 : bounding.width;
       ctx.strokeStyle = rgba(c.startsWith("#") ? c : "#888888", o.alpha); ctx.setLineDash(dash); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(Math.min(canvas.width, end), y); ctx.stroke(); ctx.setLineDash([]);
       if (!o.labels) continue;
-      const names = l.name.split(" · ").map(n => `${l.etf} ${n}`).join(" · "), txt = `${Math.round(l.y)} – ${l.k}   ${names}`;
       if (o.style === "text") {
+        const names = S.tv.estimated ? l.etf + " " + l.name : l.name.split(" · ").map(n => l.etf + " " + n).join(" · ");
+        const txt = `${Math.round(l.y)} – ${l.k}   ${names}`;
         ctx.fillStyle = c; ctx.textAlign = align;
-        drawStudyLabel(canvas, txt, lx, y, size, lx - 8, y);
+        const x = S.tv.estimated && align === "left" ? Math.min(lx, canvas.width - ctx.measureText(txt).width - 4) : lx;
+        drawStudyLabel(canvas, txt, x, y, size, x - 8, y);
       } else {
         const anchored = afterBar && canvas.latestX !== undefined;
         label(bounding, anchored ? lx : bounding.width - 4, y, `${l.etf} ${l.k} · ${l.name}  ${l.y.toFixed(2)}`,
@@ -247,7 +249,7 @@ TV_DARKPOOL: ({ ctx, bounding, yAxis, xAxis, kLineDataList: L, visibleRange, bar
       ctx.lineWidth = 1;
       if (pointer && (pointer.x-x)**2 + (pointer.y-y)**2 <= (rad + (big ? 3 : 0) + 2)**2) {
         const side = r[4] > 0 ? 'at the ask' : r[4] < 0 ? 'at the bid' : 'between bid and ask';
-        hover = [`DARK POOL ${etf} ${txt} · ${r[2].toLocaleString()} sh @ ${r[1].toFixed(2)}${fut ? ` (${fut} ≈ ${px(p)})` : ''}`,
+        hover = [`DARK POOL ${etf} ${txt} · ${r[2].toLocaleString('en-US')} sh @ ${r[1].toFixed(2)}${fut ? ` (${fut} ≈ ${px(p)})` : ''}`,
           `${new Date(r[0] * 1000).toLocaleTimeString('en-GB', { timeZone: 'America/New_York' })} NY · ${side}${r[5] ? '' : ' · extended hours'}`];
       }
 

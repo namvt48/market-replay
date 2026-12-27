@@ -6,7 +6,6 @@ import { preferenceStorage } from '../../store/preference-sync'
 import { useStation } from '../../store/workstation'
 import { useReplayPopup } from './useReplayPopup'
 import './replay-controller.css'
-import { uiText } from '../../locale/text'
 
 const positionKey = 'market-replay:controller-position:v1'
 const modes = ['minimal', 'standard', 'advanced'] as const
@@ -159,7 +158,7 @@ export function ReplayController({ children, options, notice, attentive }: Contr
           {menu.open && <div className="rc-popup rc-preferences" ref={menu.panel} role="dialog" aria-label="Replay controller options">
             <div role="group" aria-label="Controller mode" className="rc-modes">
               {modes.map(mode => <button key={mode} type="button" aria-pressed={controller === mode}
-                onClick={() => { menu.close(); update({ controller: mode }) }}>{uiText(mode[0].toUpperCase() + mode.slice(1))}</button>)}
+                onClick={() => { menu.close(); update({ controller: mode }) }}>{mode[0].toUpperCase() + mode.slice(1)}</button>)}
             </div>
             <div className="rc-placement">
               <button type="button" onClick={() => { menu.close(); update({ floating: !floating }) }}>

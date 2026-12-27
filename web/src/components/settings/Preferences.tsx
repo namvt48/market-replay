@@ -2,7 +2,6 @@ import { useState, type FormEvent } from 'react'
 import { useAppearance, type Appearance } from '../../store/appearance'
 import { useResearchDefaults } from '../../store/research-defaults'
 import { SettingRow, SettingsPage } from './Controls'
-import { ThemeStudio } from './ThemeStudio'
 
 interface PreferenceProps<K extends keyof Appearance> {
   name: K
@@ -29,18 +28,14 @@ function Preference<K extends keyof Appearance>({ name, label, detail, options, 
   </SettingRow>
 }
 
-export function DevicePreferences({ general }: { general: boolean }) {
+export function DevicePreferences() {
   const [message, report] = useState('')
-  return <SettingsPage title={general ? 'General' : 'Appearance'} description={general
-    ? 'Choose how Market Replay opens on this device.'
-    : 'Changes apply immediately on this device. Colors saved on individual charts take priority.'}>
-    {general ? <>
-      <Preference report={report} name="language" label="Application language" detail="Choose the language for menus, settings and workspaces."
-        options={[[ 'en', 'English' ], [ 'vi', 'Tiếng Việt' ]]} />
-      <Preference report={report} name="startup" label="Startup workspace" detail="Open this workspace by default. Direct links still open their destination."
-        options={[['home', 'Research home'], ['replay', 'Replay'], ['live', 'Live'], ['journal', 'Journal'], ['analytics', 'Analytics'], ['research', 'Research'], ['practice', 'Practice']]} />
-      <p role="status" className="mt-4 text-ui-table text-muted">{message}</p>
-    </> : <ThemeStudio />}
+  return <SettingsPage title="General" description="Choose how Market Replay opens on this device.">
+    <Preference report={report} name="interfaceMode" label="Interface mode" detail="Minimal puts workspaces in the logo menu. Standard shows links in the top bar."
+      options={[[ 'minimal', 'Minimal' ], [ 'standard', 'Standard' ]]} />
+    <Preference report={report} name="startup" label="Startup workspace" detail="Choose the first screen you see when you launch the app."
+      options={[['home', 'Research home'], ['replay', 'Replay'], ['live', 'Live'], ['journal', 'Journal'], ['analytics', 'Analytics'], ['research', 'Research'], ['practice', 'Practice']]} />
+    <p role="status" className="mt-4 text-ui-table text-muted">{message}</p>
   </SettingsPage>
 }
 

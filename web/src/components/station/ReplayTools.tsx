@@ -1,7 +1,6 @@
 import { lazy, Suspense, useState } from 'react'
 import { DetailDialog } from '../ui/DetailDialog'
 import { useDisclosure } from '../trading/disclosure'
-import { uiText } from '../../locale/text'
 import './toolbox.css'
 
 const panels = {
@@ -27,8 +26,13 @@ export default function ReplayTools({ close }: { close: () => void }) {
   return <DetailDialog titleId="replay-tools-title" title={<h2 id="replay-tools-title" className="font-semibold">Replay tools</h2>}
       contentClassName="replay-tools-window" status={null} onClose={close}>
     <div className="replay-tools">
-      <nav aria-label="Replay tools">{tabs.map(key => <button type="button" key={key} aria-pressed={current===key} onClick={()=>setSelected(key)}>{uiText(key)}</button>)}</nav>
-      <section key={current} aria-label={String(uiText(current))}>
+      <nav aria-label="Replay tools">
+        <select className="field-input" aria-label="Replay tools" value={current} onChange={event => setSelected(event.target.value as Tab)}>
+          {tabs.map(key => <option key={key} value={key}>{key}</option>)}
+        </select>
+        {tabs.map(key => <button type="button" key={key} aria-pressed={current === key} onClick={() => setSelected(key)}>{key}</button>)}
+      </nav>
+      <section key={current} aria-label={current}>
         <Suspense fallback={<p role="status">Opening tool…</p>}><Panel /></Suspense>
       </section>
     </div>

@@ -12,7 +12,7 @@ import {build} from 'vite'
 const home = dirname(fileURLToPath(import.meta.url)), root = await mkdtemp(join(tmpdir(),'tv-local-vite-'))
 try {
   const dir = join(root,'feed-local'); await mkdir(dir)
-  for (const name of ['compile.ts','manifest.ts','validate.ts','provider.ts','index.ts']) await copyFile(join(home,name),join(dir,name))
+  for (const name of ['compile.ts','manifest.ts','validate.ts','provider.ts','model.ts','index.ts']) await copyFile(join(home,name),join(dir,name))
   for (const name of ['flow','options']) await symlink(join(home,'..',name),join(root,name),'dir')
   await symlink(join(home,'../../../../node_modules'),join(root,'node_modules'),'dir')
   const original = join(home,'../flow/nq-parity.json.gz')

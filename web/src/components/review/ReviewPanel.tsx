@@ -1,4 +1,3 @@
-import { uiText } from '../../locale/text'
 import { useDisclosure } from '../trading/disclosure'
 import { ChevronLeft, ChevronRight, ClipboardCheck, Crosshair, List, PanelRight, X } from 'lucide-react'
 import { useContext, useState, type ReactElement } from 'react'
@@ -105,7 +104,7 @@ function Workspace({ trades, initialId, timezone, title, onClose }: WorkspacePro
         <List size={16} /><span className="max-md:hidden">All trades</span>
       </button>
       <h1 className="text-ui-title font-semibold">Trade Review</h1>
-      <p className="min-w-0 flex-1 truncate text-ui-table text-muted max-md:hidden" title={title}>{title}</p>
+      <p className="min-w-0 flex-1 line-clamp-2 wrap-anywhere text-ui-table text-muted max-md:hidden" title={title}>{title}</p>
       <div className="ml-auto flex items-center gap-1">
         <button type="button" disabled={index === trades.length - 1} onClick={() => select(trades[index + 1].id)} className="tool-button" aria-label="Previous trade"><ChevronLeft size={17} /></button>
         <span className="font-mono text-ui-meta text-muted">{index + 1} / {trades.length}</span>
@@ -132,7 +131,7 @@ function Workspace({ trades, initialId, timezone, title, onClose }: WorkspacePro
 function ReviewSurface({ retry }: { retry: () => void }): ReactElement {
   const review = useReviewTrades()
   const blind = useUiStore(s => s.blindReplay)
-  const title = blind ? uiText('Blind replay') : review.source?.title ?? uiText('No source selected')
+  const title = blind ? 'Blind replay' : review.source?.title ?? 'No source selected'
   const initialId = useUiStore(s => s.reviewTradeId)
   const close = useUiStore(s => s.closeReview)
   const timezone = useContext(ChartWorkspaceContext)?.state.timezone ?? DEFAULT_CHART_TIMEZONE

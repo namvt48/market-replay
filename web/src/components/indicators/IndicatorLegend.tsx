@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Copy, Eye, EyeOff, LoaderCircle, Settings2, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Copy, Ellipsis, Eye, EyeOff, LoaderCircle, Settings2, X } from 'lucide-react'
 import { ActionMenu } from '../ui/ActionMenu'
 import { menuAnchor, type MenuAnchor } from '../ui/menu-navigation'
 import { challengeRoute } from '../../research/challenge-guard'
@@ -17,10 +17,13 @@ import { useIndicatorCatalog } from './use-indicator-catalog'
 import './indicator-controls.css'
 import { studyParameters } from './indicator-parameters'
 
-export function IndicatorLegendToggle({ open, onToggle, viewId }: { open: boolean; onToggle: () => void; viewId?: string }) {
-  const hasIndicators = useReplaySelector(snapshot => Boolean((viewId && snapshot.indicatorsByView ? snapshot.indicatorsByView[viewId] : snapshot.indicators)?.length))
-  if (!hasIndicators) return null
-  return <button className="tv-study-toggle" type="button" aria-label="Show / hide the indicator list" title="Show / hide the indicator list" aria-expanded={open} onClick={onToggle}>{open ? <ChevronDown size={20} aria-hidden="true" /> : <ChevronRight size={20} aria-hidden="true" />}</button>
+export function IndicatorLegendToggle({ open, onToggle, viewId, compact }: { compact?: boolean; open: boolean; onToggle: () => void; viewId?: string }) {
+  const indicators = useReplaySelector(snapshot => viewId && snapshot.indicatorsByView ? snapshot.indicatorsByView[viewId] : snapshot.indicators)
+  if (!indicators?.length) return null
+  return <button className="tv-study-toggle" type="button" aria-label="Show / hide the indicator list" title="Show / hide the indicator list" aria-expanded={open} onClick={onToggle}>
+    {compact && <span>{indicators[0].scriptId}{indicators.length > 1 && ' +' + (indicators.length - 1)}</span>}
+    {open ? <ChevronDown size={20} aria-hidden="true" /> : <ChevronRight size={20} aria-hidden="true" />}
+  </button>
 }
 
 interface IndicatorLegendProps {
@@ -73,8 +76,9 @@ export function IndicatorLegend({ textColor, viewId, paneTops, hoverStore = noHo
         const swatch = readout?.plots?.[0]?.color
         const legend = note && displayValue ? `${note} · ${displayValue}` : note || displayValue
         return (
-          <div key={indicator.id} className="tv-study-row" style={{ fontSize: textSizePercent(indicator.inputs) + '%',
-            position: top === undefined ? undefined : 'absolute', top, left: 0 }}
+          <div key={indicator.id} className="tv-study-row" data-subpane={top === undefined ? undefined : true} style={{ fontSize: textSizePercent(indicator.inputs) + '%',
+            position: top === undefined ? undefined : 'absolute',
+            top: top === undefined ? undefined : `calc(var(--chart-header-space, 0px) + ${top}px)`, left: 0 }}
             tabIndex={challengeRoute ? undefined : 0} aria-haspopup={challengeRoute ? undefined : 'menu'}
             onContextMenu={event => {
               if (!challengeRoute) setMenu({ ...menuAnchor(event), id: indicator.id })
@@ -92,6 +96,12 @@ export function IndicatorLegend({ textColor, viewId, paneTops, hoverStore = noHo
             <span title={legend || undefined} className="tv-study-value">{legend && <><span aria-hidden="true">· </span>{legend}</>}</span>
             {!blind && readout?.alert ? <span key={readout.alert.time} role="status">{readout.alert.message}</span> : null}
             {state.loading && indicator.visible ? <LoaderCircle size={20} aria-label={(blind ? indicator.scriptId : indicator.name) + ' loading'} className="animate-spin motion-reduce:animate-none" /> : null}
+            {!challengeRoute && <button type="button" className="tv-study-more" aria-label="Indicator actions"
+              aria-haspopup="menu" aria-expanded={indicator.id === target?.id} onClick={event => {
+                const trigger = event.currentTarget
+                const rect = trigger.getBoundingClientRect()
+                setMenu({ trigger, x: rect.left, y: rect.bottom, id: indicator.id })
+              }}><Ellipsis size={17} aria-hidden="true" /></button>}
             <span className="tv-study-actions">
               <button type="button" disabled={state.hidden} onClick={() => replayEngine.setIndicatorVisibility(indicator.id, !indicator.visible, viewId)} title="Hide / show" aria-label={(indicator.visible ? 'Hide ' : 'Show ') + (blind ? indicator.scriptId : indicator.name)}>{indicator.visible ? <Eye size={20} aria-hidden="true" /> : <EyeOff size={20} aria-hidden="true" />}</button>
               <button type="button" disabled={!descriptor} onClick={() => setSettingsId(indicator.id)} title="Settings" aria-label={'Settings for ' + (blind ? indicator.scriptId : indicator.name)}><Settings2 size={20} aria-hidden="true" /></button>
@@ -101,7 +111,7 @@ export function IndicatorLegend({ textColor, viewId, paneTops, hoverStore = noHo
         )
       })}
       {menu && target && <ActionMenu label="Indicator actions" anchor={menu} close={() => setMenu(null)}>
-        <p className="truncate border-b border-line px-3 py-2 text-ui-table font-medium text-muted">{blind ? target.scriptId : target.name}</p>
+        <p className="border-b border-line px-3 py-2 text-ui-table font-medium text-muted [overflow-wrap:anywhere]">{blind ? target.scriptId : target.name}</p>
         <button type="button" role="menuitem" disabled={!catalog.descriptors.some(item => item.id === target.scriptId)} onClick={() => setSettingsId(target.id)}><Settings2 size={16} />Settings</button>
         <button type="button" role="menuitem" disabled={state.hidden || blind} onClick={() => replayEngine.duplicateIndicator(target.id, viewId)}><Copy size={16} />Duplicate indicator</button>
         <button type="button" role="menuitem" disabled={state.hidden} onClick={() => replayEngine.setIndicatorVisibility(target.id, !target.visible, viewId)}>{target.visible ? <><EyeOff size={16} />Hide indicator</> : <><Eye size={16} />Show indicator</>}</button>

@@ -40,17 +40,22 @@ function allowed(d: IVSnapshot | SmileSnapshot, day: string, ticker: string, unt
   const at = nyEpoch(d.date, d.ts)
   return d.ticker === ticker && d.date === day && at <= until && (d.availableAt ?? at) <= until
 }
-function addIV(p: OptionPayload, archive: OptionArchive, day: OptionDay | undefined) {
+function addIV(p: OptionPayload, archive: OptionArchive, day: OptionDay | undefined, trtrade: boolean) {
   const slot = Math.floor(p.until / 300) * 300
   if (p.id === 'TV_SMILE' || p.id === 'TV_SMILEBOX') {
     for (const d of day?.smiles ?? []) if (allowed(d, p.date, p.ticker, p.until)) {
-      if (nyEpoch(d.date, d.ts) === slot) p.smile = d
+      const at = nyEpoch(d.date, d.ts)
+      // Bản ghi lẻ (ví dụ 13:14) không được làm tròn về đầu slot 5 phút.
+      if (at === Math.floor(p.until / 60) * 60 || (at === slot && !p.smile)) p.smile = d
       if (d.ts === '09:31') p.reference = d
     }
+    if (p.reference === p.smile) p.reference = undefined
     return !!p.smile
   }
   if (p.id !== 'TV_ATRAIN' && p.opts.mode !== 'eod') {
-    p.iv = day?.iv?.find(d => allowed(d, p.date, p.ticker, p.until) && nyEpoch(d.date, d.ts) === slot)
+    // trtrade có thể trả 09:34 khi hỏi slot 09:35; không đổi nhãn phút nguồn.
+    p.iv = day?.iv?.find(d => allowed(d, p.date, p.ticker, p.until) &&
+      (trtrade ? p.until - nyEpoch(d.date, d.ts) < 300 : nyEpoch(d.date, d.ts) === slot))
     return !!p.iv
   }
   p.closes = Object.create(null)
@@ -85,7 +90,7 @@ export function makePayload(id: string, ctx: TVContext, opts: Settings, archive:
   const p: OptionPayload = { kind: 'tv-options-v1', id, opts, symbol: ctx.symbol, ticker, date, until, tick,
     list: (snapshotOnly ? bars.slice(-1) : bars).map(b => ({timestamp: b.time * 1000, high: b.highTicks * tick, low: b.lowTicks * tick, close: b.closeTicks * tick})),
     ohlc, span: timeframeSeconds(ctx.timeframe), ratio: null, strip }
-  if (iv) return addIV(p, archive, day) ? p : null
+  if (iv) return addIV(p, archive, day, ctx.supplemental?.marketSource === 'trtrade') ? p : null
   if (dark) {
     if (ticker === 'GLD') return null
     p.dark = Object.create(null)
@@ -98,7 +103,8 @@ export function makePayload(id: string, ctx: TVContext, opts: Settings, archive:
   }
   const packets = clipPackets(day, ticker, until)
   const quote = packets.findLast(v => !!v.spot && (id !== 'TV_LEVELS' || (!!v.qo1 && Math.floor(v.at / 300) * 300 === slot)))
-  if (quote) p.quote = { at:quote.at, spot:quote.spot, qo1:quote.qo1, conversion:quote.conversion }
+    ?? packets.findLast(v => v.estimated && v.spot && Math.floor(v.at / 300) * 300 === slot)
+  if (quote) p.quote = { at:quote.at, spot:quote.spot, qo1:quote.qo1, estimated:quote.estimated, conversion:quote.conversion }
   const sl = datedSlices(day!, until)
   p.spot = day?.surface?.spot?.map(([hm, v]): [number, number] => [nyEpoch(date, hm), v]).filter(([t]) => t <= until).sort((a, b) => a[0] - b[0])
   p.timeline = minutes(day!, until, sl)
@@ -108,7 +114,7 @@ export function makePayload(id: string, ctx: TVContext, opts: Settings, archive:
     const anchor = p.quote?.conversion
     const matched = p.quote?.spot && anchor?.symbol === p.symbol && anchor.barAt === Math.floor(p.quote.at / 60) * 60
       ? [anchor.barAt, 0, 0, 0, anchor.close] : p.quote && asOf(p.ohlc, row => row[0], p.quote.at)
-    if (!p.quote?.qo1 || !matched) return null
+    if (!matched || (!p.quote?.qo1 && !p.quote?.estimated)) return null
     p.ohlc = [matched]
   } else p.ohlc = []
   if (id !== 'TV_GEXLV') p.timeline = undefined

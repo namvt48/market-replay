@@ -89,8 +89,18 @@ describe('NQ order-flow and cluster replay',()=>{
       const ctx=context(closes.map((c,i)=>[120+i*60,c,c,c,c,100,0]),{big,levels:[[level,'test POC']]});
       return draw(run('TV_BIG3',ctx),ctx,0,closes.length-1,{pointer:{x:4,y:12800},y:p=>p*128}).fillText.map(v=>v[0]).join('\n');
     };
-    expect(tooltip(85,[99,104])).toContain('cấp 2 (2đ');expect(tooltip(99,[99,104])).toContain('cấp 3 (3đ');
-    expect(tooltip(99,[99,104,115])).toContain('Đã huỷ');
+    expect(tooltip(85,[99,104])).toContain('Level 2 (2 pts)');expect(tooltip(99,[99,104])).toContain('Level 3 (3 pts)');
+    expect(tooltip(99,[99,104,115])).toContain('Canceled');
+  });
+  it('adds at most one Big3 proximity point from the minute of the trade, not from a later estimate',()=>{
+    const text=minute=>{
+      const big=[[130,100.25,55,true,1,0],[160,100,60,true,2,0]];
+      const c=context([[120,99,101,98,99,100,0],[180,104,104,104,104,1,0]],{big,eventLevels:new Map([[minute,[[100,'QQQ 0DTE CW'],[101,'PW']]]])});
+      return draw(run('TV_BIG3',c),c,0,1,{pointer:{x:4,y:12800},y:p=>p*128}).fillText.map(v=>v[0]).join(' ');
+    };
+    expect(text(180)).toContain('Level 2 (2 pts)');
+    expect(text(120)).toContain('Level 3 (3 pts)');
+    expect(text(120)).toContain('near QQQ 0DTE CW');
   });
   it('draws a persistent ask wall only after the captured depth establishes it',()=>{
     const heat=Array.from({length:40},(_,i)=>[2*i,[[100,1],[99,1],[98,1]],[[101,1],[102,1],...(i>=10?[[103,12]]:[])]]);
@@ -162,6 +172,16 @@ describe('NQ order-flow and cluster replay',()=>{
       expect(run('TV_BIG3',c).legend).toMatch(/^0 today ≥ 50 · replay session: 1 ≥ 50/);
     } finally {now.mockRestore()}
   });
+  it('does not infer a reversal or a held order across a missing M1 on an intraday chart',()=>{
+    const t=1796270220,order=[t+4,100,80,1],row=(time,low)=>[time,100,100,low,100,90]
+    const hover=observations=>{
+      const c={...context([row(t,95)],{big:[order],minuteBars:context(observations).bars}),timeframe:'15m'}
+      return draw(run('TV_BIG',c),c,0,0,{pointer:{x:4,y:100},y:p=>p}).fillText.map(v=>v[0]).join(' ')
+    }
+    expect(hover([row(t,100),row(t+60,95)])).toContain('this one reversed')
+    expect(hover([row(t,100),row(t+120,95),row(t+360,100)])).toContain('0 similar orders measured')
+    expect(hover([row(t,100),row(t+360,100)])).not.toContain('this one held')
+  })
   it('revises Big Trades absorption only after the next measured minute (Dec 2, 22:57 NY)',()=>{
     const t=1796270220,order=fixture.orders.find(b=>b[0]===1796270272.844);
     const absorption=n=>{

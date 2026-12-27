@@ -156,16 +156,17 @@ function SessionDetails({ session, trades, loading, failed, retry, current, dele
   return (
     <DetailDialog
       titleId={`session-details-${session.id}`}
+      contentClassName="session-details"
       onClose={onClose}
       returnFocusRef={returnFocusRef}
-      title={<div className="flex min-w-0 flex-wrap items-center gap-1"><h2 id={`session-details-${session.id}`} className="truncate text-ui-title font-semibold text-ink">{replaySessionDisplayName(session)}</h2><SourceNameEditor currentName={session.name} defaultName={`#${shortReplaySessionHash(session.id)}`} sourceLabel="replay session" onSave={onRename} /></div>}
+      title={<div className="flex min-w-0 flex-wrap items-center gap-1"><h2 id={`session-details-${session.id}`} title={replaySessionDisplayName(session)} className="line-clamp-2 wrap-anywhere text-ui-title font-semibold text-ink">{replaySessionDisplayName(session)}</h2><SourceNameEditor currentName={session.name} defaultName={`#${shortReplaySessionHash(session.id)}`} sourceLabel="replay session" onSave={onRename} /></div>}
       status={<SessionStatus session={session} current={current} />}
     >
       <div className="p-4 sm:p-5">
       <p className="mb-3 text-ui-table text-muted">{session.symbol} · {intervalLabel(session.tf)} · {formatChartTime(session.cursorTs || session.startTs, timezone)}{session.studyPhase && ` · ${session.studyPhase}`}</p>
       {finished && <p className="mb-3 text-ui-body text-caution-bright">Research sample locked. Start a new session to continue practicing.</p>}
       {session.sealed ? <p className="text-ui-body text-muted">Holdout results sealed. <a className="text-active-bright" href="/research">Open Strategy Lab</a></p> : masked ? <p className="text-ui-body text-muted">Session results hidden by Psychology settings.</p> : <>
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-control border border-line bg-line sm:grid-cols-4">
+      <dl className="session-summary grid grid-cols-2 gap-px overflow-hidden rounded-control border border-line bg-line sm:grid-cols-4">
         <div className="min-w-0 bg-surface-1 px-3 py-2"><dt className="text-ui-meta text-muted">Equity</dt><dd className="mt-1 break-all font-mono text-ui-title font-semibold tabular-nums text-ink">{current ? <ActiveEquity session={session} /> : money.format(session.equityCents / 100)}</dd></div>
         <div className="min-w-0 bg-surface-1 px-3 py-2"><dt className="text-ui-meta text-muted">Profit factor</dt><dd className="mt-1 break-all font-mono text-ui-title font-semibold tabular-nums text-ink">{stats.profitFactor === null ? '—' : stats.profitFactor.toFixed(2)}</dd></div>
         <div className="min-w-0 bg-surface-1 px-3 py-2"><dt className="text-ui-meta text-muted">Duration</dt><dd className="mt-1 break-all font-mono text-ui-title font-semibold tabular-nums text-ink">{durationLabel(session.cursorTs - session.startTs)}</dd></div>
@@ -177,16 +178,16 @@ function SessionDetails({ session, trades, loading, failed, retry, current, dele
       </dl>
       {!pending && <section className="mt-4 border-b border-line pb-3" aria-labelledby={`session-equity-curve-${session.id}`}>
         <h3 id={`session-equity-curve-${session.id}`} className="text-ui-body font-semibold text-ink">Equity curve</h3>
-        <div className="mt-3 overflow-x-auto pb-1">
+        <div className="mt-3 min-w-0 pb-1">
           <LineChart values={equityCurve.values} xLabels={equityCurve.labels} fillArea showPoints valueLabel="Equity" valueFormatter={(value) => money.format(value)} ariaLabel="Equity curve for this session" />
         </div>
       </section>}
       </>}
-      <div className="mt-4 flex w-full flex-wrap gap-2 [&>*]:flex-1">
+      <div className="session-detail-actions mt-4 flex w-full flex-wrap gap-2">
         {!current ? (
-          <button type="button" disabled={busy || finished || session.sealed} onClick={() => void run(onActivate)} className="primary-button justify-center"><Play size={14} fill="currentColor" /> Resume</button>
+          <button type="button" disabled={busy || finished || session.sealed} onClick={() => void run(onActivate)} className="primary-button justify-center gap-1.5"><Play size={14} fill="currentColor" /> Resume</button>
         ) : (
-          <button type="button" disabled={busy} onClick={() => void run(onActivate)} className="secondary-button justify-center"><Pause size={14} fill="currentColor" /> Pause</button>
+          <button type="button" disabled={busy} onClick={() => void run(onActivate)} className="secondary-button justify-center gap-1.5"><Pause size={14} fill="currentColor" /> Pause</button>
         )}
         {!masked && <>
         <button type="button" disabled={session.sealed || loading || trades.length === 0} onClick={() => downloadTradeHistory(session, trades)} className="secondary-button justify-center" aria-label="Download session trade history as CSV"><Download size={14} />CSV</button>
@@ -559,7 +560,7 @@ export function SessionsPanel(): ReactElement {
     { text: 'Red News', icon: Flame, action: launchHighImpactNewsDrill, disabled: !replay.hasCursor, title: 'Jump 15m before the next US High-Impact news event (enables news auto-pause)' },
   ]
   return <>
-    <section aria-label="Quick Sessions" inert={managerVisible || !!detailSession || newSessionOpen} aria-hidden={managerVisible || undefined} className="h-full min-h-0 overflow-y-auto overscroll-contain">
+    <section className="quick-sessions h-full min-h-0 overflow-y-auto overscroll-contain" aria-label="Quick Sessions" inert={managerVisible || !!detailSession || newSessionOpen} aria-hidden={managerVisible || undefined}>
       <header className="flex items-center gap-2 border-b border-line px-3 py-2">
         <h2 className="mr-auto text-ui-body font-semibold text-ink">Quick Sessions</h2>
         <button type="button" aria-label="Open Session Manager" title="Open Session Manager" disabled={blindReplay} className="secondary-button px-2 text-ui-table" onClick={() => { setConfirmCleanup(false); setManagerOpen(true) }}>Manage</button>
@@ -573,7 +574,7 @@ export function SessionsPanel(): ReactElement {
             {blindReplay ? <EyeOff size={15} /> : <Eye size={15} />}{blindReplay ? 'Blind ON' : 'Blind OFF'}
           </button>
         </div>
-        <div className="mt-1 grid grid-cols-3 gap-1">
+        <div className="quick-drills mt-1 grid grid-cols-3 gap-1">
           {drills.map(({ text, icon: Icon, disabled, title, action }) => <button key={text} type="button" disabled={drillBusy || disabled} title={title}
             className="secondary-button gap-1 px-1 text-ui-meta whitespace-nowrap" onClick={() => void action()}><Icon size={14} />{text}</button>)}
         </div>

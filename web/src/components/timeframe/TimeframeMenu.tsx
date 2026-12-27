@@ -117,7 +117,9 @@ export function TimeframeMenu(props: TimeframeMenuProps) {
   return <>
     <button ref={trigger} type="button" aria-label="Timeframe menu" title="All intervals and bar types" aria-expanded={open} aria-haspopup="menu" className="tv-interval-trigger" onClick={() => setOpen(!open)} onKeyDown={event => {
       if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true) }
-    }}><ChevronDown size={13} aria-hidden="true" /></button>
+    }}>
+      <span className="current-interval">{intervalLabel(props.active)}</span><ChevronDown size={13} aria-hidden="true" />
+    </button>
     {open && <IntervalPanel {...props} trigger={trigger} onDismiss={dismiss} />}
   </>
 }

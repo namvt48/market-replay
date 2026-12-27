@@ -1,9 +1,10 @@
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { BriefcaseBusiness, ChevronDown, ChevronUp, History, ListOrdered, Ticket } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactElement } from 'react'
 import type { OrderTicketDraft } from '../../replay/order-ticket'
 import { replayEngine } from '../../replay/replay-engine'
 import { useReplaySelector } from '../../replay/use-replay'
 import { useEvalSession } from '../../replay/use-eval-session'
+import { useAppearance } from '../../store/appearance'
 import { useStation } from '../../store/workstation'
 import { SessionProgressPanel } from '../sessions/SessionProgressPanel'
 import { JournalButton, Psychology } from './DockActions'
@@ -15,6 +16,7 @@ import './trading.css'
 
 const tabs = ['Order ticket', 'Position', 'Orders', 'Trades'] as const
 type Tab = typeof tabs[number]
+const tabIcons = { 'Order ticket': Ticket, Position: BriefcaseBusiness, Orders: ListOrdered, Trades: History }
 interface BodyProps {
   tab: Tab
   draft: Readonly<OrderTicketDraft> | null
@@ -52,7 +54,8 @@ function useDockTabs(side: boolean) {
   const select = useCallback((tab: Tab) => {
     setActive(tab)
     setLast(tab)
-    buttons.current?.querySelectorAll('button')[tabs.indexOf(tab)]?.focus()
+    // The tab list mounts when the compact trading strip expands.
+    requestAnimationFrame(() => buttons.current?.querySelectorAll('button')[tabs.indexOf(tab)]?.focus({ preventScroll: true }))
   }, [])
   useEffect(() => {
     const command = (event: Event) => {
@@ -63,47 +66,67 @@ function useDockTabs(side: boolean) {
     window.addEventListener('mr:dock', command)
     return () => window.removeEventListener('mr:dock', command)
   }, [select])
+  const currentTab = active ?? (last === 'Trades' ? 'Order ticket' : last)
   const switchTab = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-    const index = tabs.indexOf(active ?? last)
+    const index = tabs.indexOf(currentTab)
     const next = event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'ArrowRight' ? (index + 1) % tabs.length
       : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : null
     if (next === null) return
     event.preventDefault()
     select(tabs[next])
   }
-  return { active, last, buttons, select, switchTab, collapse: () => setActive(null) }
+  return { active, last, currentTab, buttons, select, switchTab, collapse: () => setActive(null) }
 }
 
 export function TradingPanel(): ReactElement {
   const { dock } = useStation()
-  const { active, last, buttons, select, switchTab, collapse } = useDockTabs(dock !== 'bottom')
+  const minimal = useAppearance().interfaceMode === 'minimal'
+  const opener = useRef<HTMLButtonElement>(null)
+  const { active, last, currentTab, buttons, select, switchTab, collapse } = useDockTabs(dock !== 'bottom')
   const draft = useSyncExternalStore(replayEngine.subscribe, replayEngine.getOrderDraft, replayEngine.getOrderDraft)
   const { symbol, qty, orders, trades, mode } = useReplaySelector(s => {
     const fill = s.replayMode === 'active' ? s.fill : null
     return { symbol: s.activeSymbol?.symbol ?? s.symbol?.symbol, qty: fill?.position?.qty ?? 0,
       orders: fill?.orders.length ?? 0, trades: fill?.trades.length ?? 0, mode: s.replayMode }
   })
-  const toggle = () => active ? collapse() : select(draft ? 'Order ticket' : last)
-  const labels = [draft ? orderSides[draft.side] + ' ' + orderTypes[draft.type] + ' draft' : '', qty ? '' : 'Flat', orders, trades]
-  return <section className="trading-dock" aria-label="Trading panel" data-dock={dock} data-open={!!qty}>
+  const compact = minimal && !active
+  const toggle = () => {
+    if (!active) return select(draft ? 'Order ticket' : last)
+    collapse()
+    if (minimal) requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }))
+  }
+  const draftLabel = draft ? ['Draft', orderSides[draft.side], orderTypes[draft.type]].join(' · ') : ''
+  const labels = [draftLabel, qty || minimal ? '' : 'Flat', orders || (minimal ? '' : 0), trades || (minimal ? '' : 0)]
+  return <section className="trading-dock" data-collapsed={!active} aria-label="Trading panel" data-dock={active ? dock : 'bottom'} data-open={!!qty} data-draft={!!draft} data-replay={mode === 'active'}>
     <div className="ticket-toolbar">
-      <div ref={buttons} role="tablist" aria-label="Trading panel" onKeyDown={switchTab}>
-        {tabs.map((tab, i) => <button type="button" role="tab" key={tab} id={`execution-tab-${i}`} tabIndex={(active ?? last) === tab ? 0 : -1}
-          aria-label={tab} aria-selected={active === tab} aria-controls={active === tab ? 'execution-body' : undefined} onClick={() => select(tab)}>
-          {tab}{labels[i] !== '' && <span className={i === 0 ? 'text-caution-bright' : i === 1 ? 'text-muted' : 'font-mono text-muted'}>{labels[i]}</span>}
-        </button>)}
-      </div>
+      {compact ? <div className="trading-strip">
+        <button type="button" ref={opener} onClick={toggle} aria-expanded={false} aria-label="Expand trading panel">
+          Trading <ChevronUp size={14} aria-hidden />
+        </button>
+        {draft && <button type="button" className="text-caution-bright" onClick={() => select('Order ticket')}>{draftLabel}</button>}
+        {orders > 0 && <button type="button" onClick={() => select('Orders')}>Orders <b>{orders}</b></button>}
+      </div> : <div ref={buttons} role="tablist" aria-label="Trading panel" onKeyDown={switchTab}>
+        {tabs.map((tab, i) => {
+          const Icon = tabIcons[tab]
+          return <button type="button" role="tab" key={tab} id={`execution-tab-${i}`} tabIndex={currentTab === tab ? 0 : -1}
+            aria-label={tab} title={i === 0 && draft ? draftLabel : tab} aria-selected={active === tab} aria-controls={active === tab ? 'execution-body' : undefined} onClick={() => select(tab)}>
+            <Icon aria-hidden="true" size={15} />
+            <span className="ticket-tab-label">{tab}</span>
+            {labels[i] !== '' && <span className={i === 0 ? 'text-caution-bright' : i === 1 ? 'text-muted' : 'font-mono text-muted'}>{labels[i]}</span>}
+          </button>
+        })}
+      </div>}
       <JournalButton />
       <div className="dock-context">
-        {qty ? <Exposure /> : <span className="ticket-status">{symbol} · {mode === 'active' ? 'Simulated' : 'Replay inactive'}</span>}
+        {qty ? <Exposure /> : !minimal && <span className="ticket-status">{symbol} · {mode === 'active' ? 'Simulated' : 'Replay inactive'}</span>}
       </div>
       <div className="dock-controls">
         <Psychology />
         <SessionProgressPanel docked />
-      <button type="button" className="tool-button shrink-0" aria-expanded={!!active} aria-label={active ? 'Collapse trading panel' : 'Expand trading panel'} onClick={toggle}>
+        {!compact && <button type="button" className="tool-button shrink-0" title={active ? 'Collapse trading panel' : 'Expand trading panel'} aria-expanded={!!active} aria-label={active ? 'Collapse trading panel' : 'Expand trading panel'} onClick={toggle}>
           {active ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
-        </button>
+        </button>}
       </div>
     </div>
     {active && <div id="execution-body" key={active} role="tabpanel" aria-labelledby={`execution-tab-${tabs.indexOf(active)}`}>

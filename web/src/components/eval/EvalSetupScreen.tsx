@@ -1,5 +1,5 @@
 import { navigate } from '../../workspace-route'
-import { ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, Dices, ShieldCheck } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { fetchCalendar, fetchSymbols } from '../../api/client'
 import type { CalendarEntry, SymbolMeta } from '../../api/types'
@@ -46,7 +46,7 @@ interface NumberFieldProps {
 
 function NumberField({ label, value, min, max, step = MONEY_STEP, hint, onChange }: NumberFieldProps): ReactElement {
   return (
-    <label className="field-label min-w-0">
+    <label className="field-label row-span-2 min-w-0 grid-rows-subgrid self-stretch lg:col-span-2">
       <span className="font-medium text-ui-table text-muted">
         {label}{hint ? <span className="font-normal"> {hint}</span> : null}
       </span>
@@ -61,7 +61,7 @@ function NumberField({ label, value, min, max, step = MONEY_STEP, hint, onChange
           const next = event.currentTarget.valueAsNumber
           if (Number.isFinite(next)) onChange(next)
         }}
-        className="field-input min-w-0 w-full text-ui-control tabular-nums hover:border-line-strong focus-visible:border-active"
+        className="field-input min-w-0 w-full font-mono text-ui-control tabular-nums"
       />
     </label>
   )
@@ -118,27 +118,28 @@ const PROP_FIRM_PRESETS: PropFirmPreset[] = [
 
 function PracticeHub(): ReactElement {
   const destinations = [
-    { name: 'Challenges', href: '/research?challenge=1', mode: 'Blind draw', color: 'text-caution-bright bg-caution/10',
+    { name: 'Challenges', href: '/research?challenge=1', icon: Dices, mode: 'Blind draw', color: 'text-caution-bright',
       description: 'Trade a locked set of sessions. Dates and results stay hidden until the draw is complete.' },
-    { name: 'Playbooks', href: '/research?playbooks=1', mode: 'Setup library', color: 'text-muted bg-surface-3',
+    { name: 'Playbooks', href: '/research?playbooks=1', icon: BookOpen, mode: 'Setup library', color: 'text-active-bright',
       description: 'Define entry rules, save examples and compare versions of a setup.' },
-    { name: 'Evaluation', href: '/start/eval', mode: 'Simulator', color: 'text-evaluation bg-evaluation/10',
+    { name: 'Evaluation', href: '/start/eval', icon: ShieldCheck, mode: 'Simulator', color: 'text-evaluation',
       description: 'Choose a preset or set your own profit target, loss limits and trading rules.' },
   ]
   return (
     <main className="h-full min-h-0 overflow-y-auto bg-surface-0 text-ink">
-      <div className="mx-auto w-full max-w-5xl px-4 py-8 md:px-8 md:py-12">
+      <div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-8 sm:py-10">
         <h1 className="text-ui-page font-semibold tracking-tight">Practice</h1>
-        <nav aria-label="Practice" className="mt-6 divide-y divide-line border-y border-line bg-surface-1">
-          {destinations.map(({ name, href, mode, color, description }) => (
+        <nav aria-label="Practice" className="mt-5 divide-y divide-line rounded-panel border border-line bg-surface-1">
+          {destinations.map(({ name, href, icon: Icon, mode, color, description }) => (
             <a key={href} href={href} aria-label={name}
-              className="group grid grid-cols-[1fr_auto] items-center gap-x-6 gap-y-2 px-5 py-6 hover:bg-surface-2 focus-visible:bg-surface-2 md:grid-cols-[12rem_1fr_auto]">
+              className="group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 p-4 hover:bg-surface-2 focus-visible:bg-surface-2 md:grid-cols-[auto_12rem_minmax(0,1fr)_auto] md:gap-x-5 md:p-6">
+              <Icon size={24} className={color} aria-hidden />
               <div>
                 <h2 className="text-ui-section font-semibold group-hover:text-active-bright">{name}</h2>
-                <span className={`mt-2 inline-flex rounded-control px-2 py-1 text-ui-meta font-semibold ${color}`}>{mode}</span>
+                <span className={`text-ui-table font-medium ${color}`}>{mode}</span>
               </div>
-              <p className="col-start-1 max-w-prose text-ui-body leading-6 text-muted md:col-start-auto">{description}</p>
-              <ArrowRight aria-hidden="true" size={20} className="col-start-2 row-start-1 text-active-bright md:col-start-auto md:row-start-auto" />
+              <p className="col-span-full max-w-prose text-ui-body leading-relaxed text-muted md:col-span-1">{description}</p>
+              <ArrowRight aria-hidden size={18} className="col-start-3 row-start-1 text-muted group-hover:text-active-bright md:col-start-4" />
             </a>
           ))}
         </nav>
@@ -154,7 +155,9 @@ export function EvalSetupScreen(): ReactElement {
   // Escape returns to the workspace.
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') void navigate('/')
+      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open], [role=dialog]')) {
+        void navigate('/')
+      }
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
@@ -287,16 +290,13 @@ function EvaluationSetup(): ReactElement {
             <ArrowLeft size={16} aria-hidden="true" />
           </button>
           <h1 className="text-ui-page font-semibold tracking-tight">New evaluation</h1>
-          <span className="flex items-center gap-2 rounded-control bg-evaluation/10 px-2 py-1 text-ui-meta font-semibold text-evaluation">
-            <ShieldCheck size={16} aria-hidden="true" /> Evaluation Simulator
-          </span>
-          <a href="/start" className="ml-auto text-ui-control font-medium text-active-bright hover:underline">All practice modes</a>
+          <a href="/start" className="ml-auto inline-flex min-h-(--ui-button) items-center text-ui-control font-medium text-active-bright hover:underline">All practice modes</a>
         </header>
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,28%)]">
-          <div className="min-w-0 border-y border-line bg-surface-1 p-(--ui-gutter)">
+          <div className="min-w-0 rounded-panel border border-line bg-surface-1 p-(--ui-gutter) md:p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
               <h2 className="text-ui-section font-semibold">Account rules</h2>
-              <label className="flex min-w-0 flex-wrap items-center gap-2 text-ui-table text-muted">
+              <label className="flex min-w-0 flex-wrap items-center gap-2 text-ui-table text-muted max-sm:w-full">
                 <span className="font-medium">Preset</span>
                 <select
                   aria-label="Prop-firm preset"
@@ -307,7 +307,7 @@ function EvaluationSetup(): ReactElement {
                     setConfig((current) => terminalEvalConfig({ ...current, ...preset.config, firm: 'Custom' }))
                     if (!accountName.trim()) setAccountName(preset.label.split(' (')[0])
                   }}
-                  className="field-input min-w-0 max-w-full flex-1"
+                  className="field-input min-w-0 max-w-full flex-[1_1_13rem]"
                 >
                   <option value="">Custom configuration…</option>
                   {PROP_FIRM_PRESETS.map((preset) => (
@@ -317,9 +317,9 @@ function EvaluationSetup(): ReactElement {
               </label>
             </div>
 
-            <section className="grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-6" aria-label="Evaluation rules">
-              <label className="field-label min-w-0 lg:col-span-3">
-                <span className="font-medium text-ui-table text-muted">Account name</span>
+            <section className="grid grid-cols-2 items-start gap-x-4 gap-y-3 lg:grid-cols-6" aria-label="Evaluation rules">
+              <label className="field-label col-span-2 min-w-0 sm:col-span-1 lg:col-span-3">
+                <span className="font-medium text-ui-table text-muted">Account name <span aria-hidden className="text-active-bright">*</span></span>
                 <input
                   type="text"
                   value={accountName}
@@ -328,7 +328,7 @@ function EvaluationSetup(): ReactElement {
                   autoComplete="off"
                   placeholder="e.g. August NQ evaluation"
                   onChange={(event) => setAccountName(event.currentTarget.value)}
-                  className="field-input min-w-0 w-full font-sans text-ui-control hover:border-line-strong focus-visible:border-active"
+                  className="field-input min-w-0 w-full font-sans text-ui-control"
                   onBlur={() => setNameTouched(true)}
                   aria-invalid={nameTouched && !normalizedAccountName}
                   aria-describedby="evaluation-name-hint"
@@ -339,30 +339,30 @@ function EvaluationSetup(): ReactElement {
                   : <span id="evaluation-name-hint" className="text-ui-meta text-muted">Shown in your accounts and reports.</span>}
               </label>
 
-              <label className="field-label min-w-0 lg:col-span-3">
+              <label className="field-label col-span-2 min-w-0 sm:col-span-1 lg:col-span-3">
                 <span className="font-medium text-ui-table text-muted">Start date</span>
-                <input type="date" value={startDate} min={calendarBounds?.min || undefined} max={calendarBounds?.max || undefined} onChange={(event) => { if (event.currentTarget.value) setStartDate(event.currentTarget.value) }} className="field-input min-w-0 w-full text-ui-control hover:border-line-strong focus-visible:border-active" aria-label="Start date" />
+                <input type="date" value={startDate} min={calendarBounds?.min || undefined} max={calendarBounds?.max || undefined} onChange={(event) => { if (event.currentTarget.value) setStartDate(event.currentTarget.value) }} className="field-input min-w-0 w-full text-ui-control" aria-label="Start date" />
                 <span className="text-ui-meta text-muted">{!symbolsFailed && !calendarFailed && !calendarLoaded ? 'Loading calendar…' : calendarLoaded && !calendar.length ? 'No dates returned. Enter a start date.' : 'Locked once you begin.'}</span>
                 {symbolsFailed ? <span role="alert" className="text-loss-bright">Markets are unavailable. Reload to try again.</span> : null}
                 {calendarFailed ? <span role="alert" className="text-loss-bright">Calendar is unavailable. Reload to try again.</span> : null}
               </label>
 
-              <h3 className="mt-1 border-t border-line pt-3 text-ui-title font-semibold sm:col-span-2 lg:col-span-6">Limits <span className="text-ui-table font-normal text-muted">USD · consistency in %</span></h3>
-              <div className="lg:col-span-2"><NumberField label="Account size" value={config.accountSize} min={MONEY_STEP} onChange={(accountSize) => updateConfig({ accountSize })} /></div>
-              <div className="lg:col-span-2"><NumberField label="Profit target" value={config.profitTarget} min={MONEY_STEP} onChange={(profitTarget) => updateConfig({ profitTarget })} /></div>
-              <div className="lg:col-span-2"><NumberField label="Max daily loss" hint="(0 = none)" value={config.maxDailyLoss} min={0} onChange={(maxDailyLoss) => updateConfig({ maxDailyLoss })} /></div>
-              <div className="lg:col-span-2"><NumberField label="Max total loss" value={config.maxTotalLoss} min={MONEY_STEP} onChange={(maxTotalLoss) => updateConfig({ maxTotalLoss })} /></div>
-              <div className="lg:col-span-2"><NumberField label="Min trading days" hint="(0 = none)" value={config.minTradingDays} min={0} max={365} step={1} onChange={(minTradingDays) => updateConfig({ minTradingDays })} /></div>
-              <div className="lg:col-span-2"><NumberField label="Consistency" hint="(0 = none)" value={config.consistencyRulePct} min={0} max={100} step={5} onChange={(consistencyRulePct) => updateConfig({ consistencyRulePct })} /></div>
+              <h3 className="mt-1 border-t border-line pt-3 text-ui-title font-semibold col-span-2 lg:col-span-6">Limits <span className="text-ui-table font-normal text-muted">USD · consistency in %</span></h3>
+              <NumberField label="Account size" value={config.accountSize} min={MONEY_STEP} onChange={(accountSize) => updateConfig({ accountSize })} />
+              <NumberField label="Profit target" value={config.profitTarget} min={MONEY_STEP} onChange={(profitTarget) => updateConfig({ profitTarget })} />
+              <NumberField label="Max daily loss" hint="(0 = none)" value={config.maxDailyLoss} min={0} onChange={(maxDailyLoss) => updateConfig({ maxDailyLoss })} />
+              <NumberField label="Max total loss" value={config.maxTotalLoss} min={MONEY_STEP} onChange={(maxTotalLoss) => updateConfig({ maxTotalLoss })} />
+              <NumberField label="Min trading days" hint="(0 = none)" value={config.minTradingDays} min={0} max={365} step={1} onChange={(minTradingDays) => updateConfig({ minTradingDays })} />
+              <NumberField label="Consistency" hint="(0 = none)" value={config.consistencyRulePct} min={0} max={100} step={5} onChange={(consistencyRulePct) => updateConfig({ consistencyRulePct })} />
             </section>
 
             <section className="mt-5 border-t border-line pt-4" aria-labelledby="drawdown-heading">
               <h2 id="drawdown-heading" className="text-ui-title font-semibold text-ink">Drawdown type</h2>
               <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-2">
-                <div className="grid grid-cols-2 gap-1 rounded-control bg-surface-0 p-1" role="group" aria-label="Drawdown type">
+                <div className="grid max-w-full grid-cols-2 gap-1 rounded-control bg-surface-0 p-1" role="group" aria-label="Drawdown type">
                   {(['static', 'trailing'] as const).map((type) => (
-                    <button key={type} type="button" onClick={() => updateConfig({ drawdownType: type, ...(type === 'static' ? { trailingLocksAtStart: false, trailingEod: false } : {}) })} aria-pressed={config.drawdownType === type} className={`min-h-(--ui-button) rounded-control border px-4 text-ui-control font-medium capitalize ${config.drawdownType === type ? 'border-active bg-active/15 text-active-bright' : 'border-transparent text-muted hover:bg-surface-2 hover:text-ink'}`}>
-                      {type}
+                    <button key={type} type="button" onClick={() => updateConfig({ drawdownType: type, ...(type === 'static' ? { trailingLocksAtStart: false, trailingEod: false } : {}) })} aria-pressed={config.drawdownType === type} className={`min-h-(--ui-button) rounded-control border px-2 py-1 text-ui-control font-medium sm:px-4 ${config.drawdownType === type ? 'border-active-bright bg-(--ui-selection) text-active-bright' : 'border-transparent text-muted hover:bg-surface-2 hover:text-ink'}`}>
+                      {type === 'static' ? 'Static' : 'Trailing limit'}
                     </button>
                   ))}
                 </div>
@@ -377,15 +377,17 @@ function EvaluationSetup(): ReactElement {
             </section>
 
           </div>
-          <section className="min-w-0 border-y border-line bg-surface-1 p-(--ui-gutter) lg:sticky lg:top-6" aria-label="Evaluation summary">
-            <h2 className="mb-4 text-ui-section font-semibold">Evaluation summary</h2>
-            <dl className="grid grid-cols-2 gap-4 border-y border-line py-4 lg:grid-cols-1 [&_dd]:wrap-anywhere">
+          <section className="min-w-0 rounded-panel border border-line bg-surface-1 p-(--ui-gutter) md:p-5 lg:sticky lg:top-6" aria-label="Evaluation summary">
+            <h2 className="mb-4 flex items-center gap-2 text-ui-section font-semibold">
+              <ShieldCheck size={18} className="shrink-0 text-evaluation" aria-hidden />Evaluation summary
+            </h2>
+            <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-4 border-y border-line py-4 lg:grid-cols-1 [&_dd]:wrap-anywhere">
               <div>
                 <dt className="text-ui-meta text-dim">Pass balance</dt>
-                <dd className="mt-0.5 text-ui-kpi font-semibold tabular-nums text-profit-bright">${formatMoney(preview.passAt)}</dd>
+                <dd className="mt-0.5 font-mono text-ui-section font-semibold tabular-nums text-profit-bright sm:text-ui-page">${formatMoney(preview.passAt)}</dd>
               </div>
               <div>
-                <dt className="text-ui-meta text-dim">Loss floor · {config.drawdownType}{config.trailingEod ? ' EOD' : ''}</dt>
+                <dt className="text-ui-meta text-dim">Loss floor · {trailing ? 'Trailing limit' : 'Static'}{config.trailingEod ? ' EOD' : ''}</dt>
                 <dd className="mt-0.5 font-mono text-ui-title font-semibold tabular-nums text-loss-bright">${formatMoney(preview.floor)}</dd>
               </div>
               <div>

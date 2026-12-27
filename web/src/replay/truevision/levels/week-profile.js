@@ -22,6 +22,23 @@ function valueArea(volumes) {
   }
   return {poc:prices[poc],vah:prices[hi],val:prices[lo]};
 }
+// Chỉ công bố các mức của phiên đã đóng khi đủ cả 23 giờ ETH khớp nến.
+export function settledProfile(day, footprints) {
+  const eth = new Map(), rth = new Map(), ovn = new Map();
+  for (let i = 0; i < 1380; i++) {
+    const cells = footprints[day.t + i * 60];
+    if (!cells) return day;
+    // Từ 18:00 hôm trước đến 09:30, RTH kết thúc lúc 16:00 New York.
+    const part = i < 930 ? ovn : i < 1320 ? rth : null;
+    for (const [p, b, a] of cells) {
+      const k = point(p), v = b + a;
+      eth.set(k, (eth.get(k) ?? 0) + v);
+      if (part) part.set(k, (part.get(k) ?? 0) + v);
+    }
+  }
+  return {...day, prof:Object.fromEntries(eth), eth:{...day.eth,...valueArea(eth)},
+    rth:{...day.rth,...valueArea(rth)}, ovn:{...day.ovn,...valueArea(ovn)}};
+}
 function fromPrefix(S, first, minute, footprints) {
   const open = sessStart(minute,false), volumes = new Map();
   const add = (p,v) => volumes.set(p,(volumes.get(p) ?? 0) + v);

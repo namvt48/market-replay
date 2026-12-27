@@ -52,9 +52,13 @@ func serveBarFrameValidator(w http.ResponseWriter, r *http.Request, tag string) 
 	return true
 }
 
-// handleSymbols serves symbols.json verbatim — the single source of truth
-// for tick size, point value, and commission (docs N5).
-func (s *Server) handleSymbols(w http.ResponseWriter, _ *http.Request) {
+// Chỉ thông báo có thư mục footprint, không khẳng định độ phủ ở cursor.
+func (s *Server) handleSymbols(w http.ResponseWriter, r *http.Request) {
+	if s.DataDir != "" && localFlowRequest(r) {
+		w.Header().Set("Cache-Control", "private, no-cache")
+		writeJSON(w, http.StatusOK, s.flowSymbols())
+		return
+	}
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	writeJSON(w, http.StatusOK, s.Registry.Symbols())
 }
@@ -218,7 +222,12 @@ func (s *Server) handleChartBarsAt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var output []bars.ChartBar
-	err = s.Registry.WithDataset(symbol, bars.BaseTimeframe(tf), func(file *bars.BarFile, calendar *bars.Calendar, _ string) error {
+	var notModified bool
+	err = s.Registry.WithDataset(symbol, bars.BaseTimeframe(tf), func(file *bars.BarFile, calendar *bars.Calendar, tag string) error {
+		notModified = serveBarFrameValidator(w, r, tag)
+		if notModified {
+			return nil
+		}
 		var aggregateErr error
 		output, aggregateErr = bars.AggregateChartWindowForSession(file, calendar, meta, tf, at, before, after, maxTs, marketSession)
 		return aggregateErr
@@ -227,7 +236,9 @@ func (s *Server) handleChartBarsAt(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "private, max-age=30")
+	if notModified {
+		return
+	}
 	w.Header().Set("X-Chart-Bars-Count", strconv.Itoa(len(output)))
 	writeJSON(w, http.StatusOK, output)
 }

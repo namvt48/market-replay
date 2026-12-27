@@ -30,6 +30,7 @@ const candle = z.tuple([epoch, n, n, n, price]).rest(n)
 const day = z.object({
   date,
   snapshots: z.array(z.object({ at: epoch, spot: price.optional(), qo1: z.string().optional(), optionPack: pack.optional(),
+    estimated: z.array(z.object({key:z.enum(['cw','pw','gc','gp','dc','dp','flip','oic','oip','mp']),k:price})).min(1).max(10).optional(),
     // Chart minute close actually observed alongside spot, not its later settlement.
     conversion: z.object({ symbol: z.string(), barAt: epoch, close: price }).optional(),
     strikes: z.array(z.tuple([price, z.enum(['C', 'P']), n.nonnegative()])).optional(),

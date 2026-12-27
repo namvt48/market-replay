@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { archiveFor, releasedArchive, nyEpoch, nyDay, type OptionArchive } from '../options/archive'
 import type { Window } from './index'
+import { readReference } from '../reference/vps'
 
 // A pack is JSON data: {version:1,symbol,timeframe,options:{ticker,days,...}}.
 // Use raw OptionArchive rows, NY HH:mm and Unix seconds, not example/expected outputs.
@@ -15,16 +16,17 @@ const envelope = z.object({version:z.literal(1),symbol:z.string(),timeframe:z.st
   vixRows:z.array(z.tuple([z.number().int(),z.number().positive(),z.number().positive(),z.number().positive(),z.number().positive()])).optional()})
 type Pack = {symbol:string; tf:string; observedAt?:number; options?:OptionArchive; vixRows?:number[][]}
 const packs = new Map<string,Promise<Pack>>()
-async function load(name: string): Promise<Pack> {
+async function readEmbedded(name: string) {
   const file = imports[`./packs/${name}-v1.json`]
   if (!file) throw Error(`Missing option pack: ${name}`)
   const data = await file()
-  let raw = data
-  if (import.meta.env.PROD) {
-    const response = await fetch(data, { signal: AbortSignal.timeout(15000) })
-    if (!response.ok) throw Error('Option pack unavailable: '+name)
-    raw = await response.text()
-  }
+  if (!import.meta.env.PROD) return data
+  const response = await fetch(data, { signal: AbortSignal.timeout(15000) })
+  if (!response.ok) throw Error('Option pack unavailable: '+name)
+  return response.text()
+}
+async function load(name: string, vps: boolean): Promise<Pack> {
+  const raw = vps ? await readReference(name + '-v1.json') : await readEmbedded(name)
   if (raw.length > 4_000_000) throw Error(`Oversized option pack: ${name}`)
   if (name.startsWith('private-')) {
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw)))
@@ -44,9 +46,13 @@ async function load(name: string): Promise<Pack> {
   return {symbol:p.symbol,tf:p.timeframe,observedAt:p.observedAt,options:a??undefined,vixRows:p.vixRows}
 }
 const lastView = new WeakMap<Pack,{at:number; view:OptionArchive}>()
-export async function releasedFeed(w: Window, id: string, at: number) {
-  let loaded = packs.get(w.pack)
-  if (!loaded) { loaded=load(w.pack); packs.set(w.pack,loaded) }
+export async function releasedFeed(w: Window, id: string, at: number, vps = false) {
+  const key = (vps ? 'vps:' : 'embedded:') + w.pack
+  let loaded = packs.get(key)
+  if (!loaded) {
+    loaded = load(w.pack, vps).catch(error => { packs.delete(key); throw error })
+    packs.set(key, loaded)
+  }
   const p = await loaded
   if (p.symbol!==w.symbol || p.tf!==w.tf || at<w.first || at>w.last) return undefined
   if (p.observedAt !== undefined && (at<p.observedAt || Math.floor(at/60)!==Math.floor(p.observedAt/60))) return undefined

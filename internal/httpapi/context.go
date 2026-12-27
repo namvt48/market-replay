@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -119,7 +120,7 @@ func (s *Server) contextAt(p marketPoint, buf *contextBuffer) (marketContext, er
 		if feed == "5s" {
 			step = 5
 		}
-		err := s.Registry.WithDataset(p.Symbol, feed, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
+		err := s.Registry.WithRange(context.Background(), p.Symbol, feed, clock.open.AddDate(0, 0, -7).Unix(), p.At, func(f *bars.BarFile, _ *bars.Calendar, _ string) error {
 			buf.minutes = buf.minutes[:0]
 			if !buf.readPrimary(f, step, clock, &m) {
 				return nil
@@ -195,9 +196,9 @@ func contextMinutes(dst []contextBar, f *bars.BarFile, step, start, end int64) [
 			}
 			b.high = max(b.high, int64(f.HighAt(i+j)))
 			b.low = min(b.low, int64(f.LowAt(i+j)))
-			b.volume += int64(f.VolumeAt(i+j))
+			b.volume += int64(f.VolumeAt(i + j))
 			if j == 11 {
-				b.close = int64(f.CloseAt(i+j))
+				b.close = int64(f.CloseAt(i + j))
 				dst = append(dst, b)
 			}
 		}

@@ -116,6 +116,10 @@ export function useHotkeys(): HotkeyController {
       if (event.defaultPrevented || event.isComposing || isEditable(event.target)) return
       if (document.querySelector('[aria-modal="true"]')) return
       const key = event.key.toLowerCase()
+      if (key === 'escape' && document.documentElement.dataset.focusMode) {
+        const snapshot = replayEngine.getSnapshot()
+        if (snapshot.replayMode !== 'selecting' && !snapshot.activeDrawingTool && !snapshot.selectedDrawing) return
+      }
       if (event.target instanceof Element && !event.ctrlKey && !event.metaKey) {
         // A drawing grip also owns Shift+arrows, which otherwise step replay.
         if (!event.altKey && (key === 'escape' || key === ' ' || key.startsWith('arrow') || key === 'home' || key === 'end') &&

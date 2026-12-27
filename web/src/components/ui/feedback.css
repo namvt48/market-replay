@@ -8,8 +8,3 @@
 .lab-trail { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; font-size:var(--text-ui-meta); color:var(--color-muted); overflow-wrap:anywhere }
 .lab-trail > :last-child {color:var(--color-ink)}
 mark {background:var(--ui-selection);color:var(--color-active-bright)}
-html:lang(vi) .desk-nav nav { overflow-x:auto; min-width:0 }
-html:lang(vi) .station-choices label {flex-wrap:wrap;gap:.3rem}
-html:lang(vi) .station-presets button {flex-wrap:wrap}
-html:lang(vi) .station-presets button kbd {white-space:nowrap}
-html:lang(vi) .lab-tool-item button {white-space:normal;overflow-wrap:anywhere}

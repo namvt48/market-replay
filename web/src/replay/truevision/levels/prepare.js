@@ -24,6 +24,14 @@ function footprints(sup,cutoff) {
   }
   return byTime;
 }
+// Worker đã ghép đúng phút và quy đổi sang NQ. Không chấm điểm từ snapshot lỗi một phần.
+function validGex(gex) {
+  if(!Number.isFinite(gex?.ratio) || gex.ratio<=0 || !Array.isArray(gex.list) || !gex.list.length) return false;
+  for(const g of gex.list) {
+    if(!Number.isFinite(g?.p) || g.p<=0 || typeof g.name!=='string' || !g.name.trim() || !Number.isSafeInteger(g.pts) || g.pts<=0) return false;
+  }
+  return true;
+}
 function note(id,d,ib) {
   if (id==='TV_IB') return ib ? `${px(ib.lo)}–${px(ib.hi)}` : `${d.prev?'prev ':''}${px(d.lo)}–${px(d.hi)}`;
   if (id==='TV_REACT') {const e=d.at(-1);return e?`last: ${e.text} ${px(e.p)}`:'no test of a key level yet today';}
@@ -102,8 +110,10 @@ export function prepare(id,ctx,o) {
       if(!withProfile) coverage='partial: historical ETH profiles unavailable (no composite, weekly or prior-ETH profile levels)';
       else if(withProfile<days.length) coverage='partial: incomplete historical ETH profiles';
       const useFP=o.useFootprint!==false;
-      coverage=[coverage,!useFP && 'Bar profiles: OHLCV estimate',o.closedSessions>0 && (days.length+' closed sessions')].filter(Boolean).join(' · ');
-      const r=orderflowPlan(days===S.days?S:{...S,days},useFP?footprints(sup,cutoff):undefined,replay,o);if(r.err)return unavailable(r.err);
+      const gex=o.historicalGex && validGex(sup.historicalGex) ? sup.historicalGex : {list:[],ratio:null};
+      coverage=[coverage,!useFP && 'Bar profiles: OHLCV estimate',o.closedSessions>0 && (days.length+' closed sessions'),
+        o.historicalGex && (gex.list.length ? (sup.marketSource==='trtrade' ? 'Historical GEX · trtrade QQQ' : 'Historical GEX · QQQ 0DTE estimate') : 'Historical GEX unavailable')].filter(Boolean).join(' · ');
+      const r=orderflowPlan(days===S.days?S:{...S,days},useFP?footprints(sup,cutoff):undefined,replay,o,gex);if(r.err)return unavailable(r.err);
       data={zones:r.zones,targets:r.targets,gex:r.gex,last:S.last};break;
     }
   }

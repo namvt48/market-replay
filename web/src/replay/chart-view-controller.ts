@@ -141,10 +141,10 @@ export class ChartViewController {
         }
       }
     } else {
+      // Chỉ giữ trang giây cũ khi làm mới tại chỗ, không giữ khi đổi ngày hoặc mã.
+      if (!preserveViewport) this.displayHistory = []
       this.aggregator = null
     }
-    // Otherwise the raw feed is coarser than this seconds pane. Keep the
-    // existing remote history rather than mislabel a whole minute as 5s.
     this.replayTail = this.displayHistory.at(-1)
     this.publishHistory({ preserveViewport, resetView: !preserveViewport })
     this.syncSpacerTimes(true)
@@ -284,8 +284,19 @@ export class ChartViewController {
   queueRawBars(rawBars: Bar1m[]): void { this.pendingRawBars.push(...rawBars) }
   flushRawBars(): void { if (this.pendingRawBars.length > 0) this.pushRawBars([]) }
 
-  async changeTimeframe(timeframe: Timeframe, symbol: SymbolMeta, raw: Bar1m[], page?: CursorChartHistory): Promise<void> {
+  prepareTimeframe(timeframe: Timeframe): void {
+    if (this.timeframe === timeframe) return
     this.timeframe = timeframe
+    // Không kết nối prefix M1 với H1 khi rebuild giữ viewport sau khi tua.
+    this.displayHistory = []
+    this.savedTail = undefined
+    this.replayTail = undefined
+    this.aggregator = null
+    this.pendingRawBars = []
+  }
+
+  async changeTimeframe(timeframe: Timeframe, symbol: SymbolMeta, raw: Bar1m[], page?: CursorChartHistory): Promise<void> {
+    this.prepareTimeframe(timeframe)
     if (!this.initialized) await this.initialize(symbol)
     this.rebuild(raw, symbol, false, page)
   }

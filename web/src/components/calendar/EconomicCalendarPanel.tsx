@@ -198,7 +198,7 @@ function CalendarWeekPanel({ meta }: EconomicCalendarPanelProps) {
         <div className="flex min-h-16 items-center gap-3 px-3.5">
           <div className="min-w-0 flex-1">
             <span className="block text-ui-meta font-medium tracking-[0.08em] text-dim">REPLAY CALENDAR</span>
-            <h2 className="mt-0.5 truncate text-ui-title font-semibold tracking-[-0.01em] text-ink">{weekLabel}</h2>
+            <h2 className="mt-0.5 text-ui-title font-semibold tracking-[-0.01em] text-ink">{weekLabel}</h2>
           </div>
           <div className="flex shrink-0 overflow-hidden rounded-control border border-line bg-surface-0">
             <button type="button" disabled={!week} onClick={() => { if (week) showWeek(week.weekStart - 1) }} className="tool-button rounded-none" aria-label="Previous calendar week"><ChevronLeft size={16} /></button>
@@ -257,7 +257,7 @@ function CalendarWeekPanel({ meta }: EconomicCalendarPanelProps) {
                   const released = event.released && event.ts <= replay.cursorTs
                   const next = event.ts === nextEventTs
                   return (
-                    <li ref={next ? nextEventRef : undefined} key={event.id} aria-current={next ? 'true' : undefined} className={`grid scroll-mt-9 grid-cols-[3.75rem_minmax(0,1fr)] gap-3 px-3.5 py-3 transition-colors [content-visibility:auto] ${next ? 'bg-active/[0.09]' : 'hover:bg-surface-2/45'}`}>
+                    <li ref={next ? nextEventRef : undefined} key={event.id} aria-current={next ? 'true' : undefined} className={`grid scroll-mt-9 grid-cols-[3.75rem_minmax(0,1fr)] gap-x-3 gap-y-2 px-3.5 py-3 transition-colors [content-visibility:auto] ${next ? 'bg-active/[0.09]' : 'hover:bg-surface-2/45'}`}>
                       <div className="border-r border-line pr-2">
                         <time className="block font-mono text-ui-body font-medium tabular-nums text-ink" dateTime={new Date(event.ts * 1000).toISOString()}>{formatters.time.format(chartTimezoneDisplayTimestamp(event.ts, chartTimezone) * 1000)}</time>
                         <span className={`mt-1.5 flex items-center gap-1 text-ui-meta font-semibold ${importanceTone(event.importance)}`} aria-label={`${event.importance} importance`}><span aria-hidden="true" className="size-1 rounded-full bg-current" />{importanceLabel(event.importance)}</span>
@@ -269,17 +269,27 @@ function CalendarWeekPanel({ meta }: EconomicCalendarPanelProps) {
                           {released ? (
                             <span className="flex shrink-0 items-center gap-1 pt-0.5 text-ui-meta font-medium text-profit-bright"><Check size={12} strokeWidth={2} />RELEASED</span>
                           ) : next ? (
-                            <span className="shrink-0 rounded-[3px] bg-active px-1.5 py-0.5 text-ui-meta font-semibold tracking-[0.04em] text-white" aria-label={`Next event in ${timeUntil(event.ts, replay.cursorTs)}`}>NEXT {timeUntil(event.ts, replay.cursorTs)}</span>
+                            <span className="shrink-0 rounded-[3px] bg-active px-1.5 py-0.5 text-ui-meta font-semibold tracking-[0.04em] text-on-active" aria-label={`Next event in ${timeUntil(event.ts, replay.cursorTs)}`}>NEXT {timeUntil(event.ts, replay.cursorTs)}</span>
                           ) : (
                             <span className="flex shrink-0 items-center gap-1 pt-0.5 text-ui-meta font-medium text-dim"><Clock3 size={11} />PENDING</span>
                           )}
                         </div>
-                        <dl className="mt-2.5 grid grid-cols-3 divide-x divide-line border-y border-line bg-surface-0/35 text-ui-meta">
-                          <div className="min-w-0 px-2 py-1.5"><dt className="text-ui-meta font-medium tracking-[0.06em] text-dim">ACT</dt><dd className={`mt-0.5 truncate font-mono text-ui-body ${released && event.actual !== undefined ? 'font-semibold text-ink' : 'text-dim'}`} aria-label={released ? undefined : 'Actual not released'}>{released ? event.actual ?? '—' : '—'}</dd></div>
-                          <div className="min-w-0 px-2 py-1.5"><dt className="text-ui-meta font-medium tracking-[0.06em] text-dim">FCST</dt><dd className="mt-0.5 truncate font-mono text-ui-body text-muted">{event.forecast ?? '—'}</dd></div>
-                          <div className="min-w-0 px-2 py-1.5"><dt className="text-ui-meta font-medium tracking-[0.06em] text-dim">PREV</dt><dd className="mt-0.5 truncate font-mono text-ui-body text-muted">{event.previous ?? '—'}</dd></div>
-                        </dl>
                       </div>
+                      <dl className="col-span-full flex flex-wrap divide-x divide-line border-y border-line bg-surface-0/35 text-center text-ui-meta font-medium text-dim">
+                        <div className="max-w-full flex-1 px-1.5 py-1.5">
+                          <dt>ACT</dt>
+                          <dd className={`mt-0.5 wrap-break-word font-mono text-ui-body ${released && event.actual !== undefined ? 'font-semibold text-ink' : ''}`}
+                            aria-label={released ? undefined : 'Actual not released'}>{released ? event.actual ?? '—' : '—'}</dd>
+                        </div>
+                        <div className="max-w-full flex-1 px-1.5 py-1.5">
+                          <dt>FCST</dt>
+                          <dd className="mt-0.5 wrap-break-word font-mono text-ui-body text-muted">{event.forecast ?? '—'}</dd>
+                        </div>
+                        <div className="max-w-full flex-1 px-1.5 py-1.5">
+                          <dt>PREV</dt>
+                          <dd className="mt-0.5 wrap-break-word font-mono text-ui-body text-muted">{event.previous ?? '—'}</dd>
+                        </div>
+                      </dl>
                     </li>
                   )
                 })}
